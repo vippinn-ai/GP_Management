@@ -7,6 +7,8 @@ import {canonicalHash,planPhase,sealPhaseIntent,finalizePhaseIntent,reconcilePha
 import {bindGeneratedPhase,compareGeneratedProtected,canonicalProtectedRows} from './u1-generated-fields.mjs';
 import {prepareInstalledPhase,compareInstalledPhase} from './u1-phase-expectations.mjs';
 import {AUTHORITY_SOURCES} from './u1-launch-authority.mjs';
+import {createProjectionReadSession} from './u1-protected-reader.mjs';
+import {projectionPolicy,protectedScope} from './u1-projection-policy.mjs';
 export const SUPERVISED_LIMITS=Object.freeze({recordBytes:32*1024*1024,indexBytes:1024*1024,workingBytes:128*1024*1024,totalRecordBytes:2*1024*1024*1024,maxRecords:1354,successRecords:1353,deadlineMs:1200000});
 export const SUPERVISED_SOURCES=Object.freeze([...AUTHORITY_SOURCES,'scripts/u1-supervised-evidence.mjs','scripts/u1-supervised-evidence.nodechecks.mjs'].sort());
 const check=(v,m)=>{if(!v)throw new Error(m);};
@@ -56,11 +58,28 @@ export function verifySupervisedEvidence(indexFile,indexSha256){
  same(canonicalHash(pre.appState),pkg.manifest.initialAppStateHash,'Initial app state mismatch');same(canonicalHash(pre.protectedRows),pkg.initialProtectedHash,'Initial protected mismatch');
  same(index.initialAppStateHash,pkg.manifest.initialAppStateHash,'Initial index mismatch');same(index.initialProtectedHash,pkg.initialProtectedHash,'Initial protected index mismatch');
  let current=pre.appState,protectedRows=pre.protectedRows;const initialVersion=current.version,unownedHash=canonicalHash(protectedRows._unowned);
- // Release original container; retained states below replace it phase by phase.
- delete pre.appState;delete pre.protectedRows;
  const bindings=Object.create(null),generatedIds=new Set();let commits=0;
  const measured=[];
- const working=(...values)=>{check(values.reduce((sum,v)=>sum+logicalBytes(v),0)+logicalBytes(index)+logicalBytes(bindings)+logicalBytes(measured)+logicalBytes([...generatedIds])+logicalBytes(pkg)+logicalBytes(pre)<=SUPERVISED_LIMITS.workingBytes,'Logical retained-state bound');deadline();};
+ let readerBytes=0,lastWorkingBytes=0;
+ const working=(...values)=>{lastWorkingBytes=values.reduce((sum,v)=>sum+logicalBytes(v),0)+logicalBytes(index)+logicalBytes(bindings)+logicalBytes(measured)+logicalBytes([...generatedIds])+logicalBytes(pkg)+logicalBytes(pre);check(lastWorkingBytes+readerBytes<=SUPERVISED_LIMITS.workingBytes,'Logical retained-state bound');deadline();};
+ const policy=projectionPolicy(pkg);
+ const readSession=policy?createProjectionReadSession({scope:protectedScope(pkg),runId:pkg.manifest.runId,sourceSha256:policy.sourceSha256,assertLogicalBytes(bytes){check(Number.isSafeInteger(bytes)&&bytes>=0,'Invalid replay accounting');readerBytes=bytes;check(lastWorkingBytes+readerBytes<=SUPERVISED_LIMITS.workingBytes,'Logical projection replay bound');deadline();}}):null;
+ const verifyRead=record=>{
+  check(Boolean(readSession)===Object.hasOwn(record,'readEvidence'),'Unmarked or missing read transport evidence');
+  if(!readSession)return;
+  const e=record.readEvidence;check(e&&typeof e.wireText==='string','Missing observed wire capture');
+  readSession.begin();
+  // Successful numbered snapshots are emitted only after clean reader exit.
+  // Replay validates their full wire; this is not a new database observation.
+  const rebuilt=readSession.acceptWire(Buffer.from(e.wireText,'utf8'),{exitCode:0,exitObserved:true,failure:null,manualCleanupRequired:false});
+  same(rebuilt.readEvidence,e,'Read transport provenance mismatch');
+  for(const key of ['appState','floor','protectedRows'])same(rebuilt[key],record[key],'Reconstructed snapshot mismatch: '+key);
+  readerBytes=readSession.getRetainedLogicalBytes();
+ };
+ working(current,protectedRows);
+ verifyRead(pre);
+ // Release original container; retained states below replace it phase by phase.
+ delete pre.appState;delete pre.protectedRows;delete pre.readEvidence;
  working(current,protectedRows);
  for(let n=0;n<250;n++){
   const approved=packagePhaseExpectation(pkg,n),offset=n%5,pairIndex=Math.floor(n/5);
@@ -80,6 +99,7 @@ export function verifySupervisedEvidence(indexFile,indexSha256){
   check(response.responseStatus===200&&/^[a-f0-9]{64}$/.test(response.responseHash)&&Number.isSafeInteger(response.responseLength)&&response.responseLength>0&&response.responseLength<=1048576,'Invalid canonical response evidence');
   const observed=take('observed-command'),o=observed.record;
   working(current,protectedRows,approved,p,attempt,response,o,installed);
+  verifyRead(o);
   for(const k of ['id','pairIndex','role','entityId','actorId','mutationId','auditId'])same(o[k],approved[k],'Observation identity mismatch');
   same(o.preparedArtifact,prepared.reference,'Observation preparation mismatch');same(o.response,response.response,'Response disagreement');
   check(o.responseTime===o.response.server_time&&o.databaseTime===o.appState.updated_at,'Observed timestamp mismatch');
@@ -102,6 +122,7 @@ export function verifySupervisedEvidence(indexFile,indexSha256){
  }
  const post=take('postflight').record;check(post.failed===false,'Failed postflight');reconcileProtectedRows(current,post.appState);check(commits===100&&current.version===initialVersion+100,'Final compatibility fold mismatch');
  const finalTemplate=packageFinalExpectation(pkg);working(current,protectedRows,post,finalTemplate);
+ verifyRead(post);
  compareGeneratedProtected(finalTemplate,post.protectedRows,bindings);same(canonicalHash(post.protectedRows._unowned),unownedHash,'Final unowned drift');
  same(index.finalAppStateHash,canonicalHash(post.appState),'Final app state summary mismatch');same(index.finalProtectedHash,canonicalHash(post.protectedRows),'Final protected summary mismatch');
  const terminal=take('terminal');check(terminal.record.status==='completed-unverified'&&ordinal===index.records.length,'Incomplete terminal');same(terminal.reference,index.terminalRecord,'Terminal reference mismatch');same(terminal.record.samples,measured,'Terminal samples mismatch');same(index.samples,measured,'Index samples mismatch');

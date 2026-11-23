@@ -6,7 +6,7 @@ import {buildCombinedPreflight,decodePreflightCapture} from './u1-preflight-coll
 import {reassembleProtectedRead} from './u1-protected-reader.mjs';
 const check=(ok,message)=>{if(!ok)throw new Error(message);};
 const sha=b=>createHash('sha256').update(b).digest('hex');
-const PINS={'u1-preflight-collector.mjs':'7a1bae4bf7eac32cf496cff4ad4c2d9cdd63e741581a0dae9d716b5778c9cec2','u1-package-builder.mjs':'0191e0780dcb616bd6f90632e41b2d5a664c1d5031ffa8a69a80385502686cd4'};
+const PINS={'u1-preflight-collector.mjs':'3f1805d959371421e0376df414551fcae5e08603407cc34ea93162e6568b69b7','u1-package-builder.mjs':'0191e0780dcb616bd6f90632e41b2d5a664c1d5031ffa8a69a80385502686cd4'};
 const DEADLINE=15000,MAX_BYTES=32*1024*1024,TEARDOWN=2000;
 function checkedFile(file,hash){
  check(typeof file==='string'&&path.isAbsolute(file)&&fs.realpathSync(file)===path.resolve(file),'Canonical file required');

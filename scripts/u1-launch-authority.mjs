@@ -18,6 +18,9 @@ export const AUTHORITY_TARGET=Object.freeze({target:'https://gp-management-stagi
 // Explicit source inventory; helper additions require reviewed changes here.
 export const AUTHORITY_SOURCES=Object.freeze(['package.json','package-lock.json','playwright.u1.config.ts','tests/e2e/u1/ui-read-speed-baseline-50-reload-pairs.e2e.ts',
  'scripts/u1-windows-containment.fixture.mjs',
+ 'scripts/u1-observed-state-projection.mjs','scripts/u1-projection-policy.mjs','scripts/u1-projection-policy.nodechecks.mjs',
+ 'scripts/u1-observed-state-projection.nodechecks.mjs','scripts/u1-observed-state-projection-adversarial.nodechecks.mjs','scripts/u1-projection-reader.nodechecks.mjs','scripts/u1-projection-evidence.nodechecks.mjs',
+ 'scripts/u1-projection-evidence-tamper.mjs',
  ...['u1-authority-preflight','u1-command-plan','u1-guarded-launcher','u1-launch-authority','u1-package-builder','u1-preflight-collector','u1-preflight-executor','u1-result-expectations','u1-runtime-expectations','u1-process-supervisor','u1-closeout-verifier','u1-windows-launcher'].flatMap(n=>[`scripts/${n}.mjs`,`scripts/${n}.nodechecks.mjs`]),
  ...['u1-browser-database-adapter','u1-data-reconciler','u1-generated-fields','u1-installed-contract','u1-phase-expectations','u1-playwright-runner','u1-protected-reader','reconcile-u1-evidence','u1-adapter.nodechecks','u1-correlated-evidence.nodechecks','u1-data-reconciler.nodechecks','u1-generated-fields.nodechecks','u1-playwright-runner.nodechecks','u1-installed-contract.nodechecks','u1-phase-expectations.nodechecks'].map(n=>`scripts/${n}.mjs`)].sort());
 const MAX_FILE=32*1024*1024,MAX_TOTAL=128*1024*1024;

@@ -9,7 +9,7 @@ const check=(v,m)=>{if(!v)throw new Error(m);};
 const sha=b=>createHash('sha256').update(b).digest('hex');
 const keys=(v,k)=>check(v&&Object.keys(v).sort().join(',')===[...k].sort().join(','),'Unexpected authority fields');
 const freeze=v=>{if(v&&typeof v==='object'){Object.values(v).forEach(freeze);Object.freeze(v);}return v;};
-const pins={'u1-preflight-collector.mjs':'7a1bae4bf7eac32cf496cff4ad4c2d9cdd63e741581a0dae9d716b5778c9cec2','u1-command-plan.mjs':'c6eba04ba5b3281ffb319e96197228ee1de7f6245fe9b69c67b30b186a1f9955'};
+const pins={'u1-preflight-collector.mjs':'3f1805d959371421e0376df414551fcae5e08603407cc34ea93162e6568b69b7','u1-command-plan.mjs':'c6eba04ba5b3281ffb319e96197228ee1de7f6245fe9b69c67b30b186a1f9955'};
 const q=s=>`'${s}'`; // Only identifiers already admitted by the frozen collector.
 const validated=new WeakMap();
 // Exact scalar fallback semantics of the pinned application mapper. Only a

@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
+import {parseRaw,scopeDigest,createObservedBaseline,reconstructObservedState,buildProjectionSql,observedBaselineLogicalBytes} from './u1-observed-state-projection.mjs';
 
 export const PROTECTED_TABLES = Object.freeze(['inventory_categories', 'stations', 'pricing_rules', 'customers',
   'inventory_items', 'sale_variants', 'combos', 'combo_station_targets', 'combo_fixed_items', 'combo_choice_groups',
@@ -199,7 +200,7 @@ export function renderProtectedReadRuntime(scope){
  return output.slice(0,begin)+'\\warn '+PHASE_PREFIX+'data_batch_before\n'+wire.toString()+'\\warn '+PHASE_PREFIX+'data_batch_after\n'+output.slice(finish);
 }
 function codepoints(text){let count=0;for(const character of text)count++;return count;}
-export function reassembleProtectedRuntime(bytes){
+function inspectProtectedRuntime(bytes){
  const limit=32*1024*1024,keys=v=>Object.keys(v).sort().join(','),expectedKeys=['schema','kind','part','piece','fromChar','chars','totalChars','totalBytes','sha256','snapshot','backend','transactionAt'].sort().join(',');
  check(Buffer.isBuffer(bytes)&&bytes.length>0&&bytes.length<=limit,'Aggregate byte bound');
  const text=new TextDecoder('utf-8',{fatal:true}).decode(bytes);check(text.endsWith('\n'),'Complete records required');const lines=text.slice(0,-1).split('\n');check(lines.length===5,'Exactly two pieces and three fragments');
@@ -215,23 +216,82 @@ export function reassembleProtectedRuntime(bytes){
  }
  check(next===first.totalChars+1&&Buffer.byteLength(joined)===first.totalBytes&&createHash('sha256').update(joined).digest('hex')===first.sha256,'Complete original fragment digest');
  const original=JSON.parse(joined);check(original.schema==='u1-protected-fragment-v1'&&original.kind==='protected'&&original.part===0,'Original protected fragment');for(const k of ['snapshot','backend','transactionAt'])check(original[k]===first[k],'Original fragment identity');
- const reconstructed=Buffer.from(joined+'\n'+lines.slice(2).join('\n')+'\n');check(reconstructed.length<=limit,'Reconstructed byte bound');return reassembleProtectedRead(reconstructed);
+ const reconstructed=Buffer.from(joined+'\n'+lines.slice(2).join('\n')+'\n');check(reconstructed.length<=limit,'Reconstructed byte bound');return {canonical:reassembleProtectedRead(reconstructed),fragment:Buffer.from(joined),context:{snapshot:first.snapshot,backend:first.backend,transactionAt:first.transactionAt,readOnly:true,isolation:'repeatable read'}};
+}
+export function reassembleProtectedRuntime(bytes){return inspectProtectedRuntime(bytes).canonical;}
+
+export function renderProjectedReadRuntime(scope,binding,baselineSha256){
+ const plan=buildProtectedReadParts(scope),prefix="jsonb_build_object('appState',(select to_jsonb(a) from public.app_state a where id='primary'),'floor',";
+ check(plan.parts[0].expression.startsWith(prefix)&&plan.parts[0].expression.endsWith(')'),'Fixed floor expression');
+ const floor=plan.parts[0].expression.slice(prefix.length,-1);plan.parts[0]={...plan.parts[0],expression:"jsonb_build_object('floor',"+floor+')'};
+ const canonical=renderProtectedReadParts(plan),end=canonical.indexOf(');\n',plan.header.length)+3,first=canonical.slice(plan.header.length,end);
+ const execution=renderProtectedReadExecution(plan);check(execution.split(first).length===2,'Unique floor statement');
+ const output=execution.replace(first,buildProjectionSql(binding,scope,baselineSha256)+first);
+ const before='\\warn '+PHASE_PREFIX+'part0_before\n',after='\\warn '+PHASE_PREFIX+'part3_after\n',begin=output.indexOf(before),finish=output.indexOf(after)+after.length;
+ check(begin>0&&finish>begin,'Fixed projected batch boundary');const data=output.slice(begin,finish).replace(/^\\warn U1_READ_PHASE_V1 part[0-3]_(?:before|after)\n/gm,'');
+ const wire=wrapProtectedDataDispatch(Buffer.from(data));check(unwrapProtectedDataDispatch(wire).equals(Buffer.from(data)),'Exact projection SQL reversal');
+ return output.slice(0,begin)+'\\warn '+PHASE_PREFIX+'data_batch_before\n'+wire.toString()+'\\warn '+PHASE_PREFIX+'data_batch_after\n'+output.slice(finish);
+}
+
+// Stateful codec used by both the live reader and offline evidence replay. It can
+// only seed from a complete observed full capture, never from expected app state.
+export function createProjectionReadSession({scope,runId,sourceSha256,assertLogicalBytes}){
+ const owned=JSON.parse(JSON.stringify(scope));scopeDigest(owned);check(typeof assertLogicalBytes==='function','Projection logical-budget callback required');
+ const binding=Object.freeze({database:'tkbdyzxwwbhkpztgjjxh',systemIdentifier:'7623125441096521075',identityNonce:'f9bc0aed-b6c4-410f-ba2a-572522d03869',organization:'org-primary',runId,scopeSha256:scopeDigest(owned),schema:'u1-observed-state-projection-v1',serializer:'postgresql-17-jsonb-text-v1',sourceSha256});
+ // Validate fixed scope/binding before any process can start.
+ buildProjectionSql(binding,owned,'0'.repeat(64));
+ let baseline=null,busy=false,poisoned=false,ordinal=0,activeSqlBytes=0,activeWireBytes=0;
+ const fixedBytes=Buffer.byteLength(JSON.stringify({binding,owned})),cached=()=>fixedBytes+(baseline?observedBaselineLogicalBytes(baseline):0),retained=()=>cached()+activeSqlBytes+activeWireBytes;
+ const budget=bytes=>{check(Number.isSafeInteger(bytes)&&bytes>=0&&bytes<=128*1024*1024,'Projection logical working-state bound');assertLogicalBytes(bytes);};
+ const fail=()=>{poisoned=true;busy=false;baseline=null;activeSqlBytes=0;activeWireBytes=0;};
+ return Object.freeze({
+  begin(){try{check(!poisoned&&!busy,'Projection session cannot overlap or resume after failure');budget(retained());busy=true;ordinal++;const sql=baseline?renderProjectedReadRuntime(owned,binding,baseline.baselineSha256):renderProtectedReadRuntime(owned);activeSqlBytes=Buffer.byteLength(JSON.stringify(sql))+Buffer.byteLength(sql);budget(retained());return sql;}catch(e){fail();throw e;}},
+  fail,
+  getRetainedLogicalBytes:retained,
+  observeWireBytes(total){try{check(!poisoned&&busy&&Number.isSafeInteger(total)&&total>=activeWireBytes/2&&total<=MAX,'Projection capture byte accounting');budget(cached()+activeSqlBytes+2*total);activeWireBytes=2*total;}catch(e){fail();throw e;}},
+  acceptWire(bytes,terminal){try{
+   check(!poisoned&&busy,'Projection capture requires its active attempt');check(terminal?.exitCode===0&&terminal.exitObserved===true&&!terminal.failure&&!terminal.manualCleanupRequired,'Clean complete capture required');
+   check(Buffer.isBuffer(bytes)&&bytes.length>0&&bytes.length<=MAX,'Projection wire byte bound');budget(retained()+3*bytes.length);
+   const wireText=new TextDecoder('utf-8',{fatal:true}).decode(bytes);check(wireText.endsWith('\n'),'Complete projected records');
+   let canonical,nextBaseline=baseline,mode;
+   if(!baseline){
+    const full=inspectProtectedRuntime(bytes); // Full33 validation must finish before cache creation.
+    const parsed=parseRaw(full.fragment),payload=parsed.children(parsed.root.entries.find(f=>f.key==='payload')),app=payload.find(f=>f.key==='appState');check(app,'Observed appState required');
+    const raw=Buffer.from(parsed.raw(app));nextBaseline=createObservedBaseline(raw,binding,owned,{rowSha256:createHash('sha256').update(raw).digest('hex'),rowBytes:raw.length,context:full.context});
+    canonical=full.canonical;mode='full-baseline';budget(fixedBytes+observedBaselineLogicalBytes(nextBaseline)+activeSqlBytes+activeWireBytes+3*bytes.length+canonical.length);
+   }else{
+    const lines=wireText.slice(0,-1).split('\n');check(lines.length===5,'Projection, floor and three groups required');
+    const floor=JSON.parse(lines[1]);check(floor.schema==='u1-protected-fragment-v1'&&floor.kind==='protected'&&floor.part===0&&floor.payload&&Object.keys(floor.payload).join(',')==='floor','Exact fresh floor fragment');
+    const context={snapshot:floor.snapshot,backend:floor.backend,transactionAt:floor.transactionAt,readOnly:true,isolation:'repeatable read'};
+    const raw=reconstructObservedState(baseline,Buffer.from(lines[0]),terminal,context);budget(retained()+3*bytes.length+3*raw.length);
+    const first={...floor,payload:{appState:JSON.parse(raw),floor:floor.payload.floor}};
+    canonical=reassembleProtectedRead(Buffer.from(JSON.stringify(first)+'\n'+lines.slice(2).join('\n')+'\n'));mode='observed-projection';
+   }
+   const readEvidence={schema:'u1-projected-read-evidence-v1',mode,ordinal,binding:{...binding},wireText};
+   const result={...JSON.parse(canonical),readEvidence};budget(fixedBytes+observedBaselineLogicalBytes(nextBaseline)+activeSqlBytes+activeWireBytes+canonical.length+Buffer.byteLength(JSON.stringify(result)));
+   baseline=nextBaseline;busy=false;activeSqlBytes=0;activeWireBytes=0;return result;
+  }catch(e){fail();throw e;}}
+ });
 }
 
 // Uses the already pinned restore-tool psql binary. No install, migration, provider
 // API, secret discovery or interactive password prompt is performed.
-export function createProtectedReader({ executable, executableSha256, scope, password, user, sslRootCert }) {
+export function createProtectedReader({ executable, executableSha256, scope, password, user, sslRootCert, projection }) {
   check(typeof password === 'string' && password && typeof user === 'string' && /^[A-Za-z0-9_]+$/.test(user), 'Missing explicit staging read credentials');
   check(typeof sslRootCert === 'string' && fs.existsSync(sslRootCert), 'Explicit TLS trust certificate required');
   check(createHash('sha256').update(fs.readFileSync(executable)).digest('hex') === executableSha256, 'Read tool bytes changed');
   const sql = renderProtectedReadRuntime(scope);
+  if(projection){check(Object.keys(projection).sort().join(',')==='assertLogicalBytes,runId,sourceSha256','Exact projection options');check(projection.sourceSha256===createHash('sha256').update(fs.readFileSync(new URL('./u1-observed-state-projection.mjs',import.meta.url))).digest('hex'),'Admitted projection source changed');}
+  const projected=projection?createProjectionReadSession({scope,...projection}):null;
   let readOrdinal = 0;
-  return () => new Promise((resolve, reject) => {
+  const read=() => new Promise((resolve, reject) => {
+    let activeSql;try{activeSql=projected?projected.begin():sql;}catch(e){reject(e);return;}
     const ordinal = ++readOrdinal, started = performance.now();
     const phases=createReadBatchObserver(),client={spawnMs:0,stdinMs:null,firstStdoutMs:null,firstStderrMs:null,closeMs:null};
     const elapsed=()=>Math.max(0,Math.round(performance.now()-started));
     let outputBytes = 0, stderrBytes = 0, stdoutLines = 0, stderrTail = '', sqlTimeout = false;
     const failure = (code, exitCode = null) => {
+      projected?.fail();
       const error = new Error(code);
       error.readDiagnostic = Object.freeze({ code, readOrdinal: ordinal,
         elapsedMs: Math.max(0, Math.round(performance.now() - started)),
@@ -248,11 +308,12 @@ export function createProtectedReader({ executable, executableSha256, scope, pas
     const timer = setTimeout(() => { failed ??= 'U1_READ_TIMEOUT'; child.kill(); }, 15000);
     child.stdout.on('data', bytes => { client.firstStdoutMs??=elapsed();outputBytes+=bytes.length;
       for (let at = bytes.indexOf(10); at !== -1; at = bytes.indexOf(10, at + 1)) stdoutLines++;
-      if (outputBytes+stderrBytes > 32 * 1024 * 1024) { failed ??= 'U1_READ_OUTPUT_LIMIT'; child.kill(); } else if(!failed)chunks.push(Buffer.from(bytes)); });
+      if (outputBytes+stderrBytes > 32 * 1024 * 1024) { failed ??= 'U1_READ_OUTPUT_LIMIT'; child.kill(); } else if(!failed){try{projected?.observeWireBytes(outputBytes+stderrBytes);chunks.push(Buffer.from(bytes));}catch{failed??='U1_READ_OUTPUT_LIMIT';child.kill();}} });
     child.stderr.on('data', bytes => {
       stderrBytes += bytes.length;
       client.firstStderrMs??=elapsed();phases.consume(Buffer.from(bytes),elapsed());
       if(outputBytes+stderrBytes>32*1024*1024){failed??='U1_READ_OUTPUT_LIMIT';child.kill();}
+      else if(!failed)try{projected?.observeWireBytes(outputBytes+stderrBytes);}catch{failed??='U1_READ_OUTPUT_LIMIT';child.kill();}
       const text = stderrTail + bytes.toString('utf8');
       sqlTimeout ||= text.includes('canceling statement due to statement timeout');
       stderrTail = text.slice(-64); // Bounded marker carry across chunks; never serialized.
@@ -260,7 +321,9 @@ export function createProtectedReader({ executable, executableSha256, scope, pas
     child.on('error', () => { clearTimeout(timer); reject(failure('U1_READ_PROCESS')); });
     child.on('close', code => { client.closeMs=elapsed();clearTimeout(timer); stderrTail = '';
       if (failed || code !== 0) return reject(failure(failed ?? (sqlTimeout ? 'U1_READ_SQL_TIMEOUT' : 'U1_READ_EXIT'), code));
-      try { resolve(JSON.parse(reassembleProtectedRuntime(Buffer.concat(chunks)))); } catch { reject(failure('U1_READ_FORMAT', code)); } });
-    child.stdin.on('error', () => { failed ??= 'U1_READ_STDIN'; });client.stdinMs=elapsed(); child.stdin.end(sql);
-  });
+      try { const bytes=Buffer.concat(chunks);resolve(projected?projected.acceptWire(bytes,{exitCode:code,exitObserved:true,failure:null,manualCleanupRequired:false}):JSON.parse(reassembleProtectedRuntime(bytes))); } catch { reject(failure('U1_READ_FORMAT', code)); } });
+    child.stdin.on('error', () => { failed ??= 'U1_READ_STDIN'; });client.stdinMs=elapsed(); child.stdin.end(activeSql);
+  }).catch(error=>{projected?.fail();throw error;});
+  read.getRetainedLogicalBytes=()=>projected?.getRetainedLogicalBytes()??0;
+  return read;
 }

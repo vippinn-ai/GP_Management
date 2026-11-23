@@ -11,6 +11,7 @@ import { expectedStartEventMetadata } from './u1-installed-contract.mjs';
 import { prepareInstalledPhase, compareInstalledPhase } from './u1-phase-expectations.mjs';
 import {SUPERVISED_LIMITS,verifySupervisedSourceHashes} from './u1-supervised-evidence.mjs';
 import {isComparisonApplicationCommit} from './u1-package-builder.mjs';
+import {projectionPolicy} from './u1-projection-policy.mjs';
 
 const DB = 'https://tkbdyzxwwbhkpztgjjxh.supabase.co';
 const ORG = 'org-primary';
@@ -48,6 +49,7 @@ export function loadBrowserPackage(file, approvedHash) {
   check(pkg.expectationPolicy == null || pkg.expectationPolicy === 'u1-runtime-expectations-v1', 'Unknown expectation policy');
   if (pkg.evidenceMode) { check(pkg.expectationPolicy === 'u1-runtime-expectations-v1', 'Supervised mode requires runtime authority'); verifySupervisedSourceHashes(pkg); }
   else check(!Object.hasOwn(pkg, 'supervisedSourceHashes') && !Object.hasOwn(pkg, 'supervisedLimits'), 'Unmarked supervised policy');
+  projectionPolicy(pkg);
   check(pkg.expectationPolicy || pkg.phases.every(phase => phase.protectedRows), 'Compact package requires expectation provider policy');
   if (pkg.expectationPolicy) check(!Object.hasOwn(pkg, 'finalProtectedRows') && pkg.phases.every(phase =>
     !Object.hasOwn(phase, 'protectedRows') && !Object.hasOwn(phase, 'uiParity')), 'Conflicting legacy expectations in compact package');
@@ -170,12 +172,16 @@ export class U1BrowserDatabaseAdapter {
     this.assertSupervisedWorking();
   }
   assertSupervisedWorking(...temporary) {
+    return this.assertSupervisedWorkingBytes(this.protectedReader?.getRetainedLogicalBytes?.() ?? 0, ...temporary);
+  }
+  assertSupervisedWorkingBytes(readerBytes, ...temporary) {
     if (!this.evidenceMode) return;
     try {
+      check(Number.isSafeInteger(readerBytes) && readerBytes >= 0 && readerBytes <= SUPERVISED_LIMITS.workingBytes, 'Invalid reader logical-byte accounting');
       const retained = [this.pkg, this.initialState, this.current, this.expectedProtected, this.latestRows,
         this.bindings, [...this.generatedIds], this.recordIndex, this.pending, this.finalSnapshot,
         this.coordinatorState?.(), ...temporary];
-      let bytes = 0;
+      let bytes = readerBytes;
       for (const value of retained) if (value !== undefined) {
         bytes += Buffer.byteLength(JSON.stringify(value));
         check(bytes <= SUPERVISED_LIMITS.workingBytes, 'Supervised logical working-state bound');
@@ -265,6 +271,7 @@ export class U1BrowserDatabaseAdapter {
   }
   async snapshot() {
     const state = await this.protectedReader(); check(state.appState?.id === 'primary', 'Missing app_state');
+    check(Boolean(projectionPolicy(this.pkg)) === Object.hasOwn(state, 'readEvidence'), 'Unmarked or missing projection evidence');
     if (this.nonOwned) check(canonicalHash(state.protectedRows._unowned) === this.nonOwned, 'Non-owned data changed');
     this.assertSupervisedWorking(state);
     this.latestRows = state.protectedRows; return state;

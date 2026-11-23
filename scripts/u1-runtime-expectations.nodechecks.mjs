@@ -6,7 +6,9 @@ import path from 'node:path';
 import {createHash} from 'node:crypto';
 import {buildCommandPlan} from './u1-command-plan.mjs';
 import {prepareDraft,draftIdentityPlan,APPLICATION_COMMIT,HARNESS_BASE_COMMIT} from './u1-package-builder.mjs';
-import {PROTECTED_TABLES} from './u1-protected-reader.mjs';
+import {PROTECTED_TABLES,PROTECTED_GROUPS,createProjectionReadSession} from './u1-protected-reader.mjs';
+import {createObservedBaseline,projectObservedFixture} from './u1-observed-state-projection.mjs';
+import {PROJECTION_SOURCE,PROJECTION_POLICY,protectedScope} from './u1-projection-policy.mjs';
 import {canonicalHash,patchArrayById} from './u1-data-reconciler.mjs';
 const sha=b=>createHash('sha256').update(b).digest('hex');
 async function fixture(fn,large=false,setup={}){
@@ -15,6 +17,7 @@ async function fixture(fn,large=false,setup={}){
  const save=(name,obj)=>{const file=path.join(dir,name),bytes=JSON.stringify(obj);fs.writeFileSync(file,bytes);return {file,sha256:sha(bytes)};};
  const runId='u1-command-offline',actors={A:{id:'00000000-0000-4000-8000-000000000001',role:'admin',active:true,organization:'org-primary'},B:{id:'00000000-0000-4000-8000-000000000002',role:'manager',active:true,organization:'org-primary'}};
  const e={schema:'u1-package-preflight-v1',runId,applicationCommit:setup.applicationCommit??APPLICATION_COMMIT,harnessCommit:HARNESS_BASE_COMMIT,project:'tkbdyzxwwbhkpztgjjxh',organization:'org-primary',systemIdentifier:'7623125441096521075',identityNonce:'f9bc0aed-b6c4-410f-ba2a-572522d03869',readOnly:true,capturedAt:'2026-11-04T12:00:00Z',scope:draftIdentityPlan(runId).scope,actors,stations:['station-a','station-b'].map(id=>({id,organization_id:'org-primary',active:true,mode:'timed'})),floor:{openSessions:0,openTabs:0,unbilledHops:0,incompleteOperationalMutations:0,incompleteFinancialMutations:0,customerNameCollisions:0},collisions:{sessionIds:0,customerIds:0,customerNames:0,mutationIds:0,auditIds:0},appState:{id:'primary',version:735,updated_by:null,updated_at:'2026-11-04T11:00:00Z',data:{sessions:[{id:'unrelated',nested:{preserve:true}}],auditLogs:[{id:'old-audit'}],unrelated:{blob:large?'x'.repeat(1024*1024):'retained'}}},protectedRows:{...Object.fromEntries(PROTECTED_TABLES.map(t=>[t,[]])),_unowned:Object.fromEntries(PROTECTED_TABLES.map(t=>[t,{count:0,md5:'d41d8cd98f00b204e9800998ecf8427e'}]))}};
+ assert.equal(e.appState.version,735); // Existing small-fixture baseline remains735->835.
  setup.preflight?.(e);
  const pre=save('pre.json',e),draft=prepareDraft({runId,applicationCommit:setup.applicationCommit??APPLICATION_COMMIT,harnessCommit:HARNESS_BASE_COMMIT,baseURL:'https://gp-management-staging-pages.breakperfectgaminglounge.workers.dev',preflightFile:pre.file,preflightSha256:pre.sha256,now:Date.parse(e.capturedAt),actors,stationIds:['station-a','station-b']}),d=save('draft.json',draft);
  const authority={schema:'u1-approved-station-pricing-v1',runId,applicationCommit:setup.applicationCommit??APPLICATION_COMMIT,harnessCommit:HARNESS_BASE_COMMIT,preflightSha256:pre.sha256,stations:e.stations.map(s=>({...s,name:`Name ${s.id}`,ltpEnabled:false,pricingSnapshot:[{id:`price-${s.id}`,stationId:s.id,label:'Standard',startMinute:0,endMinute:1440,hourlyRate:120}]}))},a=save('authority.json',authority);
@@ -39,13 +42,14 @@ async function oracleFixture(fn,setup={}){return fixture(async f=>{
 import {prepareRuntimeExpectations,runtimePackageFields} from './u1-runtime-expectations.mjs';
 import {U1BrowserDatabaseAdapter,REQUIRED_PROOF_CHECKS,loadBrowserPackage,packagePhaseExpectation,packageFinalExpectation,packagePairExpectations} from './u1-browser-database-adapter.mjs';
 import {materializeProtected} from './u1-generated-fields.mjs';
-import {analyticsBusinessDate} from './u1-installed-contract.mjs';
+import {analyticsBusinessDate,postgresJsonbText} from './u1-installed-contract.mjs';
 import {main as reconcileMain,verifyEvidenceFiles} from './reconcile-u1-evidence.mjs';
 import {runBaselinePairs,U1_IDENTITY,U1_LIMITS} from './u1-playwright-runner.mjs';
 import {verifyRunCloseout,CLOSEOUT_FLOORS,CLOSEOUT_RESIDUES} from './u1-closeout-verifier.mjs';
 import {AUTHORITY_SOURCES,AUTHORITY_TARGET} from './u1-launch-authority.mjs';
 import {LAUNCH_LIMITS} from './u1-guarded-launcher.mjs';
 import {SUPERVISED_LIMITS,SUPERVISED_SOURCES,verifySupervisedEvidence} from './u1-supervised-evidence.mjs';
+import {assertProjectionEvidenceTampering} from './u1-projection-evidence-tamper.mjs';
 // ALL receipts/requests below are synthetic unit fixtures, never staging admission.
 function admitted(f,mutate=()=>{}){
  const provider=prepareRuntimeExpectations(f.options),fields=runtimePackageFields(provider);
@@ -99,9 +103,23 @@ function assertLegacyCloseoutOversize(f,a,pkg,directory,expectedPath,observedPat
  // Preserve the actual legacy 64 MiB rejection, not a machine-path snapshot.
  const sizes=Object.fromEntries([expected,observed,report].map(x=>[x.file,fs.statSync(path.join(f.dir,x.file)).size]));assert.equal(sizes['closeout-report.json'],614);assert.ok(sizes['closeout-expected.json']>64*1024*1024&&sizes['closeout-observed.json']>64*1024*1024,'Legacy closeout oversize regression must remain explicit');assert.throws(()=>verifyRunCloseout({artifactRoot:f.dir,core,approvals,closeout,now:Date.parse('2026-11-05T06:10:00.000Z')}),/oversized evidence/);
 }
-async function runAdapter(f,{phases=250,corrupt=false,submissionFailure=false,failureMode=null,recordFailure=null,supervised=false}={}){
- const a=admitted(f,p=>{if(supervised){p.evidenceMode='u1-supervised-numbered-v1';p.supervisedLimits=SUPERVISED_LIMITS;p.supervisedSourceHashes=Object.fromEntries(SUPERVISED_SOURCES.map(name=>[name,sha(fs.readFileSync(path.resolve(import.meta.dirname,'..',name)))]));}}),pkg=loadBrowserPackage(a.file,a.sha256),directory=path.resolve('test-artifacts','u1-evidence',pkg.manifest.runId);
- assert.equal(fs.existsSync(directory),false);let adapter,created=false;
+// Synthetic observation producer for the opt-in integration test only. It is not
+// a staging adapter and does not turn oracle-generated fixtures into live evidence.
+function syntheticProjectionReader(pkg,readState,assertLogicalBytes,serialize=postgresJsonbText){
+ const scope=protectedScope(pkg),session=createProjectionReadSession({scope,runId:pkg.manifest.runId,sourceSha256:pkg.readerPolicy.sourceSha256,assertLogicalBytes});let count=0,baseline=null,binding=null;
+ const metrics={reads:0,maxWireBytes:0,maxProtectedRowsBytes:0};
+ const read=async()=>{const state=readState(),raw=Buffer.from(serialize(state.appState)),context={snapshot:`${++count}:${count+1}:`,backend:100+count,transactionAt:'2026-11-04T12:00:00Z',readOnly:true,isolation:'repeatable read'},common={schema:'u1-protected-fragment-v1',kind:'protected',snapshot:context.snapshot,backend:context.backend,transactionAt:context.transactionAt};
+  const groups=PROTECTED_GROUPS.map((g,i)=>JSON.stringify({...common,part:i+1,payload:{protectedRows:{...Object.fromEntries(g.map(t=>[t,state.protectedRows[t]])),_unowned:Object.fromEntries(g.map(t=>[t,state.protectedRows._unowned[t]]))}}}));let lines;
+  if(!baseline){const text=serialize({...common,part:0,payload:{appState:state.appState,floor:state.floor}}),chars=[...text],half=Math.ceil(chars.length/2);lines=[chars.slice(0,half).join(''),chars.slice(half).join('')].map((piece,i)=>JSON.stringify({schema:'u1-state-piece-v1',kind:'protected',part:0,piece:i,fromChar:i?half+1:1,chars:[...piece].length,totalChars:chars.length,totalBytes:Buffer.byteLength(text),sha256:sha(text),snapshot:context.snapshot,backend:context.backend,transactionAt:context.transactionAt})+'\t'+piece).concat(groups);}
+  else lines=[JSON.stringify(projectObservedFixture(raw,baseline,context)),JSON.stringify({...common,part:0,payload:{floor:state.floor}}),...groups];
+  const wire=Buffer.from(lines.join('\n')+'\n');metrics.reads++;metrics.maxWireBytes=Math.max(metrics.maxWireBytes,wire.length);metrics.maxProtectedRowsBytes=Math.max(metrics.maxProtectedRowsBytes,Buffer.byteLength(JSON.stringify(state.protectedRows)));session.begin();session.observeWireBytes(wire.length);const result=session.acceptWire(wire,{exitCode:0,exitObserved:true,failure:null,manualCleanupRequired:false});
+  if(!baseline){binding=result.readEvidence.binding;baseline=createObservedBaseline(raw,binding,scope,{rowSha256:sha(raw),rowBytes:raw.length,context});}return result;
+ };read.getRetainedLogicalBytes=session.getRetainedLogicalBytes;read.fixtureMetrics=()=>({...metrics});return read;
+}
+async function runAdapter(f,{phases=250,corrupt=false,submissionFailure=false,failureMode=null,recordFailure=null,supervised=false,projection=false,projectionSerializer=postgresJsonbText}={}){
+ assert.ok(!projection||supervised);
+ const a=admitted(f,p=>{if(supervised){p.evidenceMode='u1-supervised-numbered-v1';p.supervisedLimits=SUPERVISED_LIMITS;p.supervisedSourceHashes=Object.fromEntries(SUPERVISED_SOURCES.map(name=>[name,sha(fs.readFileSync(path.resolve(import.meta.dirname,'..',name)))]));if(projection)p.readerPolicy={schema:PROJECTION_POLICY,sourceSha256:p.supervisedSourceHashes[PROJECTION_SOURCE]};}}),pkg=loadBrowserPackage(a.file,a.sha256),directory=path.resolve('test-artifacts','u1-evidence',pkg.manifest.runId);
+ assert.equal(fs.existsSync(directory),false);let adapter,created=false,peakReaderLogicalBytes=0;
  let state={appState:structuredClone(f.input.initialAppState),protectedRows:structuredClone(f.input.initialProtectedRows),floor:{openSessions:0,openTabs:0,unbilledHops:0,incompleteOperationalMutations:0,incompleteFinancialMutations:0,customerNameCollisions:0}},submitted=0,lastRecord=null;
   const bindings={},records=[];let latestPreparedArtifact=null;const page={reload:async()=>{},request:{post:async(url,opts)=>{
   const i=submitted++,phase=packagePhaseExpectation(pkg,i);
@@ -123,18 +141,20 @@ async function runAdapter(f,{phases=250,corrupt=false,submissionFailure=false,fa
   return{status:()=>failureMode==='status'?503:200,body:async()=>Buffer.from(JSON.stringify(response))};
  }}};
  try{
-  adapter=new U1BrowserDatabaseAdapter({origin:page,observer:page,package:pkg,evidenceDirectory:directory,credentials:null,protectedReader:async()=>structuredClone(state)});created=true;
+  const protectedReader=projection?syntheticProjectionReader(pkg,()=>state,bytes=>{peakReaderLogicalBytes=Math.max(peakReaderLogicalBytes,bytes);adapter.assertSupervisedWorkingBytes(bytes);},projectionSerializer):async()=>structuredClone(state);
+  adapter=new U1BrowserDatabaseAdapter({origin:page,observer:page,package:pkg,evidenceDirectory:directory,credentials:null,protectedReader});created=true;
   adapter.current=structuredClone(state.appState);adapter.initialState=structuredClone(state.appState);adapter.expectedProtected=structuredClone(state.protectedRows);adapter.latestRows=structuredClone(state.protectedRows);adapter.nonOwned=canonicalHash(state.protectedRows._unowned);
    const originalRecord=adapter.record.bind(adapter);adapter.record=async value=>{lastRecord=value.phase;records.push(value.phase);if(value.phase===recordFailure||recordFailure&&value.phase==='submission-failure')throw new Error('private evidence I/O detail');const artifact=await originalRecord(value);if(value.phase==='prepared-command')latestPreparedArtifact=artifact;return artifact;};
   if(phases===250&&!corrupt&&!submissionFailure&&!failureMode&&!recordFailure){
-   adapter.preflight=async()=>{await adapter.record({phase:'preflight',...state});return{pairs:pkg.pairs,appState:structuredClone(state.appState)};};
+   adapter.preflight=async()=>{const observed=projection?await adapter.snapshot():state;await adapter.record({phase:'preflight',...observed});return{pairs:pkg.pairs,appState:structuredClone(state.appState)};};
    adapter.assertPair=async pair=>Object.fromEntries(['A','B'].map(slot=>[slot,Object.fromEntries(['A','B'].map(suffix=>{const row=state.protectedRows.sessions.find(s=>s.id===pair[suffix==='A'?'aId':'bId']);return[suffix,{sessionId:row.id,customerName:row.customer_name,station:pair['station'+suffix]}];}))]));
    adapter.read=async(_slot,_table,filters)=>state.protectedRows.sessions.filter(s=>filters.id.slice(4,-1).split(',').includes(s.id));adapter.queues=async()=>({origin:[],observer:[]});
    let tick=0;const result=await runBaselinePairs(adapter,{manifest:pkg.manifest,manifestHash:canonicalHash(pkg.manifest),discovery:[U1_IDENTITY],limits:U1_LIMITS,clock:()=>tick++});
-   assert.equal(result.status,'completed-unverified');assert.equal(submitted,250);assert.equal(adapter.current.version,835);
+   assert.equal(result.status,'completed-unverified');assert.equal(submitted,250);assert.equal(adapter.current.version,f.input.initialAppState.version+100);if(f.input.initialAppState.version===735)assert.equal(adapter.current.version,835);
     if(supervised){
      const index=path.join(directory,'supervised-index.json'),originalIndex=fs.readFileSync(index),parsed=JSON.parse(originalIndex),result=verifySupervisedEvidence(index,sha(originalIndex));
      assert.equal(result.status,'passed');assert.equal(result.numberedRecords,1353);assert.equal(result.phases,250);assert.equal(result.compatibilityCommits,100);assert.equal(result.samples,50);
+     if(projection)assert.deepEqual(assertProjectionEvidenceTampering(index,sha(originalIndex)),{cases:['ordinal','mode','truncated-wire'],restored:true});
      const rejectIndex=(mutate,pattern)=>{const changed=structuredClone(parsed);mutate(changed);const bytes=Buffer.from(JSON.stringify(changed));fs.writeFileSync(index,bytes);try{assert.throws(()=>verifySupervisedEvidence(index,sha(bytes)),pattern);}finally{fs.writeFileSync(index,originalIndex);}};
      rejectIndex(value=>value.records.pop(),/Incomplete record count/);
      rejectIndex(value=>value.records.push(structuredClone(value.records.at(-1))),/Incomplete record count/);
@@ -146,7 +166,7 @@ async function runAdapter(f,{phases=250,corrupt=false,submissionFailure=false,fa
      rejectIndex(value=>value.authority.packageFile=path.join(path.dirname(value.authority.packageFile),'credentials.json'),/Canonical non-secret package JSON/);
      const first=path.join(directory,parsed.records[0].file),originalFirst=fs.readFileSync(first);fs.writeFileSync(first,Buffer.concat([originalFirst,Buffer.from(' ')]));try{assert.throws(()=>verifySupervisedEvidence(index,sha(originalIndex)),/Record hash\/size mismatch/);}finally{fs.writeFileSync(first,originalFirst);}
      const second=path.join(directory,parsed.records[1].file),originalSecond=fs.readFileSync(second),replayed=JSON.parse(originalSecond);replayed.previousRecordHash='f'.repeat(64);const replayedBytes=Buffer.from(JSON.stringify(replayed));fs.writeFileSync(second,replayedBytes);try{rejectIndex(value=>{value.records[1].sha256=sha(replayedBytes);value.records[1].bytes=replayedBytes.length;},/Broken record chronology/);}finally{fs.writeFileSync(second,originalSecond);fs.writeFileSync(index,originalIndex);}
-     assert.equal(sha(fs.readFileSync(index)),sha(originalIndex));assert.equal(sha(fs.readFileSync(first)),parsed.records[0].sha256);assert.equal(sha(fs.readFileSync(second)),parsed.records[1].sha256);return;
+     assert.equal(sha(fs.readFileSync(index)),sha(originalIndex));assert.equal(sha(fs.readFileSync(first)),parsed.records[0].sha256);assert.equal(sha(fs.readFileSync(second)),parsed.records[1].sha256);return {numberedBytes:adapter.numberedBytes,maxRecordBytes:Math.max(...parsed.records.map(r=>r.bytes)),indexBytes:originalIndex.length,records:parsed.records.length,peakReaderLogicalBytes,...(protectedReader.fixtureMetrics?.()??{})};
     }
    const expected=path.join(directory,'expected.json'),observed=path.join(directory,'observed.json'),report=path.join(directory,'offline-report.json'),expectedHash=sha(fs.readFileSync(expected));assert.equal(reconcileMain([expected,expectedHash,observed,report]),0);const cliReport=JSON.parse(fs.readFileSync(report));assert.equal(cliReport.ledger.compatibilityCommits,100);const before=fs.readdirSync(directory).sort(),readOnlyReport=verifyEvidenceFiles(expected,expectedHash,observed),after=fs.readdirSync(directory).sort();assert.deepEqual(after,before);assert.deepEqual(readOnlyReport,cliReport);const frozen=v=>!v||typeof v!=='object'||Object.isFrozen(v)&&Object.values(v).every(frozen);assert.equal(frozen(readOnlyReport),true);assertLegacyCloseoutOversize(f,a,pkg,directory,expected,observed,report);return;
   }
@@ -166,7 +186,7 @@ async function runAdapter(f,{phases=250,corrupt=false,submissionFailure=false,fa
     samples.push({...pair,index:pair.index,elapsedMs:1,outcome:'completed',...result,intentHash:canonicalHash(intent),parityHash:canonicalHash(expectedParity)});
    }else await adapter.executePhase(i);
   }
-  assert.equal(submitted,phases);assert.equal(adapter.current.version,735+Math.floor(phases/5)*2);assert.notEqual(adapter.current,state.appState);assert.deepEqual(adapter.current,state.appState);
+  assert.equal(submitted,phases);assert.equal(adapter.current.version,f.input.initialAppState.version+Math.floor(phases/5)*2);assert.notEqual(adapter.current,state.appState);assert.deepEqual(adapter.current,state.appState);
   await assert.rejects(adapter.executePhase(phases-1),/Out-of-order/);
   if(phases===250){
    await adapter.postflight({failed:false});await adapter.record({phase:'terminal',status:'completed-unverified',samples});
@@ -187,6 +207,38 @@ test('actual adapter 250 phases produce exact supervised numbered evidence and c
   assert.fail(`Supervised 250-phase run failed: ${JSON.stringify(messages)}`);
  }
 }));
+test('projection opt-in completes 250 phases and replays raw full/projection evidence with unchanged limits',async()=>oracleFixture(async f=>{
+ await runAdapter(f,{supervised:true,projection:true});
+},{preflight:e=>{e.appState.data.customers=[];}}));
+// Capacity-only synthetic encoding of parsed historical JSON values. Key ordering
+// and spacing match the fixture protocol; this is NOT native PG byte-equivalence
+// evidence. Unlike the small fixture, historical rows contain Unicode/decimals.
+function capacityFixtureText(value){
+ if(value===null||typeof value==='boolean'||typeof value==='string')return JSON.stringify(value);
+ if(typeof value==='number'){assert.ok(Number.isFinite(value)&&!Object.is(value,-0),'Unsupported capacity numeric value');return JSON.stringify(value);}
+ assert.ok(Array.isArray(value)||value&&Object.getPrototypeOf(value)===Object.prototype,'Unsupported capacity JSON value');
+ if(Array.isArray(value)){assert.equal(Object.keys(value).length,value.length);return '['+value.map(capacityFixtureText).join(', ')+']';}
+ return '{'+Object.keys(value).sort((a,b)=>Buffer.byteLength(a)-Buffer.byteLength(b)||Buffer.compare(Buffer.from(a),Buffer.from(b))).map(k=>JSON.stringify(k)+': '+capacityFixtureText(value[k])).join(', ')+'}';
+}
+function historicalCapacityPreflight(e){
+ const read=(relative,digest)=>{const bytes=fs.readFileSync(fileURLToPath(new URL(relative,import.meta.url)));assert.equal(sha(bytes),digest,'Historical capacity fixture drift');return JSON.parse(bytes);};
+ const base=read('../../../evidence/u1-staging-fixtures-20261113/setup-after-attempt/raw.json','f20ae646306070353cf0e3da37cbe7890525857d3e9ea205de6dc5aaa441d95d');
+ const append=read('../../../evidence/u1-complete-local-seed-20261113/planned-append.json','798c6b21711659d4dd8f305f960cd674bda932935aed285fb33df51ee749eb08');
+ assert.equal(Object.keys(append).length,16);const row=structuredClone(base.appState);
+ for(const [key,rows]of Object.entries(append)){assert.ok(Array.isArray(rows)&&Array.isArray(row.data[key]));row.data[key]=[...row.data[key],...rows];}
+ // Historical PG byte proof measures data::text, not the complete row. The
+ // synthetic row additionally includes 147 bytes of metadata and delimiters.
+ assert.equal(Buffer.byteLength(JSON.stringify(row)),4623166);assert.equal(Buffer.byteLength(JSON.stringify(row.data)),4623028);assert.equal(Buffer.byteLength(capacityFixtureText(row.data)),4899869);assert.equal(Buffer.byteLength(capacityFixtureText(row)),4900016);assert.ok(Buffer.byteLength(capacityFixtureText(row.data))>=4811943);
+ assert.equal(base.protectedRows.analytics_dirty_dates.length,20);assert.equal(Buffer.byteLength(JSON.stringify(base.protectedRows.analytics_dirty_dates)),2761);assert.equal(Object.keys(base.protectedRows._unowned).length,33);assert.equal(Buffer.byteLength(JSON.stringify(base.protectedRows._unowned)),2402);
+ e.appState=row;e.protectedRows.analytics_dirty_dates=structuredClone(base.protectedRows.analytics_dirty_dates);e.protectedRows._unowned=structuredClone(base.protectedRows._unowned);
+ // Other owned groups remain empty for fresh synthetic IDs; do not inject the
+ // old capture's unrelated owned rows. Every group/fingerprint stays verified.
+}
+test('historical-volume projection capacity completes250 with unchanged record disk and logical caps',async()=>oracleFixture(async f=>{
+ const measured=await runAdapter(f,{supervised:true,projection:true,projectionSerializer:capacityFixtureText});
+ assert.equal(measured.records,1353);assert.ok(measured.numberedBytes<=SUPERVISED_LIMITS.totalRecordBytes);assert.ok(measured.maxRecordBytes<=SUPERVISED_LIMITS.recordBytes);assert.ok(measured.indexBytes<=SUPERVISED_LIMITS.indexBytes);assert.ok(measured.peakReaderLogicalBytes<=SUPERVISED_LIMITS.workingBytes);
+ console.log(JSON.stringify({historicalCapacity:true,currentStagingAuthority:false,...measured}));
+},{preflight:historicalCapacityPreflight}));
 test('actual adapter rejects unrelated app_state corruption before advancing',async()=>oracleFixture(async f=>{await runAdapter(f,{phases:1,corrupt:true});}));
 test('actual adapter poisons after ambiguous submission without next POST',async()=>oracleFixture(async f=>{await runAdapter(f,{phases:1,submissionFailure:true});}));
 test('actual adapter rejects canonical time/version/status drift with no next POST',async()=>oracleFixture(async f=>{for(const failureMode of ['time','version','status'])await runAdapter(f,{phases:4,failureMode});}));
