@@ -161,6 +161,8 @@ export function InventoryPanel(props: {
   stockMovements: StockMovement[];
   itemForm: InventoryItem;
   editItemForm: InventoryItem | null;
+  editItemError?: string;
+  editItemSaving?: boolean;
   useCustomItemCategory: boolean;
   customItemCategory: string;
   useCustomEditItemCategory: boolean;
@@ -1062,131 +1064,134 @@ export function InventoryPanel(props: {
 
       {editItemForm && (
         <Modal title={`Edit Inventory Item${editItemForm.name ? ` - ${editItemForm.name}` : ""}`} onClose={props.onCloseEditInventoryModal}>
-          <form className="form-grid" onSubmit={props.onSaveEditedInventoryItem}>
-            <label>
-              <span>Item Name</span>
-              <input
-                required
-                value={editItemForm.name}
-                onChange={(event) => props.onEditItemFormChange({ ...editItemForm, name: event.target.value })}
-              />
-            </label>
-            <label>
-              <span>Category</span>
-              <select
-                value={useCustomEditItemCategory ? "__other__" : editItemForm.category}
-                onChange={(event) => {
-                  const nextValue = event.target.value;
-                  if (nextValue === "__other__") {
-                    props.onUseCustomEditItemCategoryChange(true);
-                    props.onCustomEditItemCategoryChange(editItemForm.category);
-                    return;
-                  }
-                  props.onUseCustomEditItemCategoryChange(false);
-                  props.onCustomEditItemCategoryChange("");
-                  props.onEditItemFormChange({ ...editItemForm, category: nextValue });
-                }}
-              >
-                <option value="">Select category</option>
-                {inventoryCategoryOptions.map((category) => (
-                  <option key={category} value={category}>{category}</option>
-                ))}
-                <option value="__other__">Other</option>
-              </select>
-            </label>
-            {useCustomEditItemCategory && (
+          <form onSubmit={props.onSaveEditedInventoryItem}>
+            {props.editItemError && <div className="warning-banner" role="alert">{props.editItemError}</div>}
+            <fieldset className="form-grid" disabled={props.editItemSaving} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
               <label>
-                <span>New Category</span>
+                <span>Item Name</span>
                 <input
                   required
-                  value={customEditItemCategory}
-                  onChange={(event) => {
-                    props.onCustomEditItemCategoryChange(event.target.value);
-                    props.onEditItemFormChange({ ...editItemForm, category: event.target.value });
-                  }}
-                  placeholder="Enter new category"
+                  value={editItemForm.name}
+                  onChange={(event) => props.onEditItemFormChange({ ...editItemForm, name: event.target.value })}
                 />
               </label>
-            )}
-            <label>
-              <span>{isEditItemFormCigarette ? "Price (per single)" : "Price"}</span>
-              <NumericInput
-                required
-                mode="decimal"
-                min={0}
-                value={editItemForm.price}
-                onValueChange={(value) => props.onEditItemFormChange({ ...editItemForm, price: value })}
-              />
-            </label>
-            {isEditItemFormCigarette && (
-              <>
+              <label>
+                <span>Category</span>
+                <select
+                  value={useCustomEditItemCategory ? "__other__" : editItemForm.category}
+                  onChange={(event) => {
+                    const nextValue = event.target.value;
+                    if (nextValue === "__other__") {
+                      props.onUseCustomEditItemCategoryChange(true);
+                      props.onCustomEditItemCategoryChange(editItemForm.category);
+                      return;
+                    }
+                    props.onUseCustomEditItemCategoryChange(false);
+                    props.onCustomEditItemCategoryChange("");
+                    props.onEditItemFormChange({ ...editItemForm, category: nextValue });
+                  }}
+                >
+                  <option value="">Select category</option>
+                  {inventoryCategoryOptions.map((category) => (
+                    <option key={category} value={category}>{category}</option>
+                  ))}
+                  <option value="__other__">Other</option>
+                </select>
+              </label>
+              {useCustomEditItemCategory && (
                 <label>
-                  <span>Pack Size (cigarettes per pack)</span>
-                  <NumericInput
+                  <span>New Category</span>
+                  <input
                     required
-                    min={1}
-                    value={editItemForm.cigarettePack?.size ?? 10}
-                    onValueChange={(value) => props.onEditItemFormChange({ ...editItemForm, cigarettePack: { size: value, packPrice: editItemForm.cigarettePack?.packPrice ?? 0 } })}
+                    value={customEditItemCategory}
+                    onChange={(event) => {
+                      props.onCustomEditItemCategoryChange(event.target.value);
+                      props.onEditItemFormChange({ ...editItemForm, category: event.target.value });
+                    }}
+                    placeholder="Enter new category"
                   />
                 </label>
-                <label>
-                  <span>Pack Price</span>
-                  <NumericInput
-                    required
-                    mode="decimal"
-                    min={0}
-                    value={editItemForm.cigarettePack?.packPrice ?? 0}
-                    onValueChange={(value) => props.onEditItemFormChange({ ...editItemForm, cigarettePack: { size: editItemForm.cigarettePack?.size ?? 10, packPrice: value } })}
-                  />
-                </label>
-              </>
-            )}
-            <label>
-              <span>Opening Stock</span>
-              <NumericInput
-                required
-                min={0}
-                value={editItemForm.stockQty}
-                onValueChange={(value) => props.onEditItemFormChange({ ...editItemForm, stockQty: value })}
+              )}
+              <label>
+                <span>{isEditItemFormCigarette ? "Price (per single)" : "Price"}</span>
+                <NumericInput
+                  required
+                  mode="decimal"
+                  min={0}
+                  value={editItemForm.price}
+                  onValueChange={(value) => props.onEditItemFormChange({ ...editItemForm, price: value })}
+                />
+              </label>
+              {isEditItemFormCigarette && (
+                <>
+                  <label>
+                    <span>Pack Size (cigarettes per pack)</span>
+                    <NumericInput
+                      required
+                      min={1}
+                      value={editItemForm.cigarettePack?.size ?? 10}
+                      onValueChange={(value) => props.onEditItemFormChange({ ...editItemForm, cigarettePack: { size: value, packPrice: editItemForm.cigarettePack?.packPrice ?? 0 } })}
+                    />
+                  </label>
+                  <label>
+                    <span>Pack Price</span>
+                    <NumericInput
+                      required
+                      mode="decimal"
+                      min={0}
+                      value={editItemForm.cigarettePack?.packPrice ?? 0}
+                      onValueChange={(value) => props.onEditItemFormChange({ ...editItemForm, cigarettePack: { size: editItemForm.cigarettePack?.size ?? 10, packPrice: value } })}
+                    />
+                  </label>
+                </>
+              )}
+              <label>
+                <span>Opening Stock</span>
+                <NumericInput
+                  required
+                  min={0}
+                  value={editItemForm.stockQty}
+                  onValueChange={(value) => props.onEditItemFormChange({ ...editItemForm, stockQty: value })}
+                />
+              </label>
+              <label>
+                <span>Low Stock Threshold</span>
+                <NumericInput
+                  required
+                  min={0}
+                  value={editItemForm.lowStockThreshold}
+                  onValueChange={(value) => props.onEditItemFormChange({ ...editItemForm, lowStockThreshold: value })}
+                />
+              </label>
+              <label>
+                <span>Barcode</span>
+                <input
+                  value={editItemForm.barcode}
+                  onChange={(event) => props.onEditItemFormChange({ ...editItemForm, barcode: event.target.value })}
+                />
+              </label>
+              <label className="checkbox-field">
+                <input
+                  type="checkbox"
+                  checked={editItemForm.isReusable}
+                  onChange={(event) => props.onEditItemFormChange({ ...editItemForm, isReusable: event.target.checked })}
+                />
+                <span>Reusable item</span>
+              </label>
+              <SaleVariantsEditor
+                item={editItemForm}
+                heading="Sale Variants"
+                onChange={props.onEditItemFormChange}
               />
-            </label>
-            <label>
-              <span>Low Stock Threshold</span>
-              <NumericInput
-                required
-                min={0}
-                value={editItemForm.lowStockThreshold}
-                onValueChange={(value) => props.onEditItemFormChange({ ...editItemForm, lowStockThreshold: value })}
-              />
-            </label>
-            <label>
-              <span>Barcode</span>
-              <input
-                value={editItemForm.barcode}
-                onChange={(event) => props.onEditItemFormChange({ ...editItemForm, barcode: event.target.value })}
-              />
-            </label>
-            <label className="checkbox-field">
-              <input
-                type="checkbox"
-                checked={editItemForm.isReusable}
-                onChange={(event) => props.onEditItemFormChange({ ...editItemForm, isReusable: event.target.checked })}
-              />
-              <span>Reusable item</span>
-            </label>
-            <SaleVariantsEditor
-              item={editItemForm}
-              heading="Sale Variants"
-              onChange={props.onEditItemFormChange}
-            />
-            <div className="button-row field-span-full">
-              <button className="secondary-button" type="button" onClick={props.onCloseEditInventoryModal}>
-                Cancel
-              </button>
-              <button className="primary-button" type="submit">
-                Update Item
-              </button>
-            </div>
+              <div className="button-row field-span-full">
+                <button className="secondary-button" type="button" onClick={props.onCloseEditInventoryModal}>
+                  Cancel
+                </button>
+                <button className="primary-button" type="submit">
+                  {props.editItemSaving ? "Saving…" : "Update Item"}
+                </button>
+              </div>
+            </fieldset>
           </form>
         </Modal>
       )}

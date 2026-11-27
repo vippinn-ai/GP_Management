@@ -20,6 +20,7 @@ import type {
 } from "../types";
 
 export interface OperationalRpcCommitResult {
+  editedCatalogItem?: InventoryItem;
   canonicalChange?: Partial<Pick<AppData, "sessions" | "sessionPauseLogs" | "customerTabs" | "auditLogs">>;
   mutationId: string;
   rpcName: string;

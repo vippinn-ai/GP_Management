@@ -1,13 +1,14 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { getSupabaseClient } from "../backend";
-import type { OperationalMutation, OperationalMutationKind } from "../operationalSync";
-import { loadNormalizedLiveDataByIds, loadNormalizedAuditLogsByIds } from "./normalizedReads";
+import type { CatalogItemEditPayload, OperationalMutation, OperationalMutationKind } from "../operationalSync";
+import { loadNormalizedLiveDataByIds, loadNormalizedAuditLogsByIds, loadNormalizedInventoryItemsByIds } from "./normalizedReads";
 import { resolveNormalizedOrganizationId } from "./normalizedOrganization";
 import type { OperationalRpcCommitResult } from "./types";
 
 const OPERATIONAL_RPC_TIMEOUT_MS = 15_000;
 
 export const OPERATIONAL_RPC_FUNCTION_NAMES: Record<OperationalMutationKind, string> = Object.freeze({
+  editInventoryItem: "commit_inventory_item_edit",
   startSession: "start_session",
   pauseSession: "pause_session",
   resumeSession: "resume_session",
@@ -235,10 +236,11 @@ export async function invokeOperationalMutationRpc(
   const auditId = toOptionalString(toRecord(source.auditLog).id);
   const session = toRecord(source.session);
   const rejectedEntity = tabRejection ? toRecord(source.tab) : session;
-  const payload = canonicalHop || rejection ? {
+  const catalogEdit = mutation.kind === "editInventoryItem";
+  const payload = canonicalHop || rejection || catalogEdit ? {
     organization_id: organizationId, mutation_id: mutation.id, mutation_kind: mutation.kind,
     entity_type: mutation.entityType, entity_id: mutation.entityId,
-    payload: rejection
+    payload: catalogEdit ? mutation.payload : rejection
       ? { reason: rejectedEntity.closeReason, audit_log_id: auditId, expected_revision: mutation.rejectionRevision }
       : { effective_ended_at: session.endedAt, audit_log_id: auditId, expected_revision: mutation.hopRevision }
   } : buildOperationalRpcPayload(mutation, organizationId);
@@ -267,6 +269,26 @@ export async function invokeOperationalMutationRpc(
     organizationId,
     rpcName
   });
+  if (catalogEdit) {
+    const row = toRecord(result.data);
+    const edit = mutation.payload as CatalogItemEditPayload;
+    if (row.mutation_id !== mutation.id || row.entity_id !== mutation.entityId ||
+        row.entity_type !== "inventory_item" || row.organization_id !== organizationId || !mapped.eventId) {
+      throw new Error("The inventory edit response could not be verified. Retry in Live actions.");
+    }
+    const [items, audits] = await Promise.all([
+      loadNormalizedInventoryItemsByIds(organizationId, [mutation.entityId], client),
+      loadNormalizedAuditLogsByIds(organizationId, [edit.audit_log_id], client)
+    ]);
+    if (items.length !== 1 || items[0].id !== mutation.entityId || audits.length !== 1 ||
+        audits[0].id !== edit.audit_log_id || audits[0].userId !== mutation.userId ||
+        audits[0].entityId !== mutation.entityId || audits[0].entityType !== "inventory_item" ||
+        audits[0].action !== "inventory_updated") {
+      throw new Error("The inventory edit records could not be verified. Retry in Live actions.");
+    }
+    mapped.editedCatalogItem = items[0];
+    mapped.canonicalChange = { auditLogs: audits };
+  }
   if (canonicalHop || rejection) {
     const row = toRecord(result.data);
     if (row.mutation_id !== mutation.id || row.entity_id !== mutation.entityId ||

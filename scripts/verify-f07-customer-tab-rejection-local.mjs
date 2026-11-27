@@ -9,18 +9,18 @@ const org = "org-primary";
 const call = async (client, name, command) =>
   (await client.query("select public." + name + "($1) as result", [command])).rows[0].result;
 
-function checkout(tabId) {
+export function checkout(tabId, itemId = "tab-water") {
   const id = "bill-" + tabId;
   const bill = {id, billNumber:id, status:"issued", paymentMode:"cash", receiptType:"digital",
     amountPaid:12, amountDue:0, subtotal:12, total:12, totalDiscountAmount:0,
-    lines:[{id:"line-"+tabId, type:"inventory_item", description:"Tab water", inventoryItemId:"tab-water",
+    lines:[{id:"line-"+tabId, type:"inventory_item", description:"Tab water", inventoryItemId:itemId,
       quantity:1, unitPrice:12, subtotal:12, total:12}]};
   return {organization_id:org, mutation_id:"checkout-"+tabId, mutation_kind:"commitCheckoutBill",
     entity_type:"customer_tab", entity_id:tabId, payload:{
       mode:"customer_tab", primary_bill:bill, bill_updates:[bill], source_customer_tab_ids:[tabId],
       customer_tab_updates:[{id:tabId, status:"closed", closedAt:new Date().toISOString(), closeDisposition:"billed", closedBillId:id}],
       payments:[{id:"pay-"+tabId, billId:id, mode:"cash", amount:12}],
-      stock_movements:[{id:"move-"+tabId,itemId:"tab-water",type:"sale",reason:"Tab checkout",quantity:-1,relatedBillId:id}],
+      stock_movements:[{id:"move-"+tabId,itemId,type:"sale",reason:"Tab checkout",quantity:-1,relatedBillId:id}],
       audit_logs:[{id:"issue-"+tabId,action:"bill_issued",entityType:"bill",entityId:id,message:"Bill issued"}]
     }};
 }

@@ -18,6 +18,8 @@ import {
   type OperationalEventRow
 } from "./normalizedRealtime";
 import {
+  loadMissedCatalogEdits,
+  loadInventoryCategoryNames,
   loadNormalizedAppDataOverlay,
   loadNormalizedAuditLogs,
   loadNormalizedExpenseAdminData,
@@ -117,11 +119,20 @@ function appendUniqueRecordsById<T extends { id: string }>(baseRecords: T[], nex
   return [...baseRecords, ...nextRecords.filter((record) => !existingIds.has(record.id))];
 }
 
-export function mergeNormalizedAppDataOverlay(baseAppData: AppData, overlayAppData: Partial<AppData>): AppData {
+export function mergeNormalizedAppDataOverlay(baseAppData: AppData, overlayAppData: Partial<AppData>, editedCatalogItem?: AppData["inventoryItems"][number]): AppData {
   const merged = {
     ...baseAppData,
     ...overlayAppData
   };
+  if (editedCatalogItem) {
+    const current = merged.inventoryItems.find(item => item.id === editedCatalogItem.id);
+    if ((editedCatalogItem.catalogRowVersion ?? 0) >= (current?.catalogRowVersion ?? 0)) {
+      merged.inventoryItems = mergeRecordsById(merged.inventoryItems, [editedCatalogItem]);
+      if (!merged.inventoryCategories.includes(editedCatalogItem.category)) {
+        merged.inventoryCategories = [...merged.inventoryCategories, editedCatalogItem.category];
+      }
+    }
+  }
   if (overlayAppData.bills) {
     merged.bills = mergeRecordsById<Bill>(baseAppData.bills, overlayAppData.bills);
   }
@@ -473,7 +484,7 @@ export function createNormalizedRemoteDataGateway(_flags: BackendFeatureFlags): 
             } else {
               lastSnapshot = {
                 ...lastSnapshot,
-                appData: mergeNormalizedAppDataOverlay(lastSnapshot.appData, overlay.appData),
+                appData: mergeNormalizedAppDataOverlay(lastSnapshot.appData, overlay.appData, overlay.editedCatalogItem),
                 version: overlay.appStateVersion ?? lastSnapshot.version,
                 sourceMutationId: overlay.sourceMutationId,
                 refreshedSlices: overlay.refreshedSlices
@@ -515,7 +526,11 @@ export function createNormalizedRemoteDataGateway(_flags: BackendFeatureFlags): 
             let snapshot: RemoteAppDataSnapshot;
             if (!joined && previous && !needsFullRecovery) {
               const org = await resolveNormalizedOrganizationId(client);
-              const live = await loadNormalizedLiveData(org, client);
+              const [live, catalogEdits, categories] = await Promise.all([
+                loadNormalizedLiveData(org, client),
+                _flags.normalizedCatalogEdit ? loadMissedCatalogEdits(org, previous.appData.inventoryItems, client) : [],
+                _flags.normalizedCatalogEdit ? loadInventoryCategoryNames(org, client) : undefined
+              ]);
               const present = new Set(live.sessions.map((row) => row.id));
               const tabs = new Set(live.customerTabs.map((row) => row.id));
               const gone = await loadNormalizedLiveDataByIds(org, {
@@ -523,8 +538,10 @@ export function createNormalizedRemoteDataGateway(_flags: BackendFeatureFlags): 
                   (row.status !== "closed" || (row.closeDisposition === "hopped" && !row.closedBillId))).map((row) => row.id),
                 customerTabIds: previous.appData.customerTabs.filter((row) => row.status === "open" && !tabs.has(row.id)).map((row) => row.id)
               }, client);
-              const appData = mergeNormalizedAppDataOverlay(previous.appData, live);
-              snapshot = { ...previous, appData: mergeNormalizedAppDataOverlay(appData, gone) };
+              const appData = mergeNormalizedAppDataOverlay(previous.appData, { ...live, ...(categories ? { inventoryCategories: categories } : {}) });
+              snapshot = { ...previous, appData: catalogEdits.reduce(
+                (data, item) => mergeNormalizedAppDataOverlay(data, {}, item), mergeNormalizedAppDataOverlay(appData, gone)
+              ) };
             } else {
               snapshot = await loadNormalizedBootstrapSnapshot();
             }

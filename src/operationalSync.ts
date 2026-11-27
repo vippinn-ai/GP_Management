@@ -4,6 +4,7 @@ import type {
   Customer,
   CustomerTab,
   CustomerTabItem,
+  InventoryItem,
   Session,
   SessionComboApplication,
   SessionItem,
@@ -23,6 +24,7 @@ import {
 export const PENDING_OPERATION_STORAGE_KEY = "game-parlour-management-system/pending-operations/v1";
 
 export type OperationalMutationKind =
+  | "editInventoryItem"
   | "startSession"
   | "pauseSession"
   | "resumeSession"
@@ -262,7 +264,16 @@ interface SaveLiveCustomerTabDetailsPayload {
   auditLog?: AuditLog;
 }
 
+export interface CatalogItemEditPayload {
+  expected_revision: number;
+  audit_log_id: string;
+  item: Pick<InventoryItem, "name" | "category" | "price" | "lowStockThreshold" | "barcode" |
+    "isReusable" | "sellBaseItem" | "cigarettePack" | "saleVariants">;
+  stock?: { expected: number; quantity: number };
+}
+
 export type OperationalMutationPayload =
+  | CatalogItemEditPayload
   | StartSessionPayload
   | PauseSessionPayload
   | ResumeSessionPayload
@@ -294,7 +305,7 @@ export interface OperationalMutation {
   createdAt: string;
   baseVersion: number;
   status: OperationalSyncStatus;
-  entityType: "session" | "customer_tab";
+  entityType: "session" | "customer_tab" | "inventory_item";
   entityId: string;
   payload: OperationalMutationPayload;
   failureReason?: string;
@@ -376,7 +387,7 @@ export function reconcileOperationalServerIdentity(
 }
 
 export function hasPinnedOperationalCommand(mutation: OperationalMutation): boolean {
-  return (mutation.kind === "hopSession" && Boolean(mutation.hopRevision)) ||
+  return mutation.kind === "editInventoryItem" || (mutation.kind === "hopSession" && Boolean(mutation.hopRevision)) ||
     ((mutation.kind === "rejectSession" || mutation.kind === "rejectCustomerTab") && Boolean(mutation.rejectionRevision));
 }
 
@@ -571,6 +582,8 @@ function getSessionPayload(mutation: OperationalMutation): StartSessionPayload {
 
 export function validateOperationalMutation(appData: AppData, mutation: OperationalMutation): OperationalValidationResult {
   switch (mutation.kind) {
+    case "editInventoryItem":
+      return { ok: true }; // Server verifies the captured revision before applying a non-optimistic edit.
     case "startSession": {
       const payload = getSessionPayload(mutation);
       if (appData.sessions.some((session) => session.id === payload.session.id)) {

@@ -6,6 +6,8 @@ import {
   buildNormalizedConfigData,
   buildNormalizedLiveData,
   loadNormalizedAppDataOverlay,
+  loadNormalizedCatalogData,
+  loadNormalizedInventoryItemsByIds,
   mapNormalizedAuditLog
 } from "./normalizedReads";
 
@@ -643,6 +645,30 @@ describe("normalized live read mapping", () => {
       startedAt: "2026-08-24T11:39:00.000Z",
       endedAt: "2026-08-24T11:40:00.000Z"
     });
+  });
+});
+
+describe("catalog row and variant consistency", () => {
+  it("reads the revision, quantity and variants in one organization-scoped statement for startup and deltas", async () => {
+    const reads: URL[] = [];
+    const client = createClient("https://catalog.example.test", "test-key", {
+      auth: { persistSession: false, autoRefreshToken: false },
+      global: { fetch: async input => {
+        reads.push(new URL(String(input)));
+        return Response.json([{ id: "item-1", name: "Juice", stock_qty: 6, price: 12, catalog_revision: 2,
+          catalog_row_version: 4, sale_variants: [{ inventory_item_id: "item-1", id: "double", name: "Double",
+            price: 22, stock_units_per_sale: 2, active: true }] }]);
+      } }
+    });
+    const all = await loadNormalizedCatalogData("org", client);
+    const changed = await loadNormalizedInventoryItemsByIds("org", ["item-1"], client);
+    expect(all.inventoryItems).toEqual(changed);
+    expect(changed[0]).toMatchObject({ stockQty: 6, price: 12, catalogRevision: 2, catalogRowVersion: 4,
+      saleVariants: [{ id: "double", price: 22, stockUnitsPerSale: 2 }] });
+    expect(reads).toHaveLength(2);
+    expect(reads.every(url => url.pathname.endsWith("/inventory_items") &&
+      url.searchParams.get("organization_id") === "eq.org" && url.searchParams.get("select")?.includes("sale_variants("))).toBe(true);
+    expect(reads[1].searchParams.get("id")).toBe("in.(item-1)");
   });
 });
 

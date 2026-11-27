@@ -1,11 +1,10 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { InventoryPanel } from "./InventoryPanel";
 
-describe("InventoryPanel normalized report reads", () => {
-  it("fails closed and retries without rendering cached stock totals or rows", () => {
-    const onRefresh = vi.fn();
-    const props = {
+describe("InventoryPanel", () => {
+  function panelProps(onRefresh = vi.fn()) {
+    return {
       inventoryItems: [],
       stockMovements: [],
       itemForm: { category: "Beverages" },
@@ -96,8 +95,24 @@ describe("InventoryPanel normalized report reads", () => {
       onRestoreInventoryItem: vi.fn(),
       onRecordStockMovement: vi.fn()
     } as unknown as Parameters<typeof InventoryPanel>[0];
+  }
 
-    render(<InventoryPanel {...props} />);
+  it("disables a pending edit and displays the server conflict in the edit dialog", () => {
+    const props = panelProps();
+    const editItemForm = { ...props.itemForm, id: "item", name: "Tea", price: 10,
+      stockQty: 4, lowStockThreshold: 1, active: true, isReusable: false };
+    const { rerender } = render(<InventoryPanel {...props} editItemForm={editItemForm} editItemSaving />);
+    const dialog = within(screen.getByRole("dialog", { name: "Edit Inventory Item - Tea" }));
+    expect(dialog.getByRole("button", { name: "Saving…" })).toBeDisabled();
+    expect(dialog.getByLabelText("Opening Stock")).toBeDisabled();
+    rerender(<InventoryPanel {...props} editItemForm={editItemForm} editItemError="This item changed. Reopen it." />);
+    expect(dialog.getByRole("alert")).toHaveTextContent("This item changed. Reopen it.");
+    expect(dialog.getByRole("button", { name: "Update Item" })).toBeEnabled();
+  });
+
+  it("fails closed and retries without rendering cached stock totals or rows", () => {
+    const onRefresh = vi.fn();
+    render(<InventoryPanel {...panelProps(onRefresh)} />);
     fireEvent.click(screen.getByRole("button", { name: "Inventory Report" }));
 
     expect(screen.getByText(/Inventory report data is temporarily unavailable/)).toBeInTheDocument();

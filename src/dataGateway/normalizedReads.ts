@@ -66,6 +66,8 @@ interface PricingRuleRow {
 }
 
 interface InventoryItemRow {
+  catalog_revision?: number;
+  catalog_row_version?: number;
   id: string;
   name: string;
   category: string | null;
@@ -528,6 +530,7 @@ export function mapNormalizedInventoryItem(row: InventoryItemRow, saleVariants: 
   return {
     id: row.id,
     name: row.name,
+    ...(row.catalog_revision !== undefined ? { catalogRevision: row.catalog_revision, catalogRowVersion: row.catalog_row_version } : {}),
     category: toStringValue(raw.category, row.category ?? ""),
     price: toNumberValue(raw.price, row.price),
     stockQty: toNumberValue(raw.stockQty, row.stock_qty),
@@ -1097,68 +1100,73 @@ export async function loadNormalizedConfigData(client: SupabaseClient = getSupab
   return buildNormalizedConfigData({ organization, inventoryCategories, stations, pricingRules });
 }
 
-export async function loadNormalizedCatalogData(
-  organizationId: string,
-  client: SupabaseClient = getSupabaseClient()
-): Promise<NormalizedCatalogData> {
-  const [inventoryItems, saleVariants] = await Promise.all([
-    readMany<InventoryItemRow>(
-      client
-        .from("inventory_items")
-        .select(
-          "id, name, category, price, stock_qty, low_stock_threshold, unit, is_reusable, barcode, active, archived_at, archived_by_user_id, archive_reason, sell_base_item, cigarette_pack, raw_data"
-        )
-        .eq("organization_id", organizationId)
-        .order("category", { ascending: true })
-        .order("name", { ascending: true }),
-      "loading normalized inventory items"
-    ),
-    readMany<SaleVariantRow>(
-      client
-        .from("sale_variants")
-        .select("inventory_item_id, id, name, price, stock_units_per_sale, barcode, active, raw_data")
-        .eq("organization_id", organizationId)
-        .order("inventory_item_id", { ascending: true })
-        .order("name", { ascending: true }),
-      "loading normalized sale variants"
-    )
-  ]);
+// Embed variants in the same database statement as the revision they belong to.
+function catalogQuery(org: string, client: SupabaseClient) {
+  return client.from("inventory_items")
+    .select("*, sale_variants(inventory_item_id,id,name,price,stock_units_per_sale,barcode,active,raw_data)")
+    .eq("organization_id", org).order("name", { referencedTable: "sale_variants" });
+}
 
-  return buildNormalizedCatalogData({ inventoryItems, saleVariants });
+type CatalogRow = InventoryItemRow & { sale_variants: SaleVariantRow[] };
+
+function mapCatalogRows(rows: CatalogRow[]): InventoryItem[] {
+  return rows.map(row => mapNormalizedInventoryItem(row, row.sale_variants.map(mapNormalizedSaleVariant)));
+}
+
+export async function loadNormalizedCatalogData(
+  organizationId: string, client: SupabaseClient = getSupabaseClient()
+): Promise<NormalizedCatalogData> {
+  const items: InventoryItem[] = [];
+  const pageSize = 500;
+  let afterId = "";
+  for (;;) {
+    const rows = await readMany<CatalogRow>(
+      catalogQuery(organizationId, client).gt("id", afterId).order("id").limit(pageSize).returns<CatalogRow[]>(), "loading normalized inventory items"
+    );
+    items.push(...mapCatalogRows(rows));
+    if (rows.length < pageSize) {
+      items.sort((a, b) => a.category.localeCompare(b.category) || a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+      return { inventoryItems: items };
+    }
+    afterId = rows[rows.length - 1].id;
+  }
 }
 
 export async function loadNormalizedInventoryItemsByIds(
-  organizationId: string,
-  itemIds: string[],
-  client: SupabaseClient = getSupabaseClient()
+  organizationId: string, ids: string[], client: SupabaseClient = getSupabaseClient()
 ): Promise<InventoryItem[]> {
-  const requestedItemIds = Array.from(new Set(itemIds.filter(Boolean)));
-  if (requestedItemIds.length === 0) {
-    return [];
+  if (!ids.length) return [];
+  const rows = await readMany<CatalogRow>(
+    catalogQuery(organizationId, client).in("id", [...new Set(ids)]).returns<CatalogRow[]>(),
+    "reading changed inventory items and variants"
+  );
+  return mapCatalogRows(rows);
+}
+
+export async function loadInventoryCategoryNames(organizationId: string, client: SupabaseClient): Promise<string[]> {
+  const rows = await readMany<InventoryCategoryRow>(
+    client.from("inventory_categories").select("name").eq("organization_id", organizationId).order("name"),
+    "refreshing inventory categories"
+  );
+  return rows.map(row => row.name);
+}
+
+export async function loadMissedCatalogEdits(organizationId: string, previous: InventoryItem[], client: SupabaseClient): Promise<InventoryItem[]> {
+  const known = new Map(previous.map(item => [item.id, item.catalogRowVersion]));
+  const edited: InventoryItem[] = [];
+  const pageSize = 100;
+  let afterId = "";
+  for (;;) {
+    const rows = await readMany<{ id: string; catalog_row_version: number }>(
+      client.from("inventory_items").select("id,catalog_row_version").eq("organization_id", organizationId)
+        .gt("catalog_row_version", 0).gt("id", afterId).order("id").limit(pageSize),
+      "checking catalog edit revisions after subscribing"
+    );
+    const changed = rows.filter(row => row.catalog_row_version !== known.get(row.id));
+    edited.push(...await loadNormalizedInventoryItemsByIds(organizationId, changed.map(row => row.id), client));
+    if (rows.length < pageSize) return edited;
+    afterId = rows[rows.length - 1].id;
   }
-  const [inventoryItems, saleVariants] = await Promise.all([
-    readMany<InventoryItemRow>(
-      client
-        .from("inventory_items")
-        .select(
-          "id, name, category, price, stock_qty, low_stock_threshold, unit, is_reusable, barcode, active, archived_at, archived_by_user_id, archive_reason, sell_base_item, cigarette_pack, raw_data"
-        )
-        .eq("organization_id", organizationId)
-        .in("id", requestedItemIds),
-      "loading changed inventory items"
-    ),
-    readMany<SaleVariantRow>(
-      client
-        .from("sale_variants")
-        .select("inventory_item_id, id, name, price, stock_units_per_sale, barcode, active, raw_data")
-        .eq("organization_id", organizationId)
-        .in("inventory_item_id", requestedItemIds)
-        .order("inventory_item_id", { ascending: true })
-        .order("name", { ascending: true }),
-      "loading changed inventory sale variants"
-    )
-  ]);
-  return buildNormalizedCatalogData({ inventoryItems, saleVariants }).inventoryItems;
 }
 
 export async function loadNormalizedComboData(

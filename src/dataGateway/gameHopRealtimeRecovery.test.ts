@@ -6,6 +6,7 @@ import { createNormalizedRemoteDataGateway } from "./normalizedGateway";
 
 const reads = vi.hoisted(() => ({
   bootstrap: vi.fn(),
+  missedCatalog: vi.fn(),
   floor: vi.fn(),
   overlay: vi.fn(),
   subscribe: vi.fn()
@@ -21,6 +22,8 @@ vi.mock("../backend", () => ({
 }));
 vi.mock("./normalizedReads", () => ({
   loadNormalizedAppDataOverlay: reads.bootstrap,
+  loadMissedCatalogEdits: reads.missedCatalog,
+  loadInventoryCategoryNames: async () => ["Drinks"],
   loadNormalizedLiveData: reads.floor,
   loadNormalizedLiveDataByIds: async () => ({ sessions: [], customerTabs: [], sessionPauseLogs: [] }),
   loadNormalizedExpenseAdminData: async () => ({}),
@@ -66,6 +69,19 @@ describe("normalized game floor recovery", () => {
     reads.bootstrap.mockResolvedValue(published("At startup"));
     reads.floor.mockResolvedValue(emptyFloor);
     reads.overlay.mockResolvedValue({ appData: {}, refreshedSlices: [], requiresFullRefresh: false });
+  });
+
+  it("applies an item edit missed between bootstrap and the first subscription", async () => {
+    const gateway = createNormalizedRemoteDataGateway({ ...flags, normalizedCatalogEdit: true });
+    await gateway.loadAppDataSnapshot();
+    const item = { id: "item-1", category: "Drinks", catalogRevision: 2 };
+    reads.missedCatalog.mockResolvedValue([item]);
+    const changed = vi.fn<(s: RemoteAppDataSnapshot) => void>();
+    const dispose = gateway.subscribeToAppData(changed);
+    transport().joined();
+    await vi.waitFor(() => expect(changed.mock.lastCall?.[0].appData.inventoryItems).toContainEqual(item));
+    expect(reads.bootstrap).toHaveBeenCalledTimes(1);
+    dispose();
   });
 
   it("resolves a failed non-floor event from authoritative bootstrap after re-subscription", async () => {

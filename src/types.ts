@@ -212,6 +212,8 @@ export interface SaleVariant {
 }
 
 export interface InventoryItem {
+  catalogRevision?: number;
+  catalogRowVersion?: number;
   id: string;
   name: string;
   category: string;

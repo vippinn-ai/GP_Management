@@ -401,6 +401,14 @@ function mergeRecordsById<T extends { id: string }>(primary: T[], fallback: T[])
   return Array.from(map.values());
 }
 
+function keepNewerInventoryRows(incoming: InventoryItem[], current: InventoryItem[]) {
+  const byId = new Map(current.map(item => [item.id, item]));
+  return incoming.map(item => {
+    const existing = byId.get(item.id);
+    return existing && (existing.catalogRowVersion ?? 0) > (item.catalogRowVersion ?? 0) ? existing : item;
+  });
+}
+
 function createComboDraft(): ComboPackage {
   const now = new Date().toISOString();
   return {
@@ -601,6 +609,9 @@ export default function App() {
   });
   const [useCustomItemCategory, setUseCustomItemCategory] = useState(false);
   const [customItemCategory, setCustomItemCategory] = useState("");
+  const editItemOpeningRef = useRef<InventoryItem | null>(null);
+  const [editItemError, setEditItemError] = useState("");
+  const [editItemSaving, setEditItemSaving] = useState(false);
   const [editItemForm, setEditItemForm] = useState<InventoryItem | null>(null);
   const [useCustomEditItemCategory, setUseCustomEditItemCategory] = useState(false);
   const [customEditItemCategory, setCustomEditItemCategory] = useState("");
@@ -871,7 +882,10 @@ export default function App() {
     const activePending = pendingOperationalMutationsRef.current.filter(
       (mutation) => mutation.status !== "conflict" && (mutation.id !== snapshot.sourceMutationId || hasPinnedOperationalCommand(mutation))
     );
-    const normalizedRemoteData = normalizeAppDataCustomers(snapshot.appData);
+    const normalizedRemoteData = normalizeAppDataCustomers({
+      ...snapshot.appData,
+      inventoryItems: keepNewerInventoryRows(snapshot.appData.inventoryItems, appDataRef.current.inventoryItems)
+    });
     const rebased = rebasePendingMutations(normalizedRemoteData, activePending);
     const nextMutations = [
       ...rebased.pendingMutations,
@@ -2188,7 +2202,7 @@ export default function App() {
       sessions: mergeRecordsById(delta.sessions, previous.sessions),
       sessionPauseLogs: mergeRecordsById(delta.sessionPauseLogs, previous.sessionPauseLogs),
       customerTabs: mergeRecordsById(delta.customerTabs, previous.customerTabs),
-      inventoryItems: mergeRecordsById(delta.inventoryItems, previous.inventoryItems),
+      inventoryItems: mergeRecordsById(keepNewerInventoryRows(delta.inventoryItems, previous.inventoryItems), previous.inventoryItems),
       customers: mergeRecordsById(delta.customers, previous.customers),
       stockMovements: mergeRecordsById(delta.stockMovements, previous.stockMovements),
       auditLogs: mergeRecordsById(delta.auditLogs, previous.auditLogs)
@@ -2394,7 +2408,7 @@ export default function App() {
     }
     if (syncableMutations.some(hasPinnedOperationalCommand) &&
         (!defaultRemoteDataGateway.commitOperationalMutation || !BACKEND_FEATURE_FLAGS.normalizedBootstrap)) {
-      setRemoteError("Restore normalized sync to recover the pending session action.");
+      setRemoteError("Restore normalized sync to recover the pending action.");
       return;
     }
     const syncIds = new Set(syncableMutations.map((mutation) => mutation.id));
@@ -2428,7 +2442,7 @@ export default function App() {
             const lineReconciliation = getCustomerTabLineIdReconciliation(mutation, result);
             let reconciledData = reconcileOperationalRpcResult(appDataRef.current, mutation, result);
             if (result.canonicalChange) {
-              reconciledData = mergeNormalizedAppDataOverlay(reconciledData, result.canonicalChange);
+              reconciledData = mergeNormalizedAppDataOverlay(reconciledData, result.canonicalChange, result.editedCatalogItem);
             } else if (mutation.optimistic === false || shouldReapplyAcknowledgedOperationalMutation(mutation.kind)) {
               reconciledData = applyOperationalMutation(reconciledData, mutation, { skipValidation: true });
             }
@@ -3200,6 +3214,9 @@ export default function App() {
   }
 
   function closeEditInventoryModal() {
+    editItemOpeningRef.current = null;
+    setEditItemError("");
+    setEditItemSaving(false);
     setEditItemForm(null);
     setUseCustomEditItemCategory(false);
     setCustomEditItemCategory("");
@@ -3210,6 +3227,9 @@ export default function App() {
       window.alert("Restore archived inventory items before editing them.");
       return;
     }
+    editItemOpeningRef.current = { ...item };
+    setEditItemError("");
+    setEditItemSaving(false);
     setEditItemForm({
       ...item,
       barcode: item.barcode ?? ""
@@ -6317,71 +6337,106 @@ export default function App() {
     }
     const saleVariants = sanitizeSaleVariants(itemForm, resolvedCategory);
     const sellBaseItem = itemForm.isReusable || resolvedCategory === "Cigarettes" ? true : itemForm.sellBaseItem ?? true;
-    void commitAppDataChange(itemForm.id ? "Updating inventory item..." : "Saving inventory item...", (draft) => {
-      if (itemForm.id) {
-        const existing = draft.inventoryItems.find((item) => item.id === itemForm.id);
-        if (!existing) {
-          return false;
-        }
-        Object.assign(existing, {
-          ...itemForm,
-          name: itemForm.name.trim(),
-          category: resolvedCategory,
-          unit: "piece",
-          barcode: itemForm.barcode?.trim() || undefined,
-          cigarettePack: resolvedCategory === "Cigarettes" ? itemForm.cigarettePack : undefined,
-          sellBaseItem,
-          saleVariants
-        });
-        addAuditLog(draft, activeUser.id, "inventory_updated", "inventory_item", existing.id, `Updated ${existing.name}.`);
-      } else {
-        const newId = createId("inventory");
-        draft.inventoryItems.unshift({
-          ...itemForm,
-          id: newId,
-          name: itemForm.name.trim(),
-          category: resolvedCategory,
-          unit: "piece",
-          barcode: itemForm.barcode?.trim() || undefined,
-          cigarettePack: resolvedCategory === "Cigarettes" ? itemForm.cigarettePack : undefined,
-          sellBaseItem,
-          saleVariants
-        });
-        addAuditLog(draft, activeUser.id, "inventory_created", "inventory_item", newId, `Created ${itemForm.name.trim()}.`);
-      }
+    if (itemForm.id) {
+      const current = appDataRef.current.inventoryItems.find((item) => item.id === itemForm.id);
+      if (current) beginEditInventoryItem(current);
+      return;
+    }
+    void commitAppDataChange("Saving inventory item...", (draft) => {
+      const newId = createId("inventory");
+      draft.inventoryItems.unshift({
+        ...itemForm,
+        id: newId,
+        name: itemForm.name.trim(),
+        category: resolvedCategory,
+        unit: "piece",
+        barcode: itemForm.barcode?.trim() || undefined,
+        cigarettePack: resolvedCategory === "Cigarettes" ? itemForm.cigarettePack : undefined,
+        sellBaseItem,
+        saleVariants
+      });
+      addAuditLog(draft, activeUser.id, "inventory_created", "inventory_item", newId, `Created ${itemForm.name.trim()}.`);
       if (!draft.inventoryCategories.includes(resolvedCategory)) {
         draft.inventoryCategories.push(resolvedCategory);
       }
     }, () => resetItemForm());
   }
 
-  function saveEditedInventoryItem(event: FormEvent<HTMLFormElement>) {
+  async function saveEditedInventoryItem(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!activeUser || !canEditInventory || !editItemForm) {
       return;
     }
     const resolvedCategory = (useCustomEditItemCategory ? customEditItemCategory : editItemForm.category).trim();
     if (!resolvedCategory) {
-      window.alert("Category is required.");
+      setEditItemError("Category is required.");
       return;
     }
-    const saleVariants = sanitizeSaleVariants(editItemForm, resolvedCategory);
-    const sellBaseItem = editItemForm.isReusable || resolvedCategory === "Cigarettes" ? true : editItemForm.sellBaseItem ?? true;
+    const fields = {
+      name: editItemForm.name.trim(),
+      category: resolvedCategory,
+      price: editItemForm.price,
+      lowStockThreshold: editItemForm.lowStockThreshold,
+      barcode: editItemForm.barcode?.trim() || undefined,
+      isReusable: editItemForm.isReusable,
+      cigarettePack: resolvedCategory === "Cigarettes" ? editItemForm.cigarettePack : undefined,
+      sellBaseItem: editItemForm.isReusable || resolvedCategory === "Cigarettes" ? true : editItemForm.sellBaseItem ?? true,
+      saleVariants: sanitizeSaleVariants(editItemForm, resolvedCategory)
+    };
+    const pending = pendingOperationalMutationsRef.current.find((mutation) =>
+      mutation.kind === "editInventoryItem" && mutation.entityId === editItemForm.id
+    );
+    if (pending) {
+      setEditItemError(pending.status === "conflict"
+        ? "Review the conflict in Live actions, clear it, then reopen the item to edit the latest version."
+        : "An edit for this item is awaiting confirmation. Check Live actions to recover the original edit.");
+      return;
+    }
+    if (backendConfigured && BACKEND_FEATURE_FLAGS.normalizedCatalogEdit) {
+      const opening = editItemOpeningRef.current;
+      if (!opening || opening.id !== editItemForm.id || opening.catalogRevision === undefined) {
+        setEditItemError("Refresh the inventory and reopen the item before editing it.");
+        return;
+      }
+      const mutation = createOperationalMutation("editInventoryItem", "Updating inventory item", "inventory_item",
+        opening.id, {
+          expected_revision: opening.catalogRevision,
+          audit_log_id: createId("audit"),
+          item: { ...fields, saleVariants: fields.saleVariants ?? [] },
+          ...(editItemForm.stockQty === opening.stockQty ? {} : {
+            stock: { expected: opening.stockQty, quantity: editItemForm.stockQty }
+          })
+        }, { retryPolicy: "manual", optimistic: false, acknowledgementRequired: true });
+      setEditItemError("");
+      setEditItemSaving(true);
+      try {
+        const outcome = await commitCriticalOperationalChange(mutation, `edit-inventory:${opening.id}`);
+        if (editItemOpeningRef.current !== opening) return;
+        if (outcome.status === "synced") {
+          closeEditInventoryModal();
+        } else {
+          setEditItemError(outcome.status === "conflict"
+            ? `${outcome.failureReason} Review the conflict in Live actions, clear it, then reopen this item.`
+            : `${outcome.failureReason} Check Live actions before submitting another edit.`);
+        }
+      } finally {
+        if (editItemOpeningRef.current === opening) setEditItemSaving(false);
+      }
+      return;
+    }
     void commitAppDataChange("Updating inventory item...", (draft) => {
       const existing = draft.inventoryItems.find((item) => item.id === editItemForm.id);
       if (!existing) {
         return false;
       }
-      Object.assign(existing, {
-        ...editItemForm,
-        name: editItemForm.name.trim(),
-        category: resolvedCategory,
-        unit: "piece",
-        barcode: editItemForm.barcode?.trim() || undefined,
-        cigarettePack: resolvedCategory === "Cigarettes" ? editItemForm.cigarettePack : undefined,
-        sellBaseItem,
-        saleVariants
-      });
+      const opening = editItemOpeningRef.current;
+      const changingStock = editItemForm.stockQty !== opening?.stockQty;
+      if (!opening || !existing.active || existing.catalogRevision !== opening.catalogRevision ||
+          (changingStock && existing.stockQty !== opening.stockQty)) {
+        setEditItemError("Inventory changed. Reopen the item to edit the latest version.");
+        return false;
+      }
+      Object.assign(existing, fields, { unit: "piece", stockQty: changingStock ? editItemForm.stockQty : existing.stockQty });
       if (!draft.inventoryCategories.includes(resolvedCategory)) {
         draft.inventoryCategories.push(resolvedCategory);
       }
@@ -7933,6 +7988,8 @@ export default function App() {
             stockMovements={appData.stockMovements}
             itemForm={itemForm}
             editItemForm={editItemForm}
+            editItemError={editItemError}
+            editItemSaving={editItemSaving}
             useCustomItemCategory={useCustomItemCategory}
             customItemCategory={customItemCategory}
             useCustomEditItemCategory={useCustomEditItemCategory}

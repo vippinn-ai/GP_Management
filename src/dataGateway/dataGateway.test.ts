@@ -99,6 +99,21 @@ function createAppData(): AppData {
 }
 
 describe("normalized overlay collection merging", () => {
+  it("merges one catalog item and keeps newer stock when an older receipt arrives", () => {
+    const base = createAppData();
+    const current = { id: "one", category: "Snacks", price: 10, stockQty: 5, catalogRevision: 2,
+      catalogRowVersion: 3 } as AppData["inventoryItems"][number];
+    const other = { ...current, id: "two" };
+    base.inventoryItems = [current, other];
+    base.inventoryCategories = ["Snacks"];
+    const older = { ...current, stockQty: 6, catalogRowVersion: 2 };
+    expect(mergeNormalizedAppDataOverlay(base, {}, older).inventoryItems).toEqual([current, other]);
+    const next = { ...current, category: "Drinks", catalogRevision: 3 };
+    const result = mergeNormalizedAppDataOverlay(base, {}, next);
+    expect(result.inventoryItems).toEqual([next, other]);
+    expect(result.inventoryCategories).toEqual(["Snacks", "Drinks"]);
+  });
+
   it("merges changed customers, stock movements, and audits by ID without collapsing history", () => {
     const base = createAppData();
     base.customers = [
@@ -322,6 +337,7 @@ describe("data gateway feature flags", () => {
       rpcFinancialWrites: false,
       normalizedGameHop: false,
       normalizedSessionRejection: false,
+      normalizedCatalogEdit: false,
       normalizedTabRejection: false,
       financialRpcV2: false,
       activityFeed: false

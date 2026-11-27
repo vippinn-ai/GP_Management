@@ -4,6 +4,8 @@ import { loadNormalizedBillsByIds } from "./normalizedBillRegister";
 import { loadNormalizedCustomersByIds } from "./normalizedCustomerSearch";
 import { resolveNormalizedOrganizationId } from "./normalizedOrganization";
 import {
+  loadNormalizedInventoryItemsByIds,
+  loadInventoryCategoryNames,
   loadNormalizedAppDataOverlay,
   loadNormalizedAuditLogsByIds,
   loadNormalizedLiveDataByIds,
@@ -25,6 +27,7 @@ export interface OperationalEventRow {
 
 export interface NormalizedRealtimeOverlay {
   appData: Partial<AppData>;
+  editedCatalogItem?: AppData["inventoryItems"][number];
   refreshedSlices: string[];
   appStateVersion?: number;
   sourceMutationId?: string;
@@ -197,6 +200,18 @@ export async function loadNormalizedRealtimeOverlay(
   const sourceMutationId = toOptionalString(metadata.mutation_id);
   const refreshedSlices: string[] = [];
   const appData: Partial<AppData> = {};
+
+  if (_flags.normalizedCatalogEdit && event.event_type === "inventory_item_edited" && event.entity_type === "inventory_item") {
+    const [items, audits, categories] = await Promise.all([
+      loadNormalizedInventoryItemsByIds(event.organization_id, [event.entity_id], client),
+      loadNormalizedAuditLogsByIds(event.organization_id, plan.auditLogIds, client),
+      changedRowIds(getOperationalEventChangedRows(event), "inventory_categories").length
+        ? loadInventoryCategoryNames(event.organization_id, client) : undefined
+    ]);
+    if (items.length !== 1 || audits.length !== 1) throw new Error("Unable to refresh the edited inventory item.");
+    return { appData: { auditLogs: audits, ...(categories ? { inventoryCategories: categories } : {}) }, editedCatalogItem: items[0], refreshedSlices: ["catalog", "audit_logs"],
+      sourceMutationId, requiresFullRefresh: false };
+  }
 
   if (plan.requiresFullRefresh) {
     return {
