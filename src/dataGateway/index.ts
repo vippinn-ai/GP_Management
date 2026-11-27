@@ -114,6 +114,7 @@ export {
 export {
   buildFinancialAdjustmentPatch,
   buildFinancialCheckoutPatch,
+  createCheckoutDraft,
   ensurePatchRecord,
   getChangedRecords,
   getNewRecords

@@ -1,9 +1,46 @@
 import type { AppData, Bill } from "../types";
+import { cloneValue, findCustomerProfileMatch } from "../utils";
 import type { FinancialAdjustmentKind, FinancialAdjustmentPatch, FinancialCheckoutPatch } from "./types";
+
+interface CheckoutDraftScope {
+  sessionIds: Array<string | undefined>;
+  customerTabId?: string;
+  billIds: Array<string | undefined>;
+  inventoryItemIds: Array<string | undefined>;
+  preferredCustomerId?: string;
+  customerName?: string;
+  customerPhone?: string;
+}
+
+function copyCheckoutRows<T extends { id: string }>(rows: T[], ids: Array<string | undefined>): T[] {
+  const selected = new Set(ids);
+  return rows.map((row) => selected.has(row.id) ? cloneValue(row) : row);
+}
+
+// Checkout edits existing rows in the selected sets and prepends new financial
+// records. Old receipt lines and unrelated history remain read-only.
+export function createCheckoutDraft(base: AppData, scope: CheckoutDraftScope): AppData {
+  const customerId = scope.preferredCustomerId ||
+    findCustomerProfileMatch(base, scope.customerName, scope.customerPhone)?.id;
+  return {
+    ...base,
+    bills: copyCheckoutRows(base.bills, scope.billIds),
+    sessions: copyCheckoutRows(base.sessions, scope.sessionIds),
+    customerTabs: copyCheckoutRows(base.customerTabs, [scope.customerTabId]),
+    inventoryItems: copyCheckoutRows(base.inventoryItems, scope.inventoryItemIds),
+    customers: copyCheckoutRows(base.customers, [customerId]),
+    payments: [...base.payments],
+    stockMovements: [...base.stockMovements],
+    auditLogs: [...base.auditLogs]
+  };
+}
 
 export function getChangedRecords<T extends { id: string }>(before: T[], after: T[]): T[] {
   const beforeById = new Map(before.map((entry) => [entry.id, entry]));
-  return after.filter((entry) => JSON.stringify(beforeById.get(entry.id)) !== JSON.stringify(entry));
+  return after.filter((entry) => {
+    const previous = beforeById.get(entry.id);
+    return previous !== entry && (!previous || JSON.stringify(previous) !== JSON.stringify(entry));
+  });
 }
 
 export function getNewRecords<T extends { id: string }>(before: T[], after: T[]): T[] {

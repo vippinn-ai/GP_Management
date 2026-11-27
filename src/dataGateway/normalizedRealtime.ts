@@ -136,6 +136,11 @@ export function getNormalizedRealtimeRefreshPlan(event: OperationalEventRow): {
 } {
   const metadata = getOperationalEventMetadata(event);
   const changedRows = getOperationalEventChangedRows(event);
+  // Checkout v2 always includes inventory_items, also for game-only bills.
+  const checkoutWithoutStockChanges =
+    event.event_type === "financial_checkout_committed_v2" &&
+    Array.isArray(changedRows.inventory_items) && changedRows.inventory_items.length === 0 &&
+    !("sale_variants" in changedRows);
   const hasBillChanges =
     changedRowsHasAny(changedRows, BILL_COLLECTIONS) ||
     event.event_type.startsWith("financial_") ||
@@ -158,7 +163,7 @@ export function getNormalizedRealtimeRefreshPlan(event: OperationalEventRow): {
   return {
     requiresFullRefresh,
     normalizedConfigReads: false,
-    normalizedCatalogReads: changedRowsHasAny(changedRows, CATALOG_COLLECTIONS),
+    normalizedCatalogReads: !checkoutWithoutStockChanges && changedRowsHasAny(changedRows, CATALOG_COLLECTIONS),
     normalizedComboReads: changedRowsHasAny(changedRows, COMBO_COLLECTIONS),
     normalizedLiveReads: hasLiveChanges && !canPatchChangedLiveRows,
     changedSessionIds,

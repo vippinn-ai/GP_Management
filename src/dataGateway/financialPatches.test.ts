@@ -1,10 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { buildCheckoutPaymentResult, computeReceivableSettlement } from "../billing";
 import type { AppData, AuditLog, Bill, Customer, InventoryItem, Payment, Session, StockMovement } from "../types";
-import { buildBillPreview } from "../utils";
+import { buildBillPreview, cloneValue, resolveCustomerProfile } from "../utils";
 import {
   buildFinancialAdjustmentPatch,
   buildFinancialCheckoutPatch,
+  createCheckoutDraft,
   ensurePatchRecord,
   getChangedRecords,
   getNewRecords
@@ -157,6 +158,74 @@ describe("financial patch helpers", () => {
       { id: "b", value: 2 },
       { id: "a", value: 3 }
     ]);
+  });
+
+  it("prepares the same patch as a full clone while sharing untouched history", () => {
+    const base = createAppData({
+      bills: [createBill({ id: "pending", status: "pending", amountDue: 50 }), createBill({ id: "original" }), createBill()],
+      sessions: [createSession(), createSession({ id: "hop" }), createSession({ id: "other" })],
+      customerTabs: [{ id: "tab", customerName: "Guest", createdAt: "2026-06-20", status: "open", items: [] }],
+      inventoryItems: [createInventoryItem(), createInventoryItem({ id: "returned" }), createInventoryItem({ id: "other" })],
+      customers: [createCustomer(), createCustomer({ id: "other", phone: "555" })],
+      payments: [createPayment()],
+      stockMovements: [createStockMovement()],
+      auditLogs: [createAuditLog()]
+    });
+    const before = cloneValue(base);
+    const draft = createCheckoutDraft(base, {
+      sessionIds: ["session-1", "hop"],
+      customerTabId: "tab",
+      billIds: ["pending", "original"],
+      inventoryItemIds: ["item-1", "returned"],
+      customerPhone: base.customers[0].phone
+    });
+    expect(draft.bills[2]).toBe(base.bills[2]);
+    expect(draft.sessions[2]).toBe(base.sessions[2]);
+    expect(draft.customers[1]).toBe(base.customers[1]);
+    expect(draft.inventoryItems[2]).toBe(base.inventoryItems[2]);
+    expect(draft.payments[0]).toBe(base.payments[0]);
+    expect(draft.expenses).toBe(base.expenses);
+
+    const bill = createBill({ id: "issued" });
+    function applyChanges(data: AppData) {
+      data.bills[0].amountDue = 0;
+      data.bills[1].status = "replaced";
+      data.sessions[0].status = "closed";
+      data.sessions[1].closedBillId = bill.id;
+      data.customerTabs[0].status = "closed";
+      data.inventoryItems[0].stockQty--;
+      data.inventoryItems[1].stockQty++;
+      resolveCustomerProfile(data, "Changed", base.customers[0].phone, bill.issuedAt);
+      data.bills.unshift(bill);
+      data.payments.unshift(createPayment({ id: "new-payment" }));
+      data.stockMovements.unshift(createStockMovement({ id: "new-movement" }));
+      data.auditLogs.unshift(createAuditLog({ id: "new-audit" }));
+      return buildFinancialCheckoutPatch({
+        baseAppData: base, nextAppData: data, mode: "session", entityId: "session-1",
+        bill, baseVersion: 3, createdAt: bill.issuedAt, userId: "user-1", mutationId: "checkout-1"
+      });
+    }
+    expect(applyChanges(draft)).toEqual(applyChanges(cloneValue(base)));
+    expect(base).toEqual(before);
+  });
+
+  it("isolates preferred customer edits and insertions even if another profile matches the phone", () => {
+    const base = createAppData({ customers: [createCustomer(), createCustomer({ id: "preferred", phone: "123" })] });
+    const before = cloneValue(base);
+    for (const preferredCustomerId of ["preferred", "new"]) {
+      const phone = base.customers[0].phone;
+      const draft = createCheckoutDraft(base, {
+        sessionIds: [], inventoryItemIds: [], billIds: [], preferredCustomerId, customerPhone: phone
+      });
+      expect(resolveCustomerProfile(draft, "Changed", phone, "2026-06-21", preferredCustomerId)).toBe(preferredCustomerId);
+      expect(draft.customers.find((customer) => customer.id === preferredCustomerId)?.name).toBe("Changed");
+      expect(base).toEqual(before);
+    }
+  });
+
+  it("skips serialization of historical rows shared by the checkout draft", () => {
+    const history = { id: "unchanged", toJSON() { throw new Error("unrelated history was serialized"); } };
+    expect(getChangedRecords([history], [history])).toEqual([]);
   });
 
   it("builds checkout patches from the same bill preview and payment output used by checkout", () => {

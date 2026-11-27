@@ -53,6 +53,7 @@ import {
   buildAdminDataChangePatch,
   buildFinancialAdjustmentPatch,
   buildFinancialCheckoutPatch,
+  createCheckoutDraft,
   clearCachedNormalizedOrganizationId,
   loadInventoryReportSummaryData,
   loadAnalyticsSummaryData,
@@ -5833,14 +5834,26 @@ export default function App() {
             appliedAt: issuedAt
           }
         : undefined;
-    const nextAppData = cloneValue(baseAppData);
+    const preferredCustomerId = previewSession?.customerId ?? customerTab?.customerId;
+    const nextAppData = createCheckoutDraft(baseAppData, {
+      sessionIds: [session?.id, ...(checkoutState.hoppedSessionIds ?? [])],
+      customerTabId: customerTab?.id,
+      billIds: [replacementBill?.id, ...(pendingSettlementResult?.allocations.map((allocation) => allocation.billId) ?? [])],
+      inventoryItemIds: [
+        ...preview.processedLines.map((line) => line.inventoryItemId),
+        ...(replacementBill?.lines.map((line) => line.inventoryItemId) ?? [])
+      ],
+      preferredCustomerId,
+      customerName: checkoutState.customerName,
+      customerPhone: checkoutState.customerPhone
+    });
     const draft = nextAppData;
       const billCustomerId = resolveCustomerProfile(
         draft,
         checkoutState.customerName,
         checkoutState.customerPhone,
         previewSession?.startedAt ?? customerTab?.createdAt ?? issuedAt,
-        previewSession?.customerId ?? customerTab?.customerId
+        preferredCustomerId
       );
       const billNumber = formatBillNumber(draft, issuedAt);
       const issuedBill = {
