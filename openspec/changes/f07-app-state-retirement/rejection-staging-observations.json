@@ -174,5 +174,15 @@
     "replayedSameCommand": true,
     "result": "passed",
     "alertObserved": "The rejection is unconfirmed. Check Live actions and recover the same action. TypeError: Failed to fetch"
+  },
+  "candidateFinalPostflight": {
+    "fixturesReconciled": 4,
+    "fixturesTotal": 4,
+    "openSessions": 0,
+    "openCustomerTabs": 0,
+    "disabledCandidateOperators": 2,
+    "credentialFileRemoved": true,
+    "snapshotVersion": 770,
+    "snapshotMd5": "e3a4ba70a6af85251b526f9f7c0f074b"
   }
 }
