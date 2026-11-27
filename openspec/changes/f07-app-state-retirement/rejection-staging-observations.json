@@ -104,5 +104,75 @@
         "serverTotalMs": 265.436
       }
     ]
+  },
+  "candidateModule": "/assets/index-ChcDIbir.js",
+  "candidateSha256": "e989735e849c6600720f6ac014ee93f625dc40bee338c19f5b1e793f843ff30e",
+  "candidate": [
+    {
+      "fixture": "F07 Reject f07-reject-cand-1127b candidate c1",
+      "sessionId": "session-02890ddd-d54d-4509-b6de-763d809e2e7d",
+      "startedAt": "2026-11-27T10:15:26.197Z",
+      "requestMs": 59,
+      "httpResponseMs": 284,
+      "httpStatus": 200,
+      "serverMs": 71.183,
+      "actorAvailableMs": 790,
+      "observerAvailableMs": 1921,
+      "commands": 1,
+      "versionBefore": 770,
+      "versionAfter": 770,
+      "rejectionEvents": 1,
+      "rejectionAudits": 1,
+      "result": "passed"
+    },
+    {
+      "fixture": "F07 Reject f07-reject-cand-1127b candidate c2",
+      "sessionId": "session-b366bed1-1895-48b2-b824-1effd0f4738e",
+      "startedAt": "2026-11-27T10:15:41.821Z",
+      "requestMs": 41,
+      "httpResponseMs": 367,
+      "httpStatus": 200,
+      "serverMs": 180.867,
+      "actorAvailableMs": 802,
+      "observerAvailableMs": 1303,
+      "commands": 1,
+      "versionBefore": 770,
+      "versionAfter": 770,
+      "rejectionEvents": 1,
+      "rejectionAudits": 1,
+      "result": "passed"
+    },
+    {
+      "fixture": "F07 Reject f07-reject-cand-1127b candidate c3",
+      "sessionId": "session-b0693692-abe1-42a9-8d33-3918d5da65b4",
+      "startedAt": "2026-11-27T10:15:53.419Z",
+      "requestMs": 46,
+      "httpResponseMs": 313,
+      "httpStatus": 200,
+      "serverMs": 109.31,
+      "actorAvailableMs": 808,
+      "observerAvailableMs": 1308,
+      "commands": 1,
+      "versionBefore": 770,
+      "versionAfter": 770,
+      "rejectionEvents": 1,
+      "rejectionAudits": 1,
+      "result": "passed"
+    }
+  ],
+  "lostResponseRecovery": {
+    "fixture": "F07 Reject f07-reject-cand-1127b recovery r1",
+    "sessionId": "session-37b6b9ec-4af7-4932-ab6e-d3d30b5c04bd",
+    "startedAt": "2026-11-27T10:16:05.256Z",
+    "commands": 2,
+    "versionBefore": 770,
+    "versionAfter": 770,
+    "rejectionEvents": 1,
+    "rejectionAudits": 1,
+    "reconnectMs": 2815,
+    "flagOffRecoverySha256": "699c12c3566e4158eba4de34c52befdc6128a2ae875b66f6f1f6a195fc05d3d4",
+    "replayedSameCommand": true,
+    "result": "passed",
+    "alertObserved": "The rejection is unconfirmed. Check Live actions and recover the same action. TypeError: Failed to fetch"
   }
 }
