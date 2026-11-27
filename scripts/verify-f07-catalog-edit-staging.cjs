@@ -110,6 +110,16 @@ async function main() {
           if (h.authorization) headers = { authorization: h.authorization, apikey: h.apikey };
         }
       });
+      const loginHttp = {};
+      page.on("response", (response) => {
+        const target = new URL(response.url());
+        if (
+          target.origin === db &&
+          ["/functions/v1/resolve-login-email", "/auth/v1/token"].includes(target.pathname) &&
+          response.request().method() === "POST"
+        )
+          loginHttp[target.pathname] = response.status();
+      });
       await page.goto("/");
       assert.equal(await page.locator("script[type=module][src]").first().getAttribute("src"), entry);
       await page.getByLabel("Username", { exact: true }).fill(user);
@@ -118,7 +128,8 @@ async function main() {
       const synced = page.getByText(/^Synced(?:\s|$)/).first();
       const loginError = page.locator(".login-form-panel .error-text");
       await synced.or(loginError).first().waitFor({ timeout: 60000 });
-      if (await loginError.isVisible()) throw Error("Staging login: " + (await loginError.innerText()));
+      if (await loginError.isVisible())
+        throw Error("Staging login: " + (await loginError.innerText()) + " " + JSON.stringify(loginHttp));
       await synced.waitFor();
       assert(headers);
       const role = await page.request.post(db + "/rest/v1/rpc/current_user_org_role", {

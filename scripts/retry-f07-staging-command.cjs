@@ -39,6 +39,7 @@ module.exports = async function retryPinnedCommand({
   assert.equal(pending.length, 1);
   assert.equal(pending[0].status, "failed");
   assert.equal(pending[0].id, report.mutationId);
+  report.queueBeforeRetry = [{ id: pending[0].id, status: pending[0].status }];
   const [resp] = await Promise.all([
     a.waitForResponse((r) => r.url() === endpoint && r.request().method() === "POST"),
     retry.click()
@@ -46,6 +47,9 @@ module.exports = async function retryPinnedCommand({
   const ack = await resp.json();
   assert(resp.ok() && ack.idempotent && ack.event_id === receipt.event_id && ack.mutation_id === report.mutationId);
   assert.deepEqual(ack, { ...receipt, idempotent: true });
+  report.identicalStoredReceipt = true;
+  report.replayedEventId = ack.event_id;
   await card.getByText(/^Synced/).waitFor();
   await a.waitForFunction((k) => JSON.parse(localStorage.getItem(k) || "[]").length === 0, key);
+  report.queueAfterRetry = [];
 };
