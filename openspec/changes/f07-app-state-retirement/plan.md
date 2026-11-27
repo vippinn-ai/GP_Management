@@ -57,3 +57,9 @@ Bill closing and app startup are explicit priorities following the operator's re
 Vipin selected Issue Bill first. [The Issue Bill staging specification](issue-bill-spec.md) covers the scoped browser draft, game-only refresh and acceptance. Startup remains a separate measurement priority.
 
 The [startup specification](startup-spec.md) and [full snapshot parity evidence](startup-parity.md) cover the first startup release. It retains complete operator data and compatibility version metadata, reduces required requests, and moves report-only work off the floor. See the [tracker](tracker.md) for shared staging acceptance and any subsequent promotion.
+
+### Existing catalog item editor
+
+Implementation `5fe61fb` on `codex/f07-slowness` moves the existing-item form to `commit_inventory_item_edit` under `VITE_BACKEND_NORMALIZED_CATALOG_EDIT`. The mutation contains one item ID, its revision when the form opened, the edited fields, and an optional expected and intended quantity. The server owns the item, its variants, any added category, the audit and the change event in one transaction. Browser reads fetch an item and its variants together. One row version orders physical stock updates as well as metadata changes. A separate catalog revision lets a price edit proceed when a concurrent sale changes only stock.
+
+The generic admin RPC still owns creating an item, restocking, archiving and restoring. On adopted items, its compatibility guard checks the catalog revision and expected stock. Unversioned terminals must refresh before editing those items. The [tracker](tracker.md) records rollout state, timing and rollback requirements. [Staging acceptance](catalog-edit-staging.md) covers the operator workflow and mixed-writer behavior.
