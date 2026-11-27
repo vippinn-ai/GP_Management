@@ -1277,16 +1277,6 @@ export default function App() {
   const resolvedInventoryReportRange = getInventoryReportRange(inventoryReportFilter, now);
   const inventoryReportFromDate = resolvedInventoryReportRange.from <= resolvedInventoryReportRange.to ? resolvedInventoryReportRange.from : resolvedInventoryReportRange.to;
   const inventoryReportToDate = resolvedInventoryReportRange.from <= resolvedInventoryReportRange.to ? resolvedInventoryReportRange.to : resolvedInventoryReportRange.from;
-  const clientInventoryReportModel = buildInventoryReportModel(
-    appData.inventoryItems,
-    appData.stockMovements,
-    appData.sessions,
-    appData.customerTabs,
-    appData.bills,
-    inventoryReportFromDate,
-    inventoryReportToDate
-  );
-  const filteredClientInventoryReportModel = filterInventoryReportModel(clientInventoryReportModel, inventoryReportSearch);
   const inventoryReportQueryKey = useMemo(
     () =>
       JSON.stringify({
@@ -1303,9 +1293,19 @@ export default function App() {
     !inventoryReportSummaryState.error &&
     !!inventoryReportSummaryState.data &&
     inventoryReportSummaryState.dataQueryKey === inventoryReportQueryKey;
-  const inventoryReportModel = inventoryReportDataReady
-    ? inventoryReportSummaryState.data!
-    : filteredClientInventoryReportModel;
+  function getInventoryReportModel() {
+    if (inventoryReportDataReady) return inventoryReportSummaryState.data!;
+    const report = buildInventoryReportModel(
+      appData.inventoryItems,
+      appData.stockMovements,
+      appData.sessions,
+      appData.customerTabs,
+      appData.bills,
+      inventoryReportFromDate,
+      inventoryReportToDate
+    );
+    return filterInventoryReportModel(report, inventoryReportSearch);
+  }
   const normalizedReportDataReady =
     normalizedReportReadsEnabled &&
     normalizedReportState.loaded &&
@@ -7928,7 +7928,7 @@ export default function App() {
             activeInventoryCount={activeInventoryItems.length}
             archivedInventoryCount={archivedInventoryItems.length}
             inventoryArchiveDraft={inventoryArchiveDraft}
-            inventoryReport={inventoryReportModel}
+            inventoryReport={getInventoryReportModel()}
             inventoryReportFilter={inventoryReportFilter}
             inventoryReportFromDate={inventoryReportFromDate}
             inventoryReportToDate={inventoryReportToDate}

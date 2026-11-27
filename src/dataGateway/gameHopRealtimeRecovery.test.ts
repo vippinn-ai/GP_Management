@@ -33,7 +33,7 @@ vi.mock("./normalizedBillRegister", () => ({
   loadNormalizedBillRegisterPage: async () => ({ bills: [], payments: [], hasMore: false }),
   loadNormalizedPendingBills: async () => []
 }));
-vi.mock("./normalizedReports", () => ({ loadNormalizedReportData: async () => ({ bills: [], payments: [] }) }));
+vi.mock("./normalizedReports", () => ({ loadNormalizedBillActivity: async () => ({ bills: [], payments: [] }) }));
 vi.mock("./normalizedCustomerSearch", () => ({ loadNormalizedCustomerDirectory: async () => [] }));
 vi.mock("./normalizedRealtime", () => ({
   subscribeToOperationalEvents: reads.subscribe,

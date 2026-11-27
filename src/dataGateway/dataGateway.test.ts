@@ -46,7 +46,7 @@ const normalizedBillRegisterMocks = vi.hoisted(() => ({
 vi.mock("./normalizedBillRegister", () => normalizedBillRegisterMocks);
 
 const normalizedReportMocks = vi.hoisted(() => ({
-  loadNormalizedReportData: vi.fn()
+  loadNormalizedBillActivity: vi.fn()
 }));
 
 vi.mock("./normalizedReports", () => normalizedReportMocks);
@@ -396,12 +396,7 @@ describe("app_state data gateway", () => {
       hasMore: false
     });
     normalizedBillRegisterMocks.loadNormalizedPendingBills.mockResolvedValue([]);
-    normalizedReportMocks.loadNormalizedReportData.mockResolvedValue({
-      bills: [],
-      payments: [],
-      expenses: [],
-      billBusinessDates: {}
-    });
+    normalizedReportMocks.loadNormalizedBillActivity.mockResolvedValue({ bills: [], payments: [] });
   });
 
   it("delegates load, save, and realtime subscription to the existing backend functions", async () => {
@@ -687,7 +682,7 @@ describe("app_state data gateway", () => {
         amountDue: 50
       }
     ]);
-    normalizedReportMocks.loadNormalizedReportData.mockResolvedValue({
+    normalizedReportMocks.loadNormalizedBillActivity.mockResolvedValue({
       bills: [
         {
           id: "bill-paid-today",
@@ -707,9 +702,7 @@ describe("app_state data gateway", () => {
           amount: 30,
           paidAt: "2026-06-24T10:30:00.000Z"
         }
-      ],
-      expenses: [],
-      billBusinessDates: { "bill-paid-today": "2026-05-17" }
+      ]
     });
     normalizedReadMocks.loadNormalizedAppDataOverlay.mockResolvedValue({
       organizationId: "org-primary",
@@ -811,7 +804,7 @@ describe("app_state data gateway", () => {
       client
     );
     expect(normalizedBillRegisterMocks.loadNormalizedPendingBills).toHaveBeenCalledWith({ organizationId: "org-primary" }, client);
-    expect(normalizedReportMocks.loadNormalizedReportData).toHaveBeenCalledWith(
+    expect(normalizedReportMocks.loadNormalizedBillActivity).toHaveBeenCalledWith(
       expect.objectContaining({
         organizationId: "org-primary",
         fromDate: expect.any(String),

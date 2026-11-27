@@ -1,9 +1,11 @@
+import { createClient } from "@supabase/supabase-js";
 import { describe, expect, it } from "vitest";
 import {
   buildNormalizedCatalogData,
   buildNormalizedComboData,
   buildNormalizedConfigData,
   buildNormalizedLiveData,
+  loadNormalizedAppDataOverlay,
   mapNormalizedAuditLog
 } from "./normalizedReads";
 
@@ -641,5 +643,33 @@ describe("normalized live read mapping", () => {
       startedAt: "2026-08-24T11:39:00.000Z",
       endedAt: "2026-08-24T11:40:00.000Z"
     });
+  });
+});
+
+describe("normalized floor overlay readiness", () => {
+  it("starts independent venue reads together and rejects an incomplete overlay", async () => {
+    let finishCatalog!: (response: Response) => void;
+    const slowCatalog = new Promise<Response>((resolve) => { finishCatalog = resolve; });
+    const started = new Set<string>();
+    const client = createClient("https://floor.example.test", "test-key", {
+      auth: { persistSession: false, autoRefreshToken: false },
+      global: {
+        fetch: async (input) => {
+          const url = new URL(String(input));
+          const table = url.pathname.split("/").pop()!;
+          started.add(table);
+          if (table === "organizations") return Response.json({ id: "org-primary", name: "Venue" });
+          expect(url.searchParams.get("organization_id")).toBe("eq.org-primary");
+          return table === "inventory_items" ? slowCatalog : Response.json([]);
+        }
+      }
+    });
+    const snapshot = loadNormalizedAppDataOverlay({
+      normalizedConfigReads: true, normalizedCatalogReads: true, normalizedComboReads: true,
+      normalizedLiveReads: true, client
+    });
+    await expect.poll(() => ["inventory_items", "combos", "sessions"].every(table => started.has(table))).toBe(true);
+    finishCatalog(Response.json({ message: "catalog unavailable" }, { status: 403 }));
+    await expect(snapshot).rejects.toMatchObject({ message: "catalog unavailable" });
   });
 });

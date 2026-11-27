@@ -319,16 +319,15 @@ export function mapNormalizedExpense(row: ExpenseRow): Expense {
   };
 }
 
-export function buildNormalizedReportData(params: {
+interface FinancialActivityRows {
   billRows: BillRow[];
   paymentRows: PaymentRow[];
   billLineRows: BillLineRow[];
   billDiscountRows: BillDiscountRow[];
   billLineDiscountRows: BillLineDiscountRow[];
-  sessionRows: SessionActivityRow[];
-  customerTabRows: CustomerTabActivityRow[];
-  expenseRows: ExpenseRow[];
-}): NormalizedReportData {
+}
+
+function mapFinancialActivity(params: FinancialActivityRows): Pick<NormalizedReportData, "bills" | "payments"> {
   const linesByBillId = new Map<string, BillLine[]>();
   params.billLineRows.forEach((row) => {
     const lines = linesByBillId.get(row.bill_id) ?? [];
@@ -344,6 +343,33 @@ export function buildNormalizedReportData(params: {
   const billDiscountByBillId = new Map(
     params.billDiscountRows.map((row) => [row.bill_id, mapNormalizedBillDiscount(row, "bill") as AppliedDiscount])
   );
+  const bills = params.billRows.map((row) =>
+    mapNormalizedBill(row, {
+      lines: linesByBillId.get(row.id) ?? [],
+      lineDiscounts: lineDiscountsByBillId.get(row.id) ?? [],
+      billDiscount: billDiscountByBillId.get(row.id)
+    })
+  );
+
+  return {
+    bills,
+    payments: Array.from(
+      new Map(
+        params.paymentRows
+          .map(mapNormalizedPayment)
+          .filter((payment) => payment.billId)
+          .map((payment) => [payment.id, payment])
+      ).values()
+    )
+  };
+}
+
+export function buildNormalizedReportData(params: FinancialActivityRows & {
+  sessionRows: SessionActivityRow[];
+  customerTabRows: CustomerTabActivityRow[];
+  expenseRows: ExpenseRow[];
+}): NormalizedReportData {
+  const activity = mapFinancialActivity(params);
   const sessionStartedById = new Map(params.sessionRows.map((row) => [row.id, row.started_at]));
   const sessionStartedByBillId = new Map(
     params.sessionRows
@@ -357,34 +383,15 @@ export function buildNormalizedReportData(params: {
   );
 
   const billBusinessDates: Record<string, string> = {};
-  const bills = params.billRows.map((row) => {
-    const bill = mapNormalizedBill(row, {
-      lines: linesByBillId.get(row.id) ?? [],
-      lineDiscounts: lineDiscountsByBillId.get(row.id) ?? [],
-      billDiscount: billDiscountByBillId.get(row.id)
-    });
+  for (const bill of activity.bills) {
     const sourceDate =
       (bill.sessionId ? sessionStartedById.get(bill.sessionId) : undefined) ??
       sessionStartedByBillId.get(bill.id) ??
       tabOpenedByBillId.get(bill.id) ??
       bill.issuedAt;
     billBusinessDates[bill.id] = toBusinessDayKey(sourceDate);
-    return bill;
-  });
-
-  return {
-    bills,
-    payments: Array.from(
-      new Map(
-        params.paymentRows
-          .map(mapNormalizedPayment)
-          .filter((payment) => payment.billId)
-          .map((payment) => [payment.id, payment])
-      ).values()
-    ),
-    expenses: params.expenseRows.map(mapNormalizedExpense),
-    billBusinessDates
-  };
+  }
+  return { ...activity, expenses: params.expenseRows.map(mapNormalizedExpense), billBusinessDates };
 }
 
 async function loadRowsByIds<T>(
@@ -457,21 +464,23 @@ async function loadRowsByForeignIds<T>(params: {
   return rows;
 }
 
-export async function loadNormalizedReportData(
+async function loadReportRows(
   query: NormalizedReportQuery,
-  client: SupabaseClient = getSupabaseClient()
-): Promise<NormalizedReportData> {
+  client: SupabaseClient,
+  includeReportingContext: boolean
+) {
   const organizationId = query.organizationId ?? (await loadNormalizedActiveOrganization(client)).id;
   const reportRange = getBusinessDayIssuedAtRange(query.fromDate, query.toDate);
   const paymentRange = getReportPaymentQueryRange(query);
   const expenseRange = getLocalDateRange(query.fromDate, query.toDate);
 
+  // Session and tab range scans discover bills even when their issue date is outside the requested window.
   const [issuedBillRows, paymentRows, sessionActivityRows, customerTabActivityRows, expenseRows] = await Promise.all([
-    exhaustNormalizedReportPages<BillRow, CompoundReportCursor>(
+    exhaustNormalizedReportPages<Pick<BillRow, "id" | "issued_at">, CompoundReportCursor>(
       (cursor, limit) => {
         let request = client
           .from("bills")
-          .select(BILL_SELECT_COLUMNS)
+          .select("id, issued_at")
           .eq("organization_id", organizationId)
           .gte("issued_at", reportRange.fromIso ?? "")
           .lt("issued_at", reportRange.toIsoExclusive ?? "")
@@ -533,7 +542,7 @@ export async function loadNormalizedReportData(
       "loading normalized report customer tab activity",
       (lastRow) => ({ value: lastRow.opened_at ?? "", id: lastRow.id })
     ),
-    exhaustNormalizedReportPages<ExpenseRow, CompoundReportCursor>(
+    includeReportingContext ? exhaustNormalizedReportPages<ExpenseRow, CompoundReportCursor>(
       (cursor, limit) => {
         let request = client
           .from("expenses")
@@ -548,7 +557,7 @@ export async function loadNormalizedReportData(
       },
       "loading normalized report expenses",
       (lastRow) => ({ value: lastRow.spent_at ?? "", id: lastRow.id })
-    )
+    ) : []
   ]);
 
   const billIds = uniqueValues([
@@ -567,7 +576,7 @@ export async function loadNormalizedReportData(
     billIds.length > 0
       ? await loadRowsByIds<BillRow>(client, "bills", BILL_SELECT_COLUMNS, organizationId, billIds, "loading normalized report bill details")
       : [];
-  const sessionIds = uniqueValues(billRows.map((row) => row.session_id));
+  const sessionIds = includeReportingContext ? uniqueValues(billRows.map((row) => row.session_id)) : [];
 
   const [billLineRows, billDiscountRows, billLineDiscountRows, billSessionRows, billCustomerTabRows] = await Promise.all([
     billIds.length > 0
@@ -614,7 +623,7 @@ export async function loadNormalizedReportData(
       sessionIds,
       "loading normalized report linked sessions"
     ),
-    billIds.length > 0
+    includeReportingContext && billIds.length > 0
       ? loadRowsByForeignIds<CustomerTabActivityRow>({
           client,
           table: "customer_tabs",
@@ -628,7 +637,7 @@ export async function loadNormalizedReportData(
       : Promise.resolve([])
   ]);
 
-  return buildNormalizedReportData({
+  return {
     billRows,
     paymentRows,
     billLineRows,
@@ -637,5 +646,19 @@ export async function loadNormalizedReportData(
     sessionRows: [...sessionActivityRows, ...billSessionRows],
     customerTabRows: [...customerTabActivityRows, ...billCustomerTabRows],
     expenseRows
-  });
+  };
+}
+
+export async function loadNormalizedBillActivity(
+  query: NormalizedReportQuery,
+  client: SupabaseClient
+): Promise<Pick<NormalizedReportData, "bills" | "payments">> {
+  return mapFinancialActivity(await loadReportRows(query, client, false));
+}
+
+export async function loadNormalizedReportData(
+  query: NormalizedReportQuery,
+  client: SupabaseClient = getSupabaseClient()
+): Promise<NormalizedReportData> {
+  return buildNormalizedReportData(await loadReportRows(query, client, true));
 }

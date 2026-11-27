@@ -1595,31 +1595,22 @@ export async function loadNormalizedAppDataOverlay(params: {
     organizationId = organization.id;
   }
 
-  if (params.normalizedCatalogReads) {
-    if (!organizationId) {
-      throw new Error("Normalized catalog reads require an active organization.");
+  if (!organizationId) {
+    if (params.normalizedCatalogReads || params.normalizedComboReads || params.normalizedLiveReads) {
+      throw new Error("Normalized reads require an active organization.");
     }
-    const catalogData = await loadNormalizedCatalogData(organizationId, client);
-    overlay.inventoryItems = catalogData.inventoryItems;
+    return { organizationId, appData: overlay };
   }
 
-  if (params.normalizedComboReads) {
-    if (!organizationId) {
-      throw new Error("Normalized combo reads require an active organization.");
-    }
-    const comboData = await loadNormalizedComboData(organizationId, client);
-    overlay.combos = comboData.combos;
-  }
-
-  if (params.normalizedLiveReads) {
-    if (!organizationId) {
-      throw new Error("Normalized live reads require an active organization.");
-    }
-    const liveData = await loadNormalizedLiveData(organizationId, client);
-    overlay.sessions = liveData.sessions;
-    overlay.sessionPauseLogs = liveData.sessionPauseLogs;
-    overlay.customerTabs = liveData.customerTabs;
-  }
+  // These slices share only the venue ID. Publish the overlay after all enabled reads succeed.
+  const [catalog, combos, live] = await Promise.all([
+    params.normalizedCatalogReads ? loadNormalizedCatalogData(organizationId, client) : undefined,
+    params.normalizedComboReads ? loadNormalizedComboData(organizationId, client) : undefined,
+    params.normalizedLiveReads ? loadNormalizedLiveData(organizationId, client) : undefined
+  ]);
+  if (catalog) overlay.inventoryItems = catalog.inventoryItems;
+  if (combos) overlay.combos = combos.combos;
+  if (live) Object.assign(overlay, live);
 
   return { organizationId, appData: overlay };
 }

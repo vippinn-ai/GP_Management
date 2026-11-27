@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildNormalizedReportData, exhaustNormalizedReportPages, getLocalDateRange, getReportPaymentQueryRange, loadNormalizedReportData, mapNormalizedExpense } from "./normalizedReports";
+import { buildNormalizedReportData, exhaustNormalizedReportPages, getLocalDateRange, getReportPaymentQueryRange, loadNormalizedBillActivity, loadNormalizedReportData, mapNormalizedExpense } from "./normalizedReports";
 
 describe("normalized report ranges", () => {
   it("loads every page instead of silently accepting the backend row cap", async () => {
@@ -22,7 +22,7 @@ describe("normalized report ranges", () => {
     expect(rows.at(-1)).toEqual({ id: "bill-1201" });
   });
 
-  it("paginates the complete report loader and retains a bill beyond the first backend page", async () => {
+  it("preserves paginated and linked financial activity while omitting report-only startup reads", async () => {
     const billRows = Array.from({ length: 501 }, (_, index) => {
       const id = `bill-${String(501 - index).padStart(4, "0")}`;
       return {
@@ -60,17 +60,21 @@ describe("normalized report ranges", () => {
         raw_data: null
       };
     });
-    const rowsById = new Map(billRows.map((row) => [row.id, row]));
+    const oldBills = ["paid-today", "session-today", "tab-today"].map((id) => ({
+      ...billRows[0], id, issued_at: "2026-07-01T08:00:00.000Z", session_id: id === "session-today" ? "session" : null
+    }));
+    const rowsById = new Map([...billRows, ...oldBills].map((row) => [row.id, row]));
+    const reads: string[] = [];
     let primaryBillPage = 0;
     const primaryBillCursorFilters: string[] = [];
 
     const fakeClient = {
       from(table: string) {
-        const state: { ids?: string[]; cursorFilter?: string; limit?: number } = {};
+        const state: { column?: string; ids?: string[]; select?: string; cursorFilter?: string; limit?: number } = {};
         const request: Record<string, unknown> = {};
         const chain = () => request;
         Object.assign(request, {
-          select: chain,
+          select: (columns: string) => { state.select = columns; return request; },
           eq: chain,
           gte: chain,
           lt: chain,
@@ -78,7 +82,8 @@ describe("normalized report ranges", () => {
           order: chain,
           gt: chain,
           in: (column: string, ids: string[]) => {
-            if (column === "id") state.ids = ids;
+            state.column = column;
+            state.ids = ids;
             return request;
           },
           or: (filter: string) => {
@@ -91,13 +96,23 @@ describe("normalized report ranges", () => {
           },
           then: (resolve: (value: unknown) => unknown, reject: (reason: unknown) => unknown) => {
             let data: unknown[] = [];
+            reads.push(`${table}/${state.column ?? "range"}`);
             if (table === "bills" && state.ids) {
               data = state.ids.map((id) => rowsById.get(id)).filter(Boolean);
             } else if (table === "bills") {
               if (state.cursorFilter) primaryBillCursorFilters.push(state.cursorFilter);
               const from = primaryBillPage * (state.limit ?? 500);
-              data = billRows.slice(from, from + (state.limit ?? 500));
+              expect(state.select).toBe("id, issued_at");
+              data = billRows.slice(from, from + (state.limit ?? 500)).map(({ id, issued_at }) => ({ id, issued_at }));
               primaryBillPage += 1;
+            } else if (table === "payments") {
+              data = [{ id: "payment", bill_id: "paid-today", mode: "cash", amount: 10, paid_at: "2026-08-20T09:00:00Z" }];
+            } else if (table === "sessions") {
+              data = [{ id: "session", closed_bill_id: "session-today", started_at: "2026-08-20T09:00:00Z" }];
+            } else if (table === "customer_tabs") {
+              data = [{ id: "tab", closed_bill_id: "tab-today", opened_at: "2026-08-20T09:00:00Z" }];
+            } else if (table === "expenses") {
+              data = [{ id: "expense", title: "Milk", amount: 30, spent_at: "2026-08-20T09:00:00Z" }];
             }
             return Promise.resolve({ data, error: null }).then(resolve, reject);
           }
@@ -106,16 +121,24 @@ describe("normalized report ranges", () => {
       }
     };
 
-    const report = await loadNormalizedReportData({
-      organizationId: "org-1",
-      fromDate: "2026-08-20",
-      toDate: "2026-08-20"
-    }, fakeClient as never);
-
-    expect(report.bills).toHaveLength(501);
-    expect(report.bills.at(-1)?.id).toBe("bill-0001");
+    const query = { organizationId: "org-1", fromDate: "2026-08-20", toDate: "2026-08-20" };
+    const report = await loadNormalizedReportData(query, fakeClient as never);
+    expect(report.bills).toHaveLength(504);
+    expect(report.bills.map((bill) => bill.id)).toEqual(expect.arrayContaining(["bill-0001", "paid-today", "session-today", "tab-today"]));
+    expect(report.payments[0].billId).toBe("paid-today");
+    expect(report.expenses[0].id).toBe("expense");
+    expect(reads).toEqual(expect.arrayContaining(["expenses/range", "sessions/id", "customer_tabs/closed_bill_id"]));
     expect(primaryBillCursorFilters).toHaveLength(1);
     expect(primaryBillCursorFilters[0]).toContain("issued_at.lt.");
+
+    primaryBillPage = 0;
+    reads.length = 0;
+    const activity = await loadNormalizedBillActivity(query, fakeClient as never);
+    expect(activity).toEqual({ bills: report.bills, payments: report.payments });
+    expect(reads).toEqual(expect.arrayContaining(["bills/range", "payments/range", "sessions/range", "customer_tabs/range"]));
+    for (const reportOnlyRead of ["expenses/range", "sessions/id", "customer_tabs/closed_bill_id"]) {
+      expect(reads).not.toContain(reportOnlyRead);
+    }
   });
 
   it("uses the earliest comparison date and latest report date for payment reads", () => {

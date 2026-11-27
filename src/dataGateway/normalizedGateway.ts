@@ -9,7 +9,7 @@ import {
   type NormalizedBillRegisterCursor,
   type NormalizedBillRegisterQuery
 } from "./normalizedBillRegister";
-import { loadNormalizedReportData } from "./normalizedReports";
+import { loadNormalizedBillActivity } from "./normalizedReports";
 import { loadNormalizedCustomerDirectory } from "./normalizedCustomerSearch";
 import {
   emitGenericAppStateSaveEvent,
@@ -217,7 +217,7 @@ async function loadNormalizedBootstrapHistory(
       client,
       NORMALIZED_BOOTSTRAP_MAX_RECENT_BILLS
     ),
-    loadNormalizedReportData(
+    loadNormalizedBillActivity(
       {
         organizationId,
         fromDate: recentFrom,

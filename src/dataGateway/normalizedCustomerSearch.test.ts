@@ -1,8 +1,10 @@
+import { createClient } from "@supabase/supabase-js";
 import { describe, expect, it } from "vitest";
 import {
   buildCustomerSearchFilter,
   buildNormalizedCustomerBillVisitAt,
   dedupeNormalizedCustomerHistoryPayments,
+  loadNormalizedCustomerDirectory,
   mapNormalizedCustomer
 } from "./normalizedCustomerSearch";
 
@@ -110,5 +112,43 @@ describe("normalized customer history activity", () => {
       { id: "payment-current", billId: "bill-new", amount: 75 },
       { id: "payment-settlement", billId: "bill-old", amount: 25, relatedCheckoutBillId: "bill-new" }
     ] as never).map((payment) => payment.id)).toEqual(["payment-settlement", "payment-current"]);
+  });
+});
+
+describe("normalized customer directory paging", () => {
+  function directory(total: number, serverPageLimit: number) {
+    const offsets: number[] = [];
+    const client = createClient("https://directory.example.test", "test-key", {
+      auth: { persistSession: false, autoRefreshToken: false },
+      global: {
+        fetch: async (input, init) => {
+          const url = new URL(String(input));
+          expect(url.searchParams.get("organization_id")).toBe("eq.org-primary");
+          expect(url.searchParams.get("order")).toBe("last_visit_at.desc,id.desc");
+          expect(new Headers(init?.headers).get("prefer")).toContain("count=exact");
+          const offset = Number(url.searchParams.get("offset"));
+          offsets.push(offset);
+          const size = Math.min(Number(url.searchParams.get("limit")), serverPageLimit, total - offset);
+          const rows = Array.from({ length: size }, (_, index) => ({ id: String(offset + index), name: "Customer" }));
+          return new Response(JSON.stringify(rows), { headers: { "content-range": `${offset}-${offset + size - 1}/${total}` } });
+        }
+      }
+    });
+    return { client, offsets };
+  }
+
+  it.each([
+    [1000, [0, 1000]],
+    [400, [0, 400, 800, 1200]]
+  ] as const)("returns the complete ordered directory with a server page limit of %i", async (limit, expectedOffsets) => {
+    const { client, offsets } = directory(1528, limit);
+    const customers = await loadNormalizedCustomerDirectory("org-primary", client);
+    expect(customers.map(({ id }) => id)).toEqual(Array.from({ length: 1528 }, (_, i) => String(i)));
+    expect(offsets).toEqual(expectedOffsets);
+  });
+
+  it("refuses the existing directory size limit and an incomplete response that cannot advance", async () => {
+    await expect(loadNormalizedCustomerDirectory("org-primary", directory(20000, 1000).client)).rejects.toThrow("safe");
+    await expect(loadNormalizedCustomerDirectory("org-primary", directory(20, 0).client)).rejects.toThrow("complete");
   });
 });

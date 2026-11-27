@@ -7,7 +7,7 @@ import { loadNormalizedBillRegisterPage, type NormalizedBillRegisterCursor } fro
 const CUSTOMER_SEARCH_READ_TIMEOUT_MS = 15_000;
 const DEFAULT_CUSTOMER_SEARCH_LIMIT = 8;
 const MAX_CUSTOMER_SEARCH_LIMIT = 25;
-const CUSTOMER_DIRECTORY_PAGE_SIZE = 500;
+const CUSTOMER_DIRECTORY_PAGE_SIZE = 1_000;
 const MAX_CUSTOMER_DIRECTORY_ROWS = 20_000;
 
 const CUSTOMER_SELECT_COLUMNS = "id, name, phone, first_seen_at, last_visit_at, notes, raw_data, created_at, updated_at";
@@ -175,30 +175,32 @@ export async function loadNormalizedCustomerDirectory(
   client: SupabaseClient = getSupabaseClient()
 ): Promise<Customer[]> {
   const customers: Customer[] = [];
-  let exhaustedDirectory = false;
-  for (let from = 0; from < MAX_CUSTOMER_DIRECTORY_ROWS; from += CUSTOMER_DIRECTORY_PAGE_SIZE) {
-    const rows = await readMany<CustomerRow>(
+  while (customers.length < MAX_CUSTOMER_DIRECTORY_ROWS) {
+    const from = customers.length;
+    const to = Math.min(from + CUSTOMER_DIRECTORY_PAGE_SIZE, MAX_CUSTOMER_DIRECTORY_ROWS) - 1;
+    const { data, count, error } = await withCustomerSearchTimeout(
       client
         .from("customers")
-        .select(CUSTOMER_SELECT_COLUMNS)
+        .select(CUSTOMER_SELECT_COLUMNS, { count: "exact" })
         .eq("organization_id", organizationId)
         .order("last_visit_at", { ascending: false })
         .order("id", { ascending: false })
-        .range(from, from + CUSTOMER_DIRECTORY_PAGE_SIZE - 1),
+        .range(from, to)
+        .returns<CustomerRow[]>(),
       "loading the normalized customer directory"
     );
-    customers.push(...rows.map(mapNormalizedCustomer));
-    if (rows.length < CUSTOMER_DIRECTORY_PAGE_SIZE) {
-      exhaustedDirectory = true;
-      break;
+    if (error) throw error;
+    if (count === null || !data || (data.length === 0 && from < count)) {
+      throw new Error("Unable to confirm the complete customer directory.");
     }
+    if (count >= MAX_CUSTOMER_DIRECTORY_ROWS) break;
+    customers.push(...data.map(mapNormalizedCustomer));
+    // A server row cap may produce a short page even when more records exist.
+    if (customers.length >= count) return customers;
   }
-  if (!exhaustedDirectory) {
-    throw new Error(
-      `Normalized customer directory exceeded the safe ${MAX_CUSTOMER_DIRECTORY_ROWS.toLocaleString("en-IN")} row limit. Refine the server reader before showing partial customer history.`
-    );
-  }
-  return customers;
+  throw new Error(
+    `Normalized customer directory exceeded the safe ${MAX_CUSTOMER_DIRECTORY_ROWS.toLocaleString("en-IN")} row limit. Refine the server reader before showing partial customer history.`
+  );
 }
 
 export interface NormalizedCustomerHistoryData {
