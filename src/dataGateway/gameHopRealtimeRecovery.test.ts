@@ -84,6 +84,17 @@ describe("normalized game floor recovery", () => {
     dispose();
   });
 
+  it("ignores a second organization’s movement while viewing the selected inventory", async () => {
+    const gateway = createNormalizedRemoteDataGateway({ ...flags, normalizedCatalogEdit: true, normalizedStockMovement: true });
+    await gateway.loadAppDataSnapshot();
+    const changed = vi.fn();
+    const dispose = gateway.subscribeToAppData(changed);
+    await transport().receive({ ...event, event_type: "inventory_stock_movement_recorded", organization_id: "other-org" });
+    expect(reads.overlay).not.toHaveBeenCalled();
+    expect(changed).not.toHaveBeenCalled();
+    dispose();
+  });
+
   it("repairs movement history and invalidates stock reports for a write missed during startup", async () => {
     const gateway = createNormalizedRemoteDataGateway({ ...flags, normalizedCatalogEdit: true, normalizedStockMovement: true });
     await gateway.loadAppDataSnapshot();

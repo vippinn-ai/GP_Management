@@ -474,6 +474,9 @@ export function createNormalizedRemoteDataGateway(_flags: BackendFeatureFlags): 
             if (!lastSnapshot) {
               lastSnapshot = await gateway.loadAppDataSnapshot();
             }
+            // A staff member can receive events from more than one organization.
+            // Apply changes only to the organization selected by this snapshot.
+            if (_flags.normalizedCatalogEdit && event.organization_id !== await resolveNormalizedOrganizationId(client)) return;
             const overlay = await loadNormalizedRealtimeOverlay(event, _flags, client);
             if (!active) return;
             if (overlay.requiresFullRefresh) {
