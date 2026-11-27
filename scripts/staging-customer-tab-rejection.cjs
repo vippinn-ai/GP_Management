@@ -1,26 +1,14 @@
 const assert = require("node:assert/strict");
 const timingItem = { id: "inventory-6212b171-4db2-4b9d-88b9-4ec5a0533f99", name: "COCONUT WATER" };
-async function prepareCustomerTab({ a, b, db, read, rows, fixture, report, record, item = timingItem }) {
-  const itemId = item.id;
+async function openStagingCustomerTab({ a, b, db, rows, fixture, report, record }) {
   const openPanel = async (p) => {
     await p.getByRole("button", { name: "Consumables Tab", exact: true }).click();
     await p.getByRole("heading", { name: "Consumables Catalog", exact: true }).waitFor();
   };
   const chip = (p) =>
     p.locator(".sale-tab-list-section button.tab-chip").filter({ has: p.getByText(fixture, { exact: true }) });
-  const inventory = async () => {
-    const [stock, movements] = await Promise.all([
-      read("inventory_items", { organization_id: "eq.org-primary", id: "eq." + itemId, select: "id,name,stock_qty" }),
-      read("stock_movements", { organization_id: "eq.org-primary", item_id: "eq." + itemId, select: "id" })
-    ]);
-    assert.equal(stock.length, 1);
-    assert.equal(stock[0].name, item.name);
-    return { physical: stock[0].stock_qty, movements: movements.length };
-  };
   assert.equal((await rows()).length, 0);
   await Promise.all([openPanel(a), openPanel(b)]);
-  const stockBefore = await inventory();
-  assert(stockBefore.physical > 0);
   const openEndpoint = db + "/rest/v1/rpc/open_customer_tab";
   let openedId;
   await a.route(openEndpoint, async (route) => {
@@ -58,6 +46,33 @@ async function prepareCustomerTab({ a, b, db, read, rows, fixture, report, recor
   assert.equal(initial[0].status, "open");
   assert.equal(initial[0].id, openedId);
   report.tabId = initial[0].id;
+  return { id: openedId, openPanel, chip };
+}
+
+async function prepareCustomerTab({ a, b, db, read, rows, fixture, report, record, item = timingItem, existingTab }) {
+  const itemId = item.id;
+  const inventory = async () => {
+    const [stock, movements] = await Promise.all([
+      read("inventory_items", { organization_id: "eq.org-primary", id: "eq." + itemId, select: "id,name,stock_qty" }),
+      read("stock_movements", { organization_id: "eq.org-primary", item_id: "eq." + itemId, select: "id" })
+    ]);
+    assert.equal(stock.length, 1);
+    assert.equal(stock[0].name, item.name);
+    return { physical: stock[0].stock_qty, movements: movements.length };
+  };
+  const stockBefore = await inventory();
+  assert(stockBefore.physical > 0);
+  const { id, openPanel, chip } =
+    existingTab || (await openStagingCustomerTab({ a, b, db, rows, fixture, report, record }));
+  if (existingTab) {
+    assert.equal(report.tabId, id);
+    await Promise.all([openPanel(a), openPanel(b)]);
+    const current = await rows();
+    assert.equal(current.length, 1);
+    assert.equal(current[0].id, id);
+    assert.equal(current[0].status, "open");
+    await chip(a).click();
+  }
   const addEndpoint = db + "/rest/v1/rpc/add_customer_tab_item";
   let addedLineId;
   await a.route(addEndpoint, async (route) => {
@@ -141,4 +156,4 @@ async function prepareCustomerTab({ a, b, db, read, rows, fixture, report, recor
     }
   };
 }
-module.exports = { prepareCustomerTab };
+module.exports = { openStagingCustomerTab, prepareCustomerTab };

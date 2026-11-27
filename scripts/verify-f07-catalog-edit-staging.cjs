@@ -18,6 +18,7 @@ async function main() {
     run = process.env.E2E_RUN_ID,
     [phase, trial] = process.argv.slice(2);
   assert(dir && run && /^[a-z0-9-]{6,48}$/.test(run));
+  const creationPhase = ["creation-candidate", "creation-recovery", "creation-gap"].includes(phase);
   const stockPhase = ["stock-baseline", "stock-candidate", "stock-recovery", "stock-denial"].includes(phase);
   const availabilityPhase = [
     "availability-baseline",
@@ -26,7 +27,8 @@ async function main() {
     "availability-denial"
   ].includes(phase);
   assert(
-    availabilityPhase ||
+    creationPhase ||
+      availabilityPhase ||
       stockPhase ||
       ["create", "baseline", "candidate", "recovery", "collision", "restore", "archive"].includes(phase)
   );
@@ -161,13 +163,13 @@ async function main() {
         name: "eq." + name,
         select:
           "id,name,price,stock_qty,active,category,low_stock_threshold,barcode,raw_data" +
-          (editV2 || stockPhase || availabilityPhase ? ",catalog_revision" : "") +
+          (editV2 || stockPhase || availabilityPhase || creationPhase ? ",catalog_revision" : "") +
           (availabilityPhase ? ",archived_at,archived_by_user_id,archive_reason" : "")
       });
     const version = async () => (await read("app_state", { id: "eq.primary", select: "version" }))[0].version;
     const before = await byName();
     let owner;
-    if (phase === "create") {
+    if (phase === "create" || creationPhase) {
       assert.equal(before.length, 0);
       assert(!fs.existsSync(manifestFile));
     } else {
@@ -178,10 +180,12 @@ async function main() {
       assert.equal(before[0].id, owner.id);
       if (!availabilityPhase) assert.equal(before[0].active, true);
     }
-    if (stockPhase || availabilityPhase) {
-      const verify = availabilityPhase
-        ? require("./verify-f07-availability-staging.cjs")
-        : require("./verify-f07-stock-movement-staging.cjs");
+    if (creationPhase || stockPhase || availabilityPhase) {
+      const verify = creationPhase
+        ? require("./verify-f07-creation-staging.cjs")
+        : availabilityPhase
+          ? require("./verify-f07-availability-staging.cjs")
+          : require("./verify-f07-stock-movement-staging.cjs");
       await verify({
         phase,
         trial,
@@ -189,6 +193,8 @@ async function main() {
         name,
         report,
         owner,
+        manifestFile,
+        second,
         item: before[0],
         a,
         b,
@@ -213,6 +219,8 @@ async function main() {
       console.log(JSON.stringify(report));
       return;
     }
+    const openingStock = phase === "create" ? Number(process.env.F07_OPENING_STOCK || 0) : 0;
+    assert([0, 2].includes(openingStock));
     const price = phase === "create" || phase === "restore" ? 20 : Number(process.env.F07_TEST_PRICE);
     if (phase !== "archive") assert(Number.isInteger(price) && price >= 20 && price <= 99);
     const row = (p) =>
@@ -244,7 +252,7 @@ async function main() {
           audit = p.auditLogs[0];
         assert.equal(item.name, name);
         assert.equal(item.category, "Beverages");
-        assert.equal(Number(item.stockQty), 0);
+        assert.equal(Number(item.stockQty), openingStock);
         assert.equal(Number(item.price), phase === "archive" ? 20 : price);
         assert.equal(audit.action, auditAction);
         assert.equal(audit.entityType, "inventory_item");
@@ -323,7 +331,7 @@ async function main() {
       await form.getByLabel("Item Name", { exact: true }).fill(name);
       await form.locator("select").first().selectOption({ label: "Beverages" });
       await form.getByLabel("Price", { exact: true }).fill("20");
-      await form.getByLabel("Opening Stock", { exact: true }).fill("0");
+      await form.getByLabel("Opening Stock", { exact: true }).fill(String(openingStock));
       await form.getByLabel("Low Stock Threshold", { exact: true }).fill("0");
       submit = form.getByRole("button", { name: "Create Item", exact: true });
     } else if (phase === "archive") {
@@ -483,7 +491,7 @@ async function main() {
     const after = await byName();
     assert.equal(after.length, 1);
     assert.equal(after[0].id, owner.id);
-    assert.equal(Number(after[0].stock_qty), 0);
+    assert.equal(Number(after[0].stock_qty), openingStock);
     assert.equal(after[0].active, phase !== "archive");
     assert.equal(Number(after[0].price), phase === "archive" ? 20 : price);
     report.versionAfter = await version();
