@@ -215,5 +215,15 @@
     "versionAfter": 773,
     "result": "passed"
   },
-  "recoveryPreflight": "The r1 run failed during the read-only asset fetch before launching any browser or sending a command. A database check found zero r1 tabs and zero open venue sessions or tabs. Fresh identity r2 completed."
+  "recoveryPreflight": "The r1 run failed during the read-only asset fetch before launching any browser or sending a command. A database check found zero r1 tabs and zero open venue sessions or tabs. Fresh identity r2 completed.",
+  "finalPostflight": {
+    "measuredTabs": 7,
+    "reconciledMeasuredTabs": 7,
+    "openSessions": 0,
+    "openTabs": 0,
+    "disabledOperators": 2,
+    "credentialFileRemoved": true,
+    "snapshotVersion": 773,
+    "snapshotMd5": "8570c24fca488fe668f25f1cec5b99be"
+  }
 }
