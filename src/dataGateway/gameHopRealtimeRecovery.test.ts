@@ -5,6 +5,7 @@ import { DEFAULT_BACKEND_FEATURE_FLAGS } from "./featureFlags";
 import { createNormalizedRemoteDataGateway } from "./normalizedGateway";
 
 const reads = vi.hoisted(() => ({
+  commit: vi.fn(),
   bootstrap: vi.fn(),
   missedCatalog: vi.fn(),
   floor: vi.fn(),
@@ -12,6 +13,7 @@ const reads = vi.hoisted(() => ({
   subscribe: vi.fn()
 }));
 
+vi.mock("./rpcClient", () => ({ invokeOperationalMutationRpc: reads.commit }));
 vi.mock("../backend", () => ({
   getSupabaseClient: () => ({}),
   fetchProfiles: async () => [],
@@ -81,6 +83,25 @@ describe("normalized game floor recovery", () => {
     transport().joined();
     await vi.waitFor(() => expect(changed.mock.lastCall?.[0].appData.inventoryItems).toContainEqual(item));
     expect(reads.bootstrap).toHaveBeenCalledTimes(1);
+    dispose();
+  });
+
+  it("retains a creation receipt across an unrelated event until the catalog sees the item", async () => {
+    const gateway = createNormalizedRemoteDataGateway({ ...flags, rpcOperationalWrites: true, normalizedCatalogEdit: true });
+    await gateway.loadAppDataSnapshot();
+    const changed = vi.fn<(s: RemoteAppDataSnapshot) => void>();
+    const dispose = gateway.subscribeToAppData(changed);
+    const item = { id: "new", category: "New category", catalogRowVersion: 1 };
+    reads.commit.mockResolvedValue({ organizationId: "org-primary", editedCatalogItem: item, canonicalChange: { auditLogs: [] } });
+    await gateway.commitOperationalMutation!({ id: "new-command", kind: "createInventoryItem" } as never);
+    await transport().receive(event);
+    expect(changed.mock.lastCall?.[0].appData.inventoryItems).toContainEqual(item);
+    expect(changed.mock.lastCall?.[0].appData.inventoryCategories).toContain(item.category);
+    const updated = { ...item, catalogRowVersion: 2 };
+    reads.overlay.mockResolvedValueOnce({ appData: {}, editedCatalogItem: updated, refreshedSlices: ["catalog"] });
+    await transport().receive({ ...event, event_type: "inventory_item_created" });
+    await transport().receive(event);
+    expect(changed.mock.lastCall?.[0].appData.inventoryItems).toContainEqual(updated);
     dispose();
   });
 

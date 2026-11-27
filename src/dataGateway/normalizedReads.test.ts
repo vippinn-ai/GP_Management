@@ -8,6 +8,7 @@ import {
   loadNormalizedAppDataOverlay,
   loadNormalizedCatalogData,
   loadNormalizedInventoryItemsByIds,
+  loadMissedCatalogEdits,
   mapNormalizedAuditLog
 } from "./normalizedReads";
 
@@ -649,6 +650,25 @@ describe("normalized live read mapping", () => {
 });
 
 describe("catalog row and variant consistency", () => {
+  it("discovers both legacy and canonical creations missed before the first subscription", async () => {
+    const client = createClient("https://catalog.example.test", "test-key", {
+      auth: { persistSession: false, autoRefreshToken: false },
+      global: { fetch: async input => {
+        const url = new URL(String(input));
+        expect(url.searchParams.get("organization_id")).toBe("eq.org");
+        if (url.searchParams.get("select") === "id,catalog_row_version") {
+          expect(url.searchParams.get("catalog_row_version")).toBe("gt.0");
+          return Response.json([{ id: "legacy", catalog_row_version: 1 }, { id: "server", catalog_row_version: 1 }]);
+        }
+        expect(url.searchParams.get("id")).toBe("in.(legacy,server)");
+        return Response.json(["legacy", "server"].map((id, version) => ({ id, catalog_row_version: 1,
+          catalog_revision: version, stock_qty: 7, sale_variants: [] })));
+      } }
+    });
+    const items = await loadMissedCatalogEdits("org", [], client);
+    expect(items.map(({ id, stockQty }) => [id, stockQty])).toEqual([["legacy", 7], ["server", 7]]);
+  });
+
   it("reads the revision, quantity and variants in one organization-scoped statement for startup and deltas", async () => {
     const reads: URL[] = [];
     const client = createClient("https://catalog.example.test", "test-key", {

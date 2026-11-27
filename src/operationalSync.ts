@@ -25,6 +25,7 @@ export const PENDING_OPERATION_STORAGE_KEY = "game-parlour-management-system/pen
 
 export type OperationalMutationKind =
   | "editInventoryItem"
+  | "createInventoryItem"
   | "setInventoryItemAvailability"
   | "recordInventoryStockMovement"
   | "startSession"
@@ -266,6 +267,11 @@ interface SaveLiveCustomerTabDetailsPayload {
   auditLog?: AuditLog;
 }
 
+export interface InventoryItemCreationPayload {
+  item: CatalogItemEditPayload["item"] & Pick<InventoryItem, "stockQty" | "unit">;
+  audit_log_id: string;
+}
+
 export interface InventoryItemAvailabilityPayload {
   action: "archive" | "restore";
   expected_catalog_revision: number;
@@ -291,6 +297,7 @@ export interface CatalogItemEditPayload {
 }
 
 export type OperationalMutationPayload =
+  | InventoryItemCreationPayload
   | InventoryItemAvailabilityPayload
   | InventoryStockMovementPayload
   | CatalogItemEditPayload
@@ -315,6 +322,7 @@ export type OperationalMutationPayload =
   | SaveLiveCustomerTabDetailsPayload;
 
 export interface OperationalMutation {
+  organizationId?: string;
   // Pinned when the command is created so retries retain the same server contract.
   hopRevision?: string;
   rejectionRevision?: string;
@@ -406,8 +414,17 @@ export function reconcileOperationalServerIdentity(
   return appData;
 }
 
+export function findPendingInventoryCreation(
+  queue: OperationalMutation[], userId: string, organizationId: string, name: string, draftMutationId: string | null
+): OperationalMutation | undefined {
+  return queue.find((entry) => entry.kind === "createInventoryItem" && entry.userId === userId &&
+    (!entry.organizationId || entry.organizationId === organizationId) &&
+    (entry.id === draftMutationId ||
+      (entry.payload as InventoryItemCreationPayload).item.name.toLowerCase() === name.toLowerCase()));
+}
+
 export function hasPinnedOperationalCommand(mutation: OperationalMutation): boolean {
-  return mutation.kind === "setInventoryItemAvailability" || mutation.kind === "recordInventoryStockMovement" || mutation.kind === "editInventoryItem" || (mutation.kind === "hopSession" && Boolean(mutation.hopRevision)) ||
+  return mutation.kind === "createInventoryItem" || mutation.kind === "setInventoryItemAvailability" || mutation.kind === "recordInventoryStockMovement" || mutation.kind === "editInventoryItem" || (mutation.kind === "hopSession" && Boolean(mutation.hopRevision)) ||
     ((mutation.kind === "rejectSession" || mutation.kind === "rejectCustomerTab") && Boolean(mutation.rejectionRevision));
 }
 
@@ -602,6 +619,7 @@ function getSessionPayload(mutation: OperationalMutation): StartSessionPayload {
 
 export function validateOperationalMutation(appData: AppData, mutation: OperationalMutation): OperationalValidationResult {
   switch (mutation.kind) {
+    case "createInventoryItem":
     case "setInventoryItemAvailability":
     case "recordInventoryStockMovement":
     case "editInventoryItem":

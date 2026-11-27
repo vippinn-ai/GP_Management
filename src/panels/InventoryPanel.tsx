@@ -160,6 +160,8 @@ export function InventoryPanel(props: {
   inventoryItems: InventoryItem[];
   stockMovements: StockMovement[];
   itemForm: InventoryItem;
+  itemCreationSaving?: boolean;
+  itemCreationError?: string;
   editItemForm: InventoryItem | null;
   editItemError?: string;
   editItemSaving?: boolean;
@@ -732,7 +734,9 @@ export function InventoryPanel(props: {
                 <h3>Add New Item</h3>
                 <p>Define price, opening stock, barcode, alert threshold, and reusable behavior.</p>
               </div>
-              <form className="form-grid" onSubmit={props.onUpsertInventoryItem}>
+              <form onSubmit={props.onUpsertInventoryItem}>
+                {props.itemCreationError && <div role="alert" className="warning-banner">{props.itemCreationError}</div>}
+                <fieldset className="form-grid" disabled={props.itemCreationSaving} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
                 <label>
                   <span>Item Name</span>
                   <input required value={itemForm.name} onChange={(event) => props.onItemFormChange({ ...itemForm, name: event.target.value })} />
@@ -823,8 +827,9 @@ export function InventoryPanel(props: {
                   onChange={props.onItemFormChange}
                 />
                 <div className="button-row">
-                  <button className="primary-button" type="submit">Create Item</button>
+                  <button className="primary-button" type="submit">{props.itemCreationSaving ? "Creating…" : "Create Item"}</button>
                 </div>
+                </fieldset>
               </form>
             </div>
           )}

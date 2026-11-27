@@ -154,6 +154,17 @@ describe("InventoryPanel", () => {
     expect(props.onRestoreInventoryItem).toHaveBeenCalledWith(archived);
   });
 
+  it("locks the create form during submission and preserves the name on an unconfirmed result", () => {
+    const props = panelProps();
+    const itemForm = { ...props.itemForm, name: "Tea leaves" };
+    const { rerender } = render(<InventoryPanel {...props} itemForm={itemForm} itemCreationSaving />);
+    expect(screen.getByRole("button", { name: "Creating…" })).toBeDisabled();
+    expect(screen.getByDisplayValue("Tea leaves")).toBeDisabled();
+    rerender(<InventoryPanel {...props} itemForm={itemForm} itemCreationError="Recover the original item in Live actions." />);
+    expect(screen.getByDisplayValue("Tea leaves")).toBeEnabled();
+    expect(screen.getByRole("alert")).toHaveTextContent("Recover the original item");
+  });
+
   it("fails closed and retries without rendering cached stock totals or rows", () => {
     const onRefresh = vi.fn();
     render(<InventoryPanel {...panelProps(onRefresh)} />);

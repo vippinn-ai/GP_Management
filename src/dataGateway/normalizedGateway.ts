@@ -29,7 +29,7 @@ import {
 } from "./normalizedReads";
 import { resolveNormalizedOrganizationId } from "./normalizedOrganization";
 import { invokeOperationalMutationRpc } from "./rpcClient";
-import type { RemoteDataGateway } from "./types";
+import type { OperationalRpcCommitResult, RemoteDataGateway } from "./types";
 import {
   fetchProfiles,
   getSupabaseClient,
@@ -393,6 +393,7 @@ async function loadNormalizedBootstrapSnapshot(): Promise<RemoteAppDataSnapshot>
     });
     return {
       appData,
+      organizationId: overlay.organizationId,
       version: metadata.version,
       source: "normalized_bootstrap"
     };
@@ -412,11 +413,29 @@ async function loadNormalizedBootstrapSnapshot(): Promise<RemoteAppDataSnapshot>
 export function createNormalizedRemoteDataGateway(_flags: BackendFeatureFlags): RemoteDataGateway {
   let lastSnapshot: RemoteAppDataSnapshot | null = null;
   let needsFullRecovery = false;
+  // An unrelated event can publish an older catalog between the RPC receipt
+  // and this terminal receiving its own creation event. Keep confirmed rows
+  // visible while the independently maintained subscription catches up.
+  const unobservedCreations = new Map<string, OperationalRpcCommitResult>();
+  function withAcknowledgedCreations(snapshot: RemoteAppDataSnapshot): RemoteAppDataSnapshot {
+    let data = snapshot.appData;
+    for (const [id, receipt] of unobservedCreations) {
+      if (receipt.organizationId !== snapshot.organizationId) continue;
+      const item = receipt.editedCatalogItem!;
+      const observed = snapshot.appData.inventoryItems.find(entry => entry.id === item.id);
+      if (observed && (observed.catalogRowVersion ?? 0) >= (item.catalogRowVersion ?? 0)) {
+        unobservedCreations.delete(id);
+      } else {
+        data = mergeNormalizedAppDataOverlay(data, receipt.canonicalChange ?? {}, item);
+      }
+    }
+    return data === snapshot.appData ? snapshot : { ...snapshot, appData: data };
+  }
   const gateway: RemoteDataGateway = {
     async loadAppDataSnapshot() {
       if (_flags.normalizedBootstrap) {
         lastSnapshot = await loadNormalizedBootstrapSnapshot();
-        return lastSnapshot;
+        return withAcknowledgedCreations(lastSnapshot);
       }
       const snapshot = await appStateRemoteDataGateway.loadAppDataSnapshot();
       const overlay = await loadNormalizedAppDataOverlay({
@@ -504,7 +523,7 @@ export function createNormalizedRemoteDataGateway(_flags: BackendFeatureFlags): 
               status: "success",
               skippedFullSnapshot: !overlay.requiresFullRefresh
             });
-            if (active) onChange(lastSnapshot);
+            if (active) onChange(withAcknowledgedCreations(lastSnapshot));
           } catch (error) {
             recordCompactRealtimeTelemetry({
               eventPayload: event,
@@ -561,7 +580,7 @@ export function createNormalizedRemoteDataGateway(_flags: BackendFeatureFlags): 
             if (active) {
               needsFullRecovery = false;
               lastSnapshot = snapshot;
-              onChange(snapshot);
+              onChange(withAcknowledgedCreations(snapshot));
             }
           }); } : undefined
         );
@@ -571,7 +590,13 @@ export function createNormalizedRemoteDataGateway(_flags: BackendFeatureFlags): 
     }
   };
   if (_flags.rpcOperationalWrites) {
-    gateway.commitOperationalMutation = (mutation) => invokeOperationalMutationRpc(mutation);
+    gateway.commitOperationalMutation = async (mutation) => {
+      const receipt = await invokeOperationalMutationRpc(mutation);
+      if (mutation.kind === "createInventoryItem" && receipt.editedCatalogItem) {
+        unobservedCreations.set(mutation.id, receipt);
+      }
+      return receipt;
+    };
   }
   if (_flags.rpcFinancialWrites || _flags.financialRpcV2) {
     gateway.commitFinancialCheckout = (patch) => invokeFinancialCheckoutRpc(patch, { useV2: _flags.financialRpcV2 });

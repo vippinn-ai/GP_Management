@@ -84,6 +84,7 @@ import {
   estimateCheckoutPayloadBytes,
   recordCheckoutTelemetrySample
 } from "./checkoutTelemetry";
+import { resolveNormalizedOrganizationId } from "./dataGateway/normalizedOrganization";
 import { runQaControlledNormalizedRead } from "./qa/normalizedReadFailure";
 import type {
   AppData,
@@ -217,12 +218,14 @@ import {
   getOperationalConflictMessages,
   hasPendingOperationalMutationForEntity,
   hasPinnedOperationalCommand,
+  findPendingInventoryCreation,
   isOperationalMutationSyncable,
   loadPendingOperationalMutations,
   reconcileOperationalServerIdentity,
   rebasePendingMutations,
   savePendingOperationalMutations,
   shouldReapplyAcknowledgedOperationalMutation,
+  type InventoryItemCreationPayload,
   type OperationalMutation,
   type OperationalMutationKind,
   type OperationalMutationPayload
@@ -597,6 +600,10 @@ export default function App() {
     fromDate: todayDateKey,
     toDate: todayDateKey
   });
+  const itemCreationInFlightRef = useRef(false);
+  const itemCreationDraftIdRef = useRef<string | null>(null);
+  const [itemCreationSaving, setItemCreationSaving] = useState(false);
+  const [itemCreationError, setItemCreationError] = useState("");
   const [itemForm, setItemForm] = useState<InventoryItem>({
     id: "",
     name: "",
@@ -2490,6 +2497,11 @@ export default function App() {
                   clearArchivedStockSelection(mutation.entityId);
                 }
               }
+            }
+            if (mutation.kind === "createInventoryItem" && itemCreationDraftIdRef.current === mutation.id) {
+              itemCreationDraftIdRef.current = null;
+              setItemCreationError("");
+              resetItemForm();
             }
             syncedIds.add(mutation.id);
           } catch (error) {
@@ -6370,41 +6382,78 @@ export default function App() {
     });
   }
 
-  function upsertInventoryItem(event: FormEvent<HTMLFormElement>) {
+  function markItemCreationDraftChanged() {
+    itemCreationDraftIdRef.current = null;
+    setItemCreationError("");
+  }
+
+  async function upsertInventoryItem(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!activeUser || !canEditInventory) {
-      return;
-    }
-    const resolvedCategory = (useCustomItemCategory ? customItemCategory : itemForm.category).trim();
-    if (!resolvedCategory) {
-      window.alert("Category is required.");
-      return;
-    }
-    const saleVariants = sanitizeSaleVariants(itemForm, resolvedCategory);
-    const sellBaseItem = itemForm.isReusable || resolvedCategory === "Cigarettes" ? true : itemForm.sellBaseItem ?? true;
+    if (!activeUser || !canEditInventory || itemCreationInFlightRef.current) return;
     if (itemForm.id) {
       const current = appDataRef.current.inventoryItems.find((item) => item.id === itemForm.id);
       if (current) beginEditInventoryItem(current);
       return;
     }
-    void commitAppDataChange("Saving inventory item...", (draft) => {
-      const newId = createId("inventory");
-      draft.inventoryItems.unshift({
-        ...itemForm,
-        id: newId,
-        name: itemForm.name.trim(),
-        category: resolvedCategory,
-        unit: "piece",
-        barcode: itemForm.barcode?.trim() || undefined,
-        cigarettePack: resolvedCategory === "Cigarettes" ? itemForm.cigarettePack : undefined,
-        sellBaseItem,
-        saleVariants
-      });
-      addAuditLog(draft, activeUser.id, "inventory_created", "inventory_item", newId, `Created ${itemForm.name.trim()}.`);
-      if (!draft.inventoryCategories.includes(resolvedCategory)) {
-        draft.inventoryCategories.push(resolvedCategory);
+    const category = (useCustomItemCategory ? customItemCategory : itemForm.category).trim();
+    const name = itemForm.name.trim();
+    if (!name || !category) {
+      setItemCreationError("Item name and category are required.");
+      return;
+    }
+    const item: InventoryItemCreationPayload["item"] = {
+      name, category, price: itemForm.price, stockQty: itemForm.stockQty, lowStockThreshold: itemForm.lowStockThreshold,
+      unit: "piece", isReusable: itemForm.isReusable, barcode: itemForm.barcode?.trim() || undefined,
+      cigarettePack: category === "Cigarettes" ? itemForm.cigarettePack : undefined,
+      sellBaseItem: itemForm.isReusable || category === "Cigarettes" ? true : itemForm.sellBaseItem ?? true,
+      saleVariants: sanitizeSaleVariants(itemForm, category) ?? []
+    };
+    const id = createId("inventory");
+    itemCreationInFlightRef.current = true;
+    setItemCreationSaving(true);
+    setItemCreationError("");
+    try {
+      let organizationId: string | undefined;
+      if (backendConfigured && (BACKEND_FEATURE_FLAGS.normalizedInventoryCreation ||
+          pendingOperationalMutationsRef.current.some((entry) => entry.kind === "createInventoryItem" && entry.userId === activeUser.id))) {
+        try {
+          organizationId = await resolveNormalizedOrganizationId();
+        } catch {
+          setItemCreationError("The current venue could not be verified. Refresh and try again.");
+          return;
+        }
+        const pending = findPendingInventoryCreation(pendingOperationalMutationsRef.current, activeUser.id, organizationId,
+          name, itemCreationDraftIdRef.current);
+        if (pending) {
+          setItemCreationError(pending.status === "conflict"
+            ? "Review the previous creation conflict in Live actions and clear it before submitting again."
+            : "A creation for this name is awaiting confirmation. Recover the original action in Live actions.");
+          return;
+        }
       }
-    }, () => resetItemForm());
+      if (backendConfigured && BACKEND_FEATURE_FLAGS.normalizedInventoryCreation) {
+        const mutation = createOperationalMutation("createInventoryItem", "Creating inventory item", "inventory_item", id,
+          { item, audit_log_id: createId("audit") }, { retryPolicy: "manual", optimistic: false, acknowledgementRequired: true });
+        if (!mutation || !organizationId) return;
+        mutation.organizationId = organizationId;
+        itemCreationDraftIdRef.current = mutation.id;
+        const outcome = await commitCriticalOperationalChange(mutation, "create-inventory-item");
+        if (outcome.status !== "synced" && itemCreationDraftIdRef.current === mutation.id) {
+          setItemCreationError(outcome.status === "conflict"
+            ? `${outcome.failureReason} Review the conflict in Live actions before submitting again.`
+            : `${outcome.failureReason} Check Live actions to recover the same item.`);
+        }
+        return;
+      }
+      await commitAppDataChange("Saving inventory item...", (draft) => {
+        draft.inventoryItems.unshift({ ...item, id, active: true, saleVariants: item.saleVariants?.length ? item.saleVariants : undefined });
+        addAuditLog(draft, activeUser.id, "inventory_created", "inventory_item", id, `Created ${name}.`);
+        if (!draft.inventoryCategories.includes(category)) draft.inventoryCategories.push(category);
+      }, () => resetItemForm());
+    } finally {
+      itemCreationInFlightRef.current = false;
+      setItemCreationSaving(false);
+    }
   }
 
   async function saveEditedInventoryItem(event: FormEvent<HTMLFormElement>) {
@@ -8087,6 +8136,8 @@ export default function App() {
             inventoryItems={appData.inventoryItems}
             stockMovements={appData.stockMovements}
             itemForm={itemForm}
+            itemCreationSaving={itemCreationSaving}
+            itemCreationError={itemCreationError}
             editItemForm={editItemForm}
             editItemError={editItemError}
             editItemSaving={editItemSaving}
@@ -8132,10 +8183,10 @@ export default function App() {
             getInventoryState={getInventoryState}
             getInventoryStateLabel={getInventoryStateLabel}
             getAvailableStock={getAvailableStock}
-            onItemFormChange={setItemForm}
+            onItemFormChange={(item) => { markItemCreationDraftChanged(); setItemForm(item); }}
             onEditItemFormChange={setEditItemForm}
-            onUseCustomItemCategoryChange={setUseCustomItemCategory}
-            onCustomItemCategoryChange={setCustomItemCategory}
+            onUseCustomItemCategoryChange={(value) => { markItemCreationDraftChanged(); setUseCustomItemCategory(value); }}
+            onCustomItemCategoryChange={(value) => { markItemCreationDraftChanged(); setCustomItemCategory(value); }}
             onUseCustomEditItemCategoryChange={setUseCustomEditItemCategory}
             onCustomEditItemCategoryChange={setCustomEditItemCategory}
             onInventoryActionChange={changeInventoryAction}

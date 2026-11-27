@@ -204,7 +204,7 @@ export async function loadNormalizedRealtimeOverlay(
   const stockEvent = _flags.normalizedStockMovement && event.event_type === "inventory_stock_movement_recorded";
   const availabilityEvent = event.event_type === "inventory_item_availability_changed" && _flags.normalizedCatalogEdit;
   if (event.entity_type === "inventory_item" && (availabilityEvent || stockEvent ||
-      (_flags.normalizedCatalogEdit && event.event_type === "inventory_item_edited"))) {
+      (_flags.normalizedCatalogEdit && (event.event_type === "inventory_item_edited" || event.event_type === "inventory_item_created")))) {
     const [items, audits, categories, movements] = await Promise.all([
       loadNormalizedInventoryItemsByIds(event.organization_id, [event.entity_id], client),
       loadNormalizedAuditLogsByIds(event.organization_id, plan.auditLogIds, client),
@@ -213,6 +213,10 @@ export async function loadNormalizedRealtimeOverlay(
       stockEvent ? loadNormalizedStockMovementsByIds(event.organization_id, plan.stockMovementIds, client) : []
     ]);
     if (items.length !== 1 || audits.length !== 1) throw new Error("Unable to refresh the edited inventory item.");
+    if (event.event_type === "inventory_item_created" && (audits[0].action !== "inventory_created" ||
+        audits[0].entityId !== event.entity_id || audits[0].entityType !== "inventory_item")) {
+      throw new Error("Unable to verify the new inventory item audit.");
+    }
     if (stockEvent && (movements.length !== 1 || movements[0].itemId !== event.entity_id)) {
       throw new Error("Unable to refresh the recorded stock movement.");
     }

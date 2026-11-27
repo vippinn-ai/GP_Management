@@ -19,6 +19,7 @@ async function holdCatalogJoin({ page, db, name, report, flush, inventoryPanel }
     released = false,
     joined = false;
   const pendingSnapshots = [];
+  report.suppressedCreationEvents = 0;
   const fullCatalog = (url) =>
     url.pathname === "/rest/v1/inventory_items" &&
     url.searchParams.get("select")?.includes("sale_variants(") &&
@@ -53,6 +54,12 @@ async function holdCatalogJoin({ page, db, name, report, flush, inventoryPanel }
       ) {
         joined = true;
         report.subscribedAt = new Date().toISOString();
+      }
+      const record = frame.payload?.data?.record ?? frame.payload?.record;
+      if (frame.topic === topic && frame.event === "postgres_changes" && record?.event_type === "inventory_item_created" &&
+          report.itemId && record.entity_id === report.itemId) {
+        report.suppressedCreationEvents++;
+        return;
       }
       socket.send(message);
     });
@@ -237,6 +244,14 @@ module.exports = async function verifyCreation({
           gate.release();
         }
       });
+    // A delayed WAL frame must never satisfy this assertion. Capture the
+    // post-subscription revision scan itself, followed by the scoped item read.
+    const revisionScan = gap ? b.waitForResponse(async (response) => {
+      const u = new URL(response.url());
+      if (!gate.joined() || !response.ok() || u.origin !== db || u.pathname !== "/rest/v1/inventory_items" ||
+          u.searchParams.get("select") !== "id,catalog_row_version") return false;
+      return (await response.json()).some((row) => row.id === report.itemId && row.catalog_row_version === 1);
+    }).then(() => { report.revisionScanFoundItem = true; }) : undefined;
     let targetedRead;
     if (gap)
       targetedRead = b
@@ -256,6 +271,7 @@ module.exports = async function verifyCreation({
         });
     await Promise.all([
       ack,
+      revisionScan,
       targetedRead,
       byUi(a)
         .waitFor()
@@ -265,7 +281,7 @@ module.exports = async function verifyCreation({
         .then(() => (report.observerMs = Math.round(performance.now() - start))),
       submit.click()
     ]);
-    if (gap) assert(gate.joined() && report.recoveredViaScopedRead);
+    if (gap) assert(gate.joined() && report.revisionScanFoundItem && report.recoveredViaScopedRead);
   }
   assert.equal(sends, recovery ? 2 : 1);
   report.sends = sends;

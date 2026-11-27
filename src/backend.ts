@@ -56,6 +56,7 @@ export interface RemoteProfile {
 export type RemoteAppDataSnapshotSource = "app_state" | "normalized_bootstrap";
 
 export interface RemoteAppDataSnapshot {
+  organizationId?: string;
   appData: AppData;
   version: number;
   source: RemoteAppDataSnapshotSource;

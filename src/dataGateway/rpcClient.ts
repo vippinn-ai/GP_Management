@@ -1,6 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { getSupabaseClient } from "../backend";
-import type { CatalogItemEditPayload, InventoryItemAvailabilityPayload, InventoryStockMovementPayload, OperationalMutation, OperationalMutationKind } from "../operationalSync";
+import type { CatalogItemEditPayload, InventoryItemCreationPayload, InventoryItemAvailabilityPayload, InventoryStockMovementPayload, OperationalMutation, OperationalMutationKind } from "../operationalSync";
 import { loadNormalizedLiveDataByIds, loadNormalizedAuditLogsByIds, loadNormalizedInventoryItemsByIds, loadNormalizedStockMovementsByIds } from "./normalizedReads";
 import { resolveNormalizedOrganizationId } from "./normalizedOrganization";
 import type { OperationalRpcCommitResult } from "./types";
@@ -8,6 +8,7 @@ import type { OperationalRpcCommitResult } from "./types";
 const OPERATIONAL_RPC_TIMEOUT_MS = 15_000;
 
 export const OPERATIONAL_RPC_FUNCTION_NAMES: Record<OperationalMutationKind, string> = Object.freeze({
+  createInventoryItem: "commit_inventory_item_creation",
   setInventoryItemAvailability: "commit_inventory_item_availability",
   recordInventoryStockMovement: "commit_inventory_stock_movement",
   editInventoryItem: "commit_inventory_item_edit",
@@ -226,6 +227,9 @@ export async function invokeOperationalMutationRpc(
 ): Promise<OperationalRpcCommitResult> {
   const client = options.client ?? getSupabaseClient();
   const organizationId = options.organizationId ?? (await resolveNormalizedOrganizationId(client));
+  if (mutation.kind === "createInventoryItem" && (!mutation.organizationId || mutation.organizationId !== organizationId)) {
+    throw new Error("This creation belongs to a different or unverified venue. Restore the original venue before retrying.");
+  }
   const canonicalHop = mutation.kind === "hopSession" && Boolean(mutation.hopRevision);
   const canonicalRejection = mutation.kind === "rejectSession" && Boolean(mutation.rejectionRevision);
   const tabRejection = mutation.kind === "rejectCustomerTab" && Boolean(mutation.rejectionRevision);
@@ -241,7 +245,8 @@ export async function invokeOperationalMutationRpc(
   const catalogEdit = mutation.kind === "editInventoryItem";
   const stockCommand = mutation.kind === "recordInventoryStockMovement";
   const availability = mutation.kind === "setInventoryItemAvailability" ? mutation.payload as InventoryItemAvailabilityPayload : undefined;
-  const inventoryCommand = catalogEdit || stockCommand || Boolean(availability);
+  const creation = mutation.kind === "createInventoryItem" ? mutation.payload as InventoryItemCreationPayload : undefined;
+  const inventoryCommand = Boolean(creation) || catalogEdit || stockCommand || Boolean(availability);
   const payload = canonicalHop || rejection || inventoryCommand ? {
     organization_id: organizationId, mutation_id: mutation.id, mutation_kind: mutation.kind,
     entity_type: mutation.entityType, entity_id: mutation.entityId,
@@ -276,7 +281,7 @@ export async function invokeOperationalMutationRpc(
   });
   if (inventoryCommand) {
     const row = toRecord(result.data);
-    const edit = mutation.payload as CatalogItemEditPayload | InventoryStockMovementPayload | InventoryItemAvailabilityPayload;
+    const edit = mutation.payload as CatalogItemEditPayload | InventoryItemCreationPayload | InventoryStockMovementPayload | InventoryItemAvailabilityPayload;
     const movement = stockCommand ? mutation.payload as InventoryStockMovementPayload : undefined;
     if (row.mutation_id !== mutation.id || row.entity_id !== mutation.entityId ||
         row.entity_type !== "inventory_item" || row.organization_id !== organizationId || !mapped.eventId) {
@@ -289,7 +294,7 @@ export async function invokeOperationalMutationRpc(
     ]);
     const expectedAction = availability
       ? (availability.action === "archive" ? "inventory_archived" : "inventory_restored")
-      : (movement ? "stock_movement" : "inventory_updated");
+      : (movement ? "stock_movement" : creation ? "inventory_created" : "inventory_updated");
     if (items.length !== 1 || items[0].id !== mutation.entityId || audits.length !== 1 ||
         audits[0].id !== edit.audit_log_id || audits[0].userId !== mutation.userId ||
         audits[0].entityId !== mutation.entityId || audits[0].entityType !== "inventory_item" ||
@@ -297,6 +302,17 @@ export async function invokeOperationalMutationRpc(
       throw new Error("The inventory edit records could not be verified. Retry in Live actions.");
     }
     const committedVersion = toOptionalNumber(row.catalog_row_version);
+    if (creation) {
+      const item = items[0];
+      if (row.mutation_kind !== mutation.kind || row.active !== true || row.catalog_revision !== 1 ||
+          committedVersion !== 1 || !Number.isSafeInteger(item.catalogRowVersion) || (item.catalogRowVersion ?? 0) < 1 ||
+          !Number.isSafeInteger(item.catalogRevision) || (item.catalogRevision ?? 0) < 1 ||
+          (item.catalogRowVersion === 1 && (item.catalogRevision !== 1 || !item.active ||
+            item.stockQty !== creation.item.stockQty || item.name !== creation.item.name ||
+            item.price !== creation.item.price || item.category !== creation.item.category))) {
+        throw new Error("The new inventory item could not be verified. Retry in Live actions.");
+      }
+    }
     if (availability) {
       const active = availability.action === "restore";
       const revision = availability.expected_catalog_revision + 1;

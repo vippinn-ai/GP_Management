@@ -16,6 +16,7 @@ export interface BackendFeatureFlags {
   normalizedGameHop: boolean;
   normalizedSessionRejection: boolean;
   normalizedCatalogEdit: boolean;
+  normalizedInventoryCreation: boolean;
   normalizedInventoryAvailability: boolean;
   normalizedStockMovement: boolean;
   normalizedTabRejection: boolean;
@@ -40,6 +41,7 @@ export const DEFAULT_BACKEND_FEATURE_FLAGS: BackendFeatureFlags = Object.freeze(
   normalizedGameHop: false,
   normalizedSessionRejection: false,
   normalizedCatalogEdit: false,
+  normalizedInventoryCreation: false,
   normalizedInventoryAvailability: false,
   normalizedStockMovement: false,
   normalizedTabRejection: false,
@@ -66,6 +68,7 @@ const ENV_FLAG_NAMES: Record<BackendFeatureFlagKey, keyof ImportMetaEnv> = {
   normalizedGameHop: "VITE_BACKEND_NORMALIZED_GAME_HOP",
   normalizedSessionRejection: "VITE_BACKEND_NORMALIZED_SESSION_REJECTION",
   normalizedCatalogEdit: "VITE_BACKEND_NORMALIZED_CATALOG_EDIT",
+  normalizedInventoryCreation: "VITE_BACKEND_NORMALIZED_INVENTORY_CREATION",
   normalizedInventoryAvailability: "VITE_BACKEND_NORMALIZED_INVENTORY_AVAILABILITY",
   normalizedStockMovement: "VITE_BACKEND_NORMALIZED_STOCK_MOVEMENT",
   normalizedTabRejection: "VITE_BACKEND_NORMALIZED_TAB_REJECTION",
@@ -96,6 +99,9 @@ export function resolveBackendFeatureFlags(
   }
   if ((merged.normalizedSessionRejection || merged.normalizedTabRejection) && !merged.normalizedGameHop) {
     throw new Error("Normalized rejection requires the normalized game hop and its realtime recovery path.");
+  }
+  if (merged.normalizedInventoryCreation && !merged.normalizedCatalogEdit) {
+    throw new Error("Normalized inventory creation requires catalog edit recovery.");
   }
   if (merged.normalizedInventoryAvailability && !merged.normalizedCatalogEdit) {
     throw new Error("Normalized inventory availability requires catalog edit recovery.");
