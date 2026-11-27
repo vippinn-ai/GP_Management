@@ -4,12 +4,18 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
-export function buildRejectionPrerequisite() {
+export function buildRejectionPrerequisite(entity = "session") {
+  const contracts = {
+    session: ["f8ce42e2b57fe2a34b187bc3e1c5536e", "fe7f0231dfa0f6a9a4a8b2753732b3bb"],
+    customer_tab: ["c3bdf24959adf17d7a7b2afbb0a9b05b", "9b684b6f028eab03c5643e7cd051b5f2"]
+  };
+  if (!Object.hasOwn(contracts, entity)) throw new Error("Unknown rejection prerequisite.");
+  const [beforeBody, reviewedBody] = contracts[entity];
   const source = readFileSync(new URL("../supabase/phase4-reject-rpcs.sql", import.meta.url), "utf8").replaceAll("\r\n", "\n");
-  const match = source.match(/^(create or replace function public\.reject_session\(payload jsonb\)\nreturns jsonb\nlanguage plpgsql\nsecurity definer\nset search_path = public\nas \$\$([\s\S]*?)^\$\$;)/m);
-  const reviewedBody = "fe7f0231dfa0f6a9a4a8b2753732b3bb";
+  const pattern = String.raw`^(create or replace function public\.reject_${entity}\(payload jsonb\)\nreturns jsonb\nlanguage plpgsql\nsecurity definer\nset search_path = public\nas \$\$([\s\S]*?)^\$\$;)`;
+  const match = source.match(new RegExp(pattern, "m"));
   if (!match || createHash("md5").update(match[2]).digest("hex") !== reviewedBody) {
-    throw new Error("The reviewed legacy session definition changed. Requalify before generating this prerequisite.");
+    throw new Error("The reviewed rejection definition changed. Requalify before generating this prerequisite.");
   }
   return `-- F07 production prerequisite, rehearsed locally. Submit only to the verified production project after approval.
 begin;
@@ -17,7 +23,7 @@ set local lock_timeout = '3s';
 set local statement_timeout = '15s';
 do $guard$
 declare
-  session_oid oid := 'public.reject_session(jsonb)'::regprocedure;
+  session_oid oid := 'public.reject_${entity}(jsonb)'::regprocedure;
   target pg_proc%rowtype;
   acl_before aclitem[];
   before_body text;
@@ -26,14 +32,14 @@ declare
 begin
   select * into strict target from pg_proc where oid = session_oid;
   before_body := md5(replace(target.prosrc, chr(13), ''));
-  if before_body not in ('f8ce42e2b57fe2a34b187bc3e1c5536e', '${reviewedBody}')
+  if before_body not in ('${beforeBody}', '${reviewedBody}')
     or target.proowner <> 'postgres'::regrole or not target.prosecdef
     or target.proconfig is distinct from array['search_path=public']
     or target.prorettype <> 'jsonb'::regtype
     or not has_function_privilege('authenticated', session_oid, 'execute')
     or not has_function_privilege('service_role', session_oid, 'execute')
     or has_function_privilege('anon', session_oid, 'execute')
-  then raise exception 'Unqualified legacy session source, owner, search path or grants'; end if;
+  then raise exception 'Unqualified legacy ${entity} source, owner, search path or grants'; end if;
   acl_before := target.proacl;
   for dependency in select * from (values
     ('public.current_user_has_org_access(text)','a6b90aa583618011bd6eb831c56fc5e9'),
@@ -53,7 +59,7 @@ begin
   if md5(replace(target.prosrc, chr(13), '')) <> '${reviewedBody}'
     or target.proacl is distinct from acl_before or target.proowner <> 'postgres'::regrole
     or target.proconfig is distinct from array['search_path=public'] or not target.prosecdef
-  then raise exception 'Post-install legacy session verification failed'; end if;
+  then raise exception 'Post-install legacy ${entity} verification failed'; end if;
 end;
 $guard$;
 commit;
@@ -61,5 +67,5 @@ commit;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  process.stdout.write(buildRejectionPrerequisite());
+  process.stdout.write(buildRejectionPrerequisite(process.argv[2]));
 }

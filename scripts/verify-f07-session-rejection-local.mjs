@@ -272,6 +272,11 @@ try {
     productionLegacyUpgrade:true,olderCommitReplayedAfterUpgrade:true,otherRpcsAndGrantsPreserved:true,mixedVersionReplay:true,
     snapshotTableUnavailable:true,pausedContinuationAndStock:true,replay:true,conflictRollback:true,legacyGuard:true,
     concurrentRejections:true,concurrentCheckoutLost:true,concurrentRejectionLost:true,...counts.rows[0]}, null, 2));
+  if (process.argv.includes("--customer-tab")) {
+    await admin.query("alter table public.unavailable_legacy_document rename to app_state");
+    const { verifyCustomerTabRejection } = await import("./verify-f07-customer-tab-rejection-local.mjs");
+    await verifyCustomerTabRejection({ admin, operator, observer, actor, mustFail, waitForBlock });
+  }
 } finally {
   for (const client of clients) await client.end();
   await pg.stop();
