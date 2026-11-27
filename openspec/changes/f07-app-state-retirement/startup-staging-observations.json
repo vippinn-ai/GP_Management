@@ -1,0 +1,1120 @@
+{
+  "stageHost": "gp-management-staging-pages.breakperfectgaminglounge.workers.dev",
+  "databaseProjectRef": "tkbdyzxwwbhkpztgjjxh",
+  "startupTrials": {
+    "baseline": {
+      "asset": "/assets/index-DyeRDhdW.js",
+      "sha256": "c175638f65ec016759bf4fcf9448894aedae9b8df21169224f8d72d76578f8ce",
+      "chrome": "158.0.8127.37",
+      "at": "2026-11-27T09:37:35.788Z",
+      "samples": [
+        {
+          "kind": "sign-in",
+          "sample": 1,
+          "usableMs": 4861,
+          "bootstrapMs": 2542,
+          "bootstrapJsonBytes": 682948,
+          "positiveRestTransfers": 44,
+          "restEncodedBytes": 188643,
+          "customerPages": 4,
+          "customerPageIntervalsMs": [
+            [
+              3206,
+              3564
+            ],
+            [
+              3566,
+              3913
+            ],
+            [
+              3915,
+              4220
+            ],
+            [
+              4221,
+              4445
+            ]
+          ],
+          "snapshotMetadataSelect": "id,version,updated_at",
+          "completedReadsByTable": {
+            "app_state": 1,
+            "audit_logs": 1,
+            "bill_discounts": 2,
+            "bill_line_discounts": 2,
+            "bill_lines": 2,
+            "bills": 4,
+            "combo_choice_groups": 1,
+            "combo_choice_options": 1,
+            "combo_fixed_items": 1,
+            "combo_station_targets": 1,
+            "combos": 1,
+            "customer_tabs": 3,
+            "customers": 4,
+            "expense_template_overrides": 1,
+            "expense_templates": 1,
+            "expenses": 2,
+            "inventory_categories": 1,
+            "inventory_items": 1,
+            "list_activity_events": 1,
+            "organizations": 1,
+            "payments": 3,
+            "pricing_rules": 1,
+            "profiles": 2,
+            "sale_variants": 1,
+            "sessions": 3,
+            "stations": 1,
+            "stock_movements": 1
+          }
+        },
+        {
+          "kind": "cold-restored",
+          "sample": 1,
+          "usableMs": 3602,
+          "bootstrapMs": 2681,
+          "bootstrapJsonBytes": 682948,
+          "positiveRestTransfers": 43,
+          "restEncodedBytes": 183292,
+          "customerPages": 4,
+          "customerPageIntervalsMs": [
+            [
+              2291,
+              2616
+            ],
+            [
+              2618,
+              2877
+            ],
+            [
+              2877,
+              3167
+            ],
+            [
+              3169,
+              3368
+            ]
+          ],
+          "snapshotMetadataSelect": "id,version,updated_at",
+          "completedReadsByTable": {
+            "app_state": 1,
+            "audit_logs": 1,
+            "bill_discounts": 2,
+            "bill_line_discounts": 2,
+            "bill_lines": 2,
+            "bills": 4,
+            "combo_choice_groups": 1,
+            "combo_choice_options": 1,
+            "combo_fixed_items": 1,
+            "combo_station_targets": 1,
+            "combos": 1,
+            "customer_tabs": 3,
+            "customers": 4,
+            "expense_template_overrides": 1,
+            "expense_templates": 1,
+            "expenses": 2,
+            "inventory_categories": 1,
+            "inventory_items": 1,
+            "organizations": 1,
+            "payments": 3,
+            "pricing_rules": 1,
+            "profiles": 2,
+            "sale_variants": 1,
+            "sessions": 3,
+            "stations": 1,
+            "stock_movements": 1
+          }
+        },
+        {
+          "kind": "warm-reload",
+          "sample": 1,
+          "usableMs": 2363,
+          "bootstrapMs": 1771,
+          "bootstrapJsonBytes": 682948,
+          "positiveRestTransfers": 44,
+          "restEncodedBytes": 187729,
+          "customerPages": 4,
+          "customerPageIntervalsMs": [
+            [
+              970,
+              1239
+            ],
+            [
+              1240,
+              1513
+            ],
+            [
+              1515,
+              1810
+            ],
+            [
+              1812,
+              1969
+            ]
+          ],
+          "snapshotMetadataSelect": "id,version,updated_at",
+          "completedReadsByTable": {
+            "app_state": 1,
+            "audit_logs": 1,
+            "bill_discounts": 2,
+            "bill_line_discounts": 2,
+            "bill_lines": 2,
+            "bills": 4,
+            "combo_choice_groups": 1,
+            "combo_choice_options": 1,
+            "combo_fixed_items": 1,
+            "combo_station_targets": 1,
+            "combos": 1,
+            "customer_tabs": 3,
+            "customers": 4,
+            "expense_template_overrides": 1,
+            "expense_templates": 1,
+            "expenses": 2,
+            "inventory_categories": 1,
+            "inventory_items": 1,
+            "list_activity_events": 1,
+            "organizations": 1,
+            "payments": 3,
+            "pricing_rules": 1,
+            "profiles": 2,
+            "sale_variants": 1,
+            "sessions": 3,
+            "stations": 1,
+            "stock_movements": 1
+          }
+        },
+        {
+          "kind": "sign-in",
+          "sample": 2,
+          "usableMs": 3847,
+          "bootstrapMs": 2291,
+          "bootstrapJsonBytes": 682948,
+          "positiveRestTransfers": 44,
+          "restEncodedBytes": 188948,
+          "customerPages": 4,
+          "customerPageIntervalsMs": [
+            [
+              2322,
+              2618
+            ],
+            [
+              2620,
+              2935
+            ],
+            [
+              2937,
+              3259
+            ],
+            [
+              3259,
+              3457
+            ]
+          ],
+          "snapshotMetadataSelect": "id,version,updated_at",
+          "completedReadsByTable": {
+            "app_state": 1,
+            "audit_logs": 1,
+            "bill_discounts": 2,
+            "bill_line_discounts": 2,
+            "bill_lines": 2,
+            "bills": 4,
+            "combo_choice_groups": 1,
+            "combo_choice_options": 1,
+            "combo_fixed_items": 1,
+            "combo_station_targets": 1,
+            "combos": 1,
+            "customer_tabs": 3,
+            "customers": 4,
+            "expense_template_overrides": 1,
+            "expense_templates": 1,
+            "expenses": 2,
+            "inventory_categories": 1,
+            "inventory_items": 1,
+            "list_activity_events": 1,
+            "organizations": 1,
+            "payments": 3,
+            "pricing_rules": 1,
+            "profiles": 2,
+            "sale_variants": 1,
+            "sessions": 3,
+            "stations": 1,
+            "stock_movements": 1
+          }
+        },
+        {
+          "kind": "cold-restored",
+          "sample": 2,
+          "usableMs": 3121,
+          "bootstrapMs": 2184,
+          "bootstrapJsonBytes": 682948,
+          "positiveRestTransfers": 43,
+          "restEncodedBytes": 182798,
+          "customerPages": 4,
+          "customerPageIntervalsMs": [
+            [
+              1664,
+              1958
+            ],
+            [
+              1960,
+              2275
+            ],
+            [
+              2277,
+              2579
+            ],
+            [
+              2581,
+              2789
+            ]
+          ],
+          "snapshotMetadataSelect": "id,version,updated_at",
+          "completedReadsByTable": {
+            "app_state": 1,
+            "audit_logs": 1,
+            "bill_discounts": 2,
+            "bill_line_discounts": 2,
+            "bill_lines": 2,
+            "bills": 4,
+            "combo_choice_groups": 1,
+            "combo_choice_options": 1,
+            "combo_fixed_items": 1,
+            "combo_station_targets": 1,
+            "combos": 1,
+            "customer_tabs": 3,
+            "customers": 4,
+            "expense_template_overrides": 1,
+            "expense_templates": 1,
+            "expenses": 2,
+            "inventory_categories": 1,
+            "inventory_items": 1,
+            "organizations": 1,
+            "payments": 3,
+            "pricing_rules": 1,
+            "profiles": 2,
+            "sale_variants": 1,
+            "sessions": 3,
+            "stations": 1,
+            "stock_movements": 1
+          }
+        },
+        {
+          "kind": "warm-reload",
+          "sample": 2,
+          "usableMs": 3233,
+          "bootstrapMs": 2406,
+          "bootstrapJsonBytes": 682948,
+          "positiveRestTransfers": 44,
+          "restEncodedBytes": 186819,
+          "customerPages": 4,
+          "customerPageIntervalsMs": [
+            [
+              1745,
+              2012
+            ],
+            [
+              2013,
+              2337
+            ],
+            [
+              2341,
+              2621
+            ],
+            [
+              2624,
+              2850
+            ]
+          ],
+          "snapshotMetadataSelect": "id,version,updated_at",
+          "completedReadsByTable": {
+            "app_state": 1,
+            "audit_logs": 1,
+            "bill_discounts": 2,
+            "bill_line_discounts": 2,
+            "bill_lines": 2,
+            "bills": 4,
+            "combo_choice_groups": 1,
+            "combo_choice_options": 1,
+            "combo_fixed_items": 1,
+            "combo_station_targets": 1,
+            "combos": 1,
+            "customer_tabs": 3,
+            "customers": 4,
+            "expense_template_overrides": 1,
+            "expense_templates": 1,
+            "expenses": 2,
+            "inventory_categories": 1,
+            "inventory_items": 1,
+            "list_activity_events": 1,
+            "organizations": 1,
+            "payments": 3,
+            "pricing_rules": 1,
+            "profiles": 2,
+            "sale_variants": 1,
+            "sessions": 3,
+            "stations": 1,
+            "stock_movements": 1
+          }
+        },
+        {
+          "kind": "sign-in",
+          "sample": 3,
+          "usableMs": 3839,
+          "bootstrapMs": 2250,
+          "bootstrapJsonBytes": 682948,
+          "positiveRestTransfers": 44,
+          "restEncodedBytes": 189013,
+          "customerPages": 4,
+          "customerPageIntervalsMs": [
+            [
+              2348,
+              2642
+            ],
+            [
+              2644,
+              2930
+            ],
+            [
+              2934,
+              3230
+            ],
+            [
+              3232,
+              3425
+            ]
+          ],
+          "snapshotMetadataSelect": "id,version,updated_at",
+          "completedReadsByTable": {
+            "app_state": 1,
+            "audit_logs": 1,
+            "bill_discounts": 2,
+            "bill_line_discounts": 2,
+            "bill_lines": 2,
+            "bills": 4,
+            "combo_choice_groups": 1,
+            "combo_choice_options": 1,
+            "combo_fixed_items": 1,
+            "combo_station_targets": 1,
+            "combos": 1,
+            "customer_tabs": 3,
+            "customers": 4,
+            "expense_template_overrides": 1,
+            "expense_templates": 1,
+            "expenses": 2,
+            "inventory_categories": 1,
+            "inventory_items": 1,
+            "list_activity_events": 1,
+            "organizations": 1,
+            "payments": 3,
+            "pricing_rules": 1,
+            "profiles": 2,
+            "sale_variants": 1,
+            "sessions": 3,
+            "stations": 1,
+            "stock_movements": 1
+          }
+        },
+        {
+          "kind": "cold-restored",
+          "sample": 3,
+          "usableMs": 3118,
+          "bootstrapMs": 2025,
+          "bootstrapJsonBytes": 682948,
+          "positiveRestTransfers": 44,
+          "restEncodedBytes": 188009,
+          "customerPages": 4,
+          "customerPageIntervalsMs": [
+            [
+              1491,
+              1821
+            ],
+            [
+              1824,
+              2105
+            ],
+            [
+              2106,
+              2402
+            ],
+            [
+              2404,
+              2600
+            ]
+          ],
+          "snapshotMetadataSelect": "id,version,updated_at",
+          "completedReadsByTable": {
+            "app_state": 1,
+            "audit_logs": 1,
+            "bill_discounts": 2,
+            "bill_line_discounts": 2,
+            "bill_lines": 2,
+            "bills": 4,
+            "combo_choice_groups": 1,
+            "combo_choice_options": 1,
+            "combo_fixed_items": 1,
+            "combo_station_targets": 1,
+            "combos": 1,
+            "customer_tabs": 3,
+            "customers": 4,
+            "expense_template_overrides": 1,
+            "expense_templates": 1,
+            "expenses": 2,
+            "inventory_categories": 1,
+            "inventory_items": 1,
+            "list_activity_events": 1,
+            "organizations": 1,
+            "payments": 3,
+            "pricing_rules": 1,
+            "profiles": 2,
+            "sale_variants": 1,
+            "sessions": 3,
+            "stations": 1,
+            "stock_movements": 1
+          }
+        },
+        {
+          "kind": "warm-reload",
+          "sample": 3,
+          "usableMs": 2913,
+          "bootstrapMs": 2087,
+          "bootstrapJsonBytes": 682948,
+          "positiveRestTransfers": 44,
+          "restEncodedBytes": 187121,
+          "customerPages": 4,
+          "customerPageIntervalsMs": [
+            [
+              1202,
+              1536
+            ],
+            [
+              1539,
+              1776
+            ],
+            [
+              1779,
+              2101
+            ],
+            [
+              2103,
+              2269
+            ]
+          ],
+          "snapshotMetadataSelect": "id,version,updated_at",
+          "completedReadsByTable": {
+            "app_state": 1,
+            "audit_logs": 1,
+            "bill_discounts": 2,
+            "bill_line_discounts": 2,
+            "bill_lines": 2,
+            "bills": 4,
+            "combo_choice_groups": 1,
+            "combo_choice_options": 1,
+            "combo_fixed_items": 1,
+            "combo_station_targets": 1,
+            "combos": 1,
+            "customer_tabs": 3,
+            "customers": 4,
+            "expense_template_overrides": 1,
+            "expense_templates": 1,
+            "expenses": 2,
+            "inventory_categories": 1,
+            "inventory_items": 1,
+            "list_activity_events": 1,
+            "organizations": 1,
+            "payments": 3,
+            "pricing_rules": 1,
+            "profiles": 2,
+            "sale_variants": 1,
+            "sessions": 3,
+            "stations": 1,
+            "stock_movements": 1
+          }
+        }
+      ]
+    },
+    "candidate": {
+      "asset": "/assets/index-BZmkZK_V.js",
+      "sha256": "96b555bc089c1765f80ef278a4f6171379815843defb4a74739b40ac50fc9000",
+      "chrome": "158.0.8127.37",
+      "at": "2026-11-27T09:39:14.329Z",
+      "samples": [
+        {
+          "kind": "sign-in",
+          "sample": 1,
+          "usableMs": 5371,
+          "bootstrapMs": 2465,
+          "bootstrapJsonBytes": 682948,
+          "positiveRestTransfers": 38,
+          "restEncodedBytes": 169718,
+          "customerPages": 2,
+          "customerPageIntervalsMs": [
+            [
+              3711,
+              4722
+            ],
+            [
+              4725,
+              5095
+            ]
+          ],
+          "snapshotMetadataSelect": "id,version,updated_at",
+          "completedReadsByTable": {
+            "app_state": 1,
+            "audit_logs": 1,
+            "bill_discounts": 2,
+            "bill_line_discounts": 2,
+            "bill_lines": 2,
+            "bills": 4,
+            "combo_choice_groups": 1,
+            "combo_choice_options": 1,
+            "combo_fixed_items": 1,
+            "combo_station_targets": 1,
+            "combos": 1,
+            "customer_tabs": 2,
+            "customers": 2,
+            "expense_template_overrides": 1,
+            "expense_templates": 1,
+            "expenses": 1,
+            "inventory_categories": 1,
+            "inventory_items": 1,
+            "organizations": 1,
+            "payments": 3,
+            "pricing_rules": 1,
+            "profiles": 2,
+            "sale_variants": 1,
+            "sessions": 2,
+            "stations": 1,
+            "stock_movements": 1
+          }
+        },
+        {
+          "kind": "cold-restored",
+          "sample": 1,
+          "usableMs": 2206,
+          "bootstrapMs": 1375,
+          "bootstrapJsonBytes": 682948,
+          "positiveRestTransfers": 38,
+          "restEncodedBytes": 169859,
+          "customerPages": 2,
+          "customerPageIntervalsMs": [
+            [
+              1240,
+              1670
+            ],
+            [
+              1676,
+              2037
+            ]
+          ],
+          "snapshotMetadataSelect": "id,version,updated_at",
+          "completedReadsByTable": {
+            "app_state": 1,
+            "audit_logs": 1,
+            "bill_discounts": 2,
+            "bill_line_discounts": 2,
+            "bill_lines": 2,
+            "bills": 4,
+            "combo_choice_groups": 1,
+            "combo_choice_options": 1,
+            "combo_fixed_items": 1,
+            "combo_station_targets": 1,
+            "combos": 1,
+            "customer_tabs": 2,
+            "customers": 2,
+            "expense_template_overrides": 1,
+            "expense_templates": 1,
+            "expenses": 1,
+            "inventory_categories": 1,
+            "inventory_items": 1,
+            "organizations": 1,
+            "payments": 3,
+            "pricing_rules": 1,
+            "profiles": 2,
+            "sale_variants": 1,
+            "sessions": 2,
+            "stations": 1,
+            "stock_movements": 1
+          }
+        },
+        {
+          "kind": "warm-reload",
+          "sample": 1,
+          "usableMs": 1914,
+          "bootstrapMs": 1385,
+          "bootstrapJsonBytes": 682948,
+          "positiveRestTransfers": 39,
+          "restEncodedBytes": 174411,
+          "customerPages": 2,
+          "customerPageIntervalsMs": [
+            [
+              859,
+              1256
+            ],
+            [
+              1259,
+              1564
+            ]
+          ],
+          "snapshotMetadataSelect": "id,version,updated_at",
+          "completedReadsByTable": {
+            "app_state": 1,
+            "audit_logs": 1,
+            "bill_discounts": 2,
+            "bill_line_discounts": 2,
+            "bill_lines": 2,
+            "bills": 4,
+            "combo_choice_groups": 1,
+            "combo_choice_options": 1,
+            "combo_fixed_items": 1,
+            "combo_station_targets": 1,
+            "combos": 1,
+            "customer_tabs": 2,
+            "customers": 2,
+            "expense_template_overrides": 1,
+            "expense_templates": 1,
+            "expenses": 1,
+            "inventory_categories": 1,
+            "inventory_items": 1,
+            "list_activity_events": 1,
+            "organizations": 1,
+            "payments": 3,
+            "pricing_rules": 1,
+            "profiles": 2,
+            "sale_variants": 1,
+            "sessions": 2,
+            "stations": 1,
+            "stock_movements": 1
+          }
+        },
+        {
+          "kind": "sign-in",
+          "sample": 2,
+          "usableMs": 3353,
+          "bootstrapMs": 1430,
+          "bootstrapJsonBytes": 682948,
+          "positiveRestTransfers": 39,
+          "restEncodedBytes": 174828,
+          "customerPages": 2,
+          "customerPageIntervalsMs": [
+            [
+              2134,
+              2558
+            ],
+            [
+              2561,
+              2933
+            ]
+          ],
+          "snapshotMetadataSelect": "id,version,updated_at",
+          "completedReadsByTable": {
+            "app_state": 1,
+            "audit_logs": 1,
+            "bill_discounts": 2,
+            "bill_line_discounts": 2,
+            "bill_lines": 2,
+            "bills": 4,
+            "combo_choice_groups": 1,
+            "combo_choice_options": 1,
+            "combo_fixed_items": 1,
+            "combo_station_targets": 1,
+            "combos": 1,
+            "customer_tabs": 2,
+            "customers": 2,
+            "expense_template_overrides": 1,
+            "expense_templates": 1,
+            "expenses": 1,
+            "inventory_categories": 1,
+            "inventory_items": 1,
+            "list_activity_events": 1,
+            "organizations": 1,
+            "payments": 3,
+            "pricing_rules": 1,
+            "profiles": 2,
+            "sale_variants": 1,
+            "sessions": 2,
+            "stations": 1,
+            "stock_movements": 1
+          }
+        },
+        {
+          "kind": "cold-restored",
+          "sample": 2,
+          "usableMs": 2722,
+          "bootstrapMs": 1426,
+          "bootstrapJsonBytes": 682948,
+          "positiveRestTransfers": 39,
+          "restEncodedBytes": 174594,
+          "customerPages": 2,
+          "customerPageIntervalsMs": [
+            [
+              1246,
+              1656
+            ],
+            [
+              1659,
+              2060
+            ]
+          ],
+          "snapshotMetadataSelect": "id,version,updated_at",
+          "completedReadsByTable": {
+            "app_state": 1,
+            "audit_logs": 1,
+            "bill_discounts": 2,
+            "bill_line_discounts": 2,
+            "bill_lines": 2,
+            "bills": 4,
+            "combo_choice_groups": 1,
+            "combo_choice_options": 1,
+            "combo_fixed_items": 1,
+            "combo_station_targets": 1,
+            "combos": 1,
+            "customer_tabs": 2,
+            "customers": 2,
+            "expense_template_overrides": 1,
+            "expense_templates": 1,
+            "expenses": 1,
+            "inventory_categories": 1,
+            "inventory_items": 1,
+            "list_activity_events": 1,
+            "organizations": 1,
+            "payments": 3,
+            "pricing_rules": 1,
+            "profiles": 2,
+            "sale_variants": 1,
+            "sessions": 2,
+            "stations": 1,
+            "stock_movements": 1
+          }
+        },
+        {
+          "kind": "warm-reload",
+          "sample": 2,
+          "usableMs": 1862,
+          "bootstrapMs": 1257,
+          "bootstrapJsonBytes": 682948,
+          "positiveRestTransfers": 39,
+          "restEncodedBytes": 173799,
+          "customerPages": 2,
+          "customerPageIntervalsMs": [
+            [
+              686,
+              1097
+            ],
+            [
+              1100,
+              1432
+            ]
+          ],
+          "snapshotMetadataSelect": "id,version,updated_at",
+          "completedReadsByTable": {
+            "app_state": 1,
+            "audit_logs": 1,
+            "bill_discounts": 2,
+            "bill_line_discounts": 2,
+            "bill_lines": 2,
+            "bills": 4,
+            "combo_choice_groups": 1,
+            "combo_choice_options": 1,
+            "combo_fixed_items": 1,
+            "combo_station_targets": 1,
+            "combos": 1,
+            "customer_tabs": 2,
+            "customers": 2,
+            "expense_template_overrides": 1,
+            "expense_templates": 1,
+            "expenses": 1,
+            "inventory_categories": 1,
+            "inventory_items": 1,
+            "list_activity_events": 1,
+            "organizations": 1,
+            "payments": 3,
+            "pricing_rules": 1,
+            "profiles": 2,
+            "sale_variants": 1,
+            "sessions": 2,
+            "stations": 1,
+            "stock_movements": 1
+          }
+        },
+        {
+          "kind": "sign-in",
+          "sample": 3,
+          "usableMs": 2870,
+          "bootstrapMs": 1425,
+          "bootstrapJsonBytes": 682948,
+          "positiveRestTransfers": 38,
+          "restEncodedBytes": 170076,
+          "customerPages": 2,
+          "customerPageIntervalsMs": [
+            [
+              1892,
+              2298
+            ],
+            [
+              2300,
+              2656
+            ]
+          ],
+          "snapshotMetadataSelect": "id,version,updated_at",
+          "completedReadsByTable": {
+            "app_state": 1,
+            "audit_logs": 1,
+            "bill_discounts": 2,
+            "bill_line_discounts": 2,
+            "bill_lines": 2,
+            "bills": 4,
+            "combo_choice_groups": 1,
+            "combo_choice_options": 1,
+            "combo_fixed_items": 1,
+            "combo_station_targets": 1,
+            "combos": 1,
+            "customer_tabs": 2,
+            "customers": 2,
+            "expense_template_overrides": 1,
+            "expense_templates": 1,
+            "expenses": 1,
+            "inventory_categories": 1,
+            "inventory_items": 1,
+            "organizations": 1,
+            "payments": 3,
+            "pricing_rules": 1,
+            "profiles": 2,
+            "sale_variants": 1,
+            "sessions": 2,
+            "stations": 1,
+            "stock_movements": 1
+          }
+        },
+        {
+          "kind": "cold-restored",
+          "sample": 3,
+          "usableMs": 2689,
+          "bootstrapMs": 1422,
+          "bootstrapJsonBytes": 682948,
+          "positiveRestTransfers": 39,
+          "restEncodedBytes": 174433,
+          "customerPages": 2,
+          "customerPageIntervalsMs": [
+            [
+              1238,
+              1630
+            ],
+            [
+              1633,
+              1992
+            ]
+          ],
+          "snapshotMetadataSelect": "id,version,updated_at",
+          "completedReadsByTable": {
+            "app_state": 1,
+            "audit_logs": 1,
+            "bill_discounts": 2,
+            "bill_line_discounts": 2,
+            "bill_lines": 2,
+            "bills": 4,
+            "combo_choice_groups": 1,
+            "combo_choice_options": 1,
+            "combo_fixed_items": 1,
+            "combo_station_targets": 1,
+            "combos": 1,
+            "customer_tabs": 2,
+            "customers": 2,
+            "expense_template_overrides": 1,
+            "expense_templates": 1,
+            "expenses": 1,
+            "inventory_categories": 1,
+            "inventory_items": 1,
+            "list_activity_events": 1,
+            "organizations": 1,
+            "payments": 3,
+            "pricing_rules": 1,
+            "profiles": 2,
+            "sale_variants": 1,
+            "sessions": 2,
+            "stations": 1,
+            "stock_movements": 1
+          }
+        },
+        {
+          "kind": "warm-reload",
+          "sample": 3,
+          "usableMs": 1876,
+          "bootstrapMs": 1251,
+          "bootstrapJsonBytes": 682948,
+          "positiveRestTransfers": 39,
+          "restEncodedBytes": 173827,
+          "customerPages": 2,
+          "customerPageIntervalsMs": [
+            [
+              710,
+              1097
+            ],
+            [
+              1100,
+              1444
+            ]
+          ],
+          "snapshotMetadataSelect": "id,version,updated_at",
+          "completedReadsByTable": {
+            "app_state": 1,
+            "audit_logs": 1,
+            "bill_discounts": 2,
+            "bill_line_discounts": 2,
+            "bill_lines": 2,
+            "bills": 4,
+            "combo_choice_groups": 1,
+            "combo_choice_options": 1,
+            "combo_fixed_items": 1,
+            "combo_station_targets": 1,
+            "combos": 1,
+            "customer_tabs": 2,
+            "customers": 2,
+            "expense_template_overrides": 1,
+            "expense_templates": 1,
+            "expenses": 1,
+            "inventory_categories": 1,
+            "inventory_items": 1,
+            "list_activity_events": 1,
+            "organizations": 1,
+            "payments": 3,
+            "pricing_rules": 1,
+            "profiles": 2,
+            "sale_variants": 1,
+            "sessions": 2,
+            "stations": 1,
+            "stock_movements": 1
+          }
+        }
+      ]
+    }
+  },
+  "pageParity": {
+    "baseline": {
+      "directory": {
+        "requests": 4,
+        "rows": 1529,
+        "unique": 1529,
+        "sha256": "28a52587055196b717be960c03b15df98e5b6efd4f18e75ab7ee08a6012be088"
+      },
+      "bootstrapCounts": {
+        "users": 108,
+        "inventoryCategories": 10,
+        "stations": 9,
+        "pricingRules": 10,
+        "sessions": 0,
+        "sessionPauseLogs": 0,
+        "customers": 1529,
+        "customerTabs": 0,
+        "inventoryItems": 168,
+        "combos": 9,
+        "stockMovements": 806,
+        "bills": 63,
+        "payments": 9,
+        "auditLogs": 20,
+        "expenses": 23,
+        "expenseTemplates": 10,
+        "expenseTemplateOverrides": 0
+      },
+      "historicalBill": "BILL-20261127-026",
+      "inventorySummary": "59d237c94735192fda2ce311b61b3831771341832059db9cd0e6ba71fc784e38",
+      "financialKpis": [
+        "₹176.00",
+        "₹20.00",
+        "₹176.00",
+        "-₹2,324.00"
+      ],
+      "profiles": 1529,
+      "checks": [
+        "startup directory IDs equal independent paginated database IDs",
+        "historical previous-dues bill found on register",
+        "inventory report loaded with item and movement tables",
+        "financial report loaded with revenue and expense KPIs",
+        "historical QA customer selectable with visit detail"
+      ]
+    },
+    "candidate": {
+      "directory": {
+        "requests": 2,
+        "rows": 1529,
+        "unique": 1529,
+        "sha256": "28a52587055196b717be960c03b15df98e5b6efd4f18e75ab7ee08a6012be088"
+      },
+      "bootstrapCounts": {
+        "users": 108,
+        "inventoryCategories": 10,
+        "stations": 9,
+        "pricingRules": 10,
+        "sessions": 0,
+        "sessionPauseLogs": 0,
+        "customers": 1529,
+        "customerTabs": 0,
+        "inventoryItems": 168,
+        "combos": 9,
+        "stockMovements": 806,
+        "bills": 63,
+        "payments": 9,
+        "auditLogs": 20,
+        "expenses": 23,
+        "expenseTemplates": 10,
+        "expenseTemplateOverrides": 0
+      },
+      "historicalBill": "BILL-20261127-026",
+      "inventorySummary": "59d237c94735192fda2ce311b61b3831771341832059db9cd0e6ba71fc784e38",
+      "financialKpis": [
+        "₹176.00",
+        "₹20.00",
+        "₹176.00",
+        "-₹2,324.00"
+      ],
+      "profiles": 1529,
+      "checks": [
+        "startup directory IDs equal independent paginated database IDs",
+        "historical previous-dues bill found on register",
+        "inventory report loaded with item and movement tables",
+        "financial report loaded with revenue and expense KPIs",
+        "historical QA customer selectable with visit detail"
+      ]
+    }
+  },
+  "deployment": {
+    "before": {
+      "id": "f7cbc11f-110b-4000-97e5-0ac0dcee46b8",
+      "created_on": "2026-11-27T09:12:54.228095Z",
+      "versions": [
+        {
+          "version_id": "c56f35ff-97cf-4844-80db-a15da0307f93",
+          "percentage": 100
+        }
+      ]
+    },
+    "after": {
+      "id": "ef857606-f706-4576-939c-e0cb0ed0be32",
+      "created_on": "2026-11-27T09:38:49.486523Z",
+      "versions": [
+        {
+          "version_id": "37d8c879-c444-400e-99b9-322d2b0120dc",
+          "percentage": 100
+        }
+      ]
+    }
+  },
+  "reconnect": {
+    "baseline": {
+      "ms": 3811,
+      "realtimeConnections": 3,
+      "cleanupBill": "BILL-20261127-027"
+    },
+    "candidate": {
+      "ms": 2295,
+      "realtimeConnections": 3,
+      "cleanupBill": "BILL-20261127-028",
+      "steps": [
+        "role-separated staging terminals ready and observer subscribed",
+        "receptionist offline with realtime socket closed",
+        "independently verified open prior-day session created while observer offline",
+        "missed start recovered without reload",
+        "restored receptionist can manage prior-day session after reload",
+        "canonical checkout acknowledged",
+        "exact synthetic session closed once with zero total and zero payment rows"
+      ]
+    }
+  }
+}

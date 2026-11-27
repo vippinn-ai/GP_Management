@@ -24,3 +24,7 @@ An architect traced ownership and reviewed the implementation. A separate code r
 ## Follow-up before removing the complete directory
 
 Measure the residual directory and financial-history costs on lounge-class hardware. If directory reads remain material, move exact customer matching, duplicate detection and collision handling behind organization-scoped server operations. Verify legacy name/phone/date fallback behavior, two operators creating or renaming the same customer, and open sessions linked to customers from earlier days. Only then replace the full directory on the floor with a scoped cache and fetch customer history on entry to Customer Profiles. The remaining app_state metadata version has active legacy writers and requires a separate cutover.
+
+## Failed directory read on the deployed candidate
+
+On shared staging, a new signed-in Admin browser restored its session with the second directory GET intercepted and answered locally with HTTP 403. The application displayed “Remote restore blocked” and exposed zero station controls. After releasing the interception and clicking Retry, the floor showed Synced, all nine station controls were usable, and startup telemetry contained 1,529 customers. There were zero business writes in this test. The browser verified the served candidate entry SHA-256 96b555bc089c1765f80ef278a4f6171379815843defb4a74739b40ac50fc9000.

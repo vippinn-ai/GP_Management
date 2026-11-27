@@ -55,3 +55,5 @@ The first server-owned operation is implemented on codex/f07-slowness and exerci
 Bill closing and app startup are explicit priorities following the operator's report. See [the two journey definitions and acceptance criteria](retirement-spec.md#operator-performance-priorities-after-hop). Measure both before choosing the next performance fix.
 
 Vipin selected Issue Bill first. [The Issue Bill staging specification](issue-bill-spec.md) covers the scoped browser draft, game-only refresh and acceptance. Startup remains a separate measurement priority.
+
+The [startup specification](startup-spec.md) and [full snapshot parity evidence](startup-parity.md) cover the first startup release. It retains complete operator data and compatibility version metadata, reduces required requests, and moves report-only work off the floor. See the [tracker](tracker.md) for shared staging acceptance and any subsequent promotion.
