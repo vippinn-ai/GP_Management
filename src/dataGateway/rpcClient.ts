@@ -225,20 +225,23 @@ export async function invokeOperationalMutationRpc(
   const organizationId = options.organizationId ?? (await resolveNormalizedOrganizationId(client));
   const canonicalHop = mutation.kind === "hopSession" && Boolean(mutation.hopRevision);
   const canonicalRejection = mutation.kind === "rejectSession" && Boolean(mutation.rejectionRevision);
+  const tabRejection = mutation.kind === "rejectCustomerTab" && Boolean(mutation.rejectionRevision);
+  const rejection = canonicalRejection || tabRejection;
   let rpcName = getOperationalRpcFunctionName(mutation.kind);
   if (canonicalHop) rpcName = "commit_game_hop";
   if (canonicalRejection) rpcName = "commit_session_rejection";
-  const legacy = buildOperationalRpcPayload(mutation, organizationId);
+  if (tabRejection) rpcName = "commit_customer_tab_rejection";
   const source = toRecord(mutation.payload);
   const auditId = toOptionalString(toRecord(source.auditLog).id);
   const session = toRecord(source.session);
-  const payload = canonicalHop || canonicalRejection ? {
+  const rejectedEntity = tabRejection ? toRecord(source.tab) : session;
+  const payload = canonicalHop || rejection ? {
     organization_id: organizationId, mutation_id: mutation.id, mutation_kind: mutation.kind,
     entity_type: mutation.entityType, entity_id: mutation.entityId,
-    payload: canonicalRejection
-      ? { reason: session.closeReason, audit_log_id: auditId, expected_revision: mutation.rejectionRevision }
+    payload: rejection
+      ? { reason: rejectedEntity.closeReason, audit_log_id: auditId, expected_revision: mutation.rejectionRevision }
       : { effective_ended_at: session.endedAt, audit_log_id: auditId, expected_revision: mutation.hopRevision }
-  } : legacy;
+  } : buildOperationalRpcPayload(mutation, organizationId);
 
   let result: RpcResult<unknown>;
   try {
@@ -264,27 +267,35 @@ export async function invokeOperationalMutationRpc(
     organizationId,
     rpcName
   });
-  if (canonicalHop || canonicalRejection) {
+  if (canonicalHop || rejection) {
     const row = toRecord(result.data);
     if (row.mutation_id !== mutation.id || row.entity_id !== mutation.entityId ||
         row.organization_id !== organizationId || !mapped.eventId || !auditId) {
-      throw new Error("The session response could not be verified. Recover the same action.");
+      throw new Error("The server response could not be verified. Recover the same action.");
     }
+    const changedIds = tabRejection ? { customerTabIds: [mutation.entityId] } : { sessionIds: [mutation.entityId] };
     const [live, auditLogs] = await Promise.all([
-      loadNormalizedLiveDataByIds(organizationId, { sessionIds: [mutation.entityId] }, client),
+      loadNormalizedLiveDataByIds(organizationId, changedIds, client),
       loadNormalizedAuditLogsByIds(organizationId, [auditId], client)
     ]);
-    if (live.sessions.length !== 1 || live.sessions[0].status !== "closed" || auditLogs.length !== 1) {
-      throw new Error("The session change was acknowledged, but its records are not available yet. Recover the same action.");
+    const entities = tabRejection ? live.customerTabs : live.sessions;
+    if (entities.length !== 1 || entities[0].status !== "closed" || auditLogs.length !== 1) {
+      throw new Error("The change was acknowledged, but its records are not available yet. Recover the same action.");
     }
-    if (canonicalRejection && (live.sessions[0].id !== mutation.entityId ||
-        live.sessions[0].closeDisposition !== "rejected" || live.sessions[0].closeReason !== session.closeReason ||
-        auditLogs[0].id !== auditId || auditLogs[0].action !== "session_rejected" ||
-        auditLogs[0].entityType !== "session" || auditLogs[0].entityId !== mutation.entityId ||
+    if (tabRejection && (row.entity_type !== "customer_tab" || entities[0].closedBillId ||
+        entities[0].continuedFromSessionIds?.length)) {
+      throw new Error("The rejected tab has inconsistent billing or continuation records. Recover the same action.");
+    }
+    if (rejection && (entities[0].id !== mutation.entityId ||
+        entities[0].closeDisposition !== "rejected" || entities[0].closeReason !== rejectedEntity.closeReason ||
+        auditLogs[0].id !== auditId || auditLogs[0].action !== (tabRejection ? "customer_tab_rejected" : "session_rejected") ||
+        auditLogs[0].entityType !== mutation.entityType || auditLogs[0].entityId !== mutation.entityId ||
         auditLogs[0].userId !== mutation.userId)) {
       throw new Error("The rejection records could not be verified. Recover the same action.");
     }
-    mapped.canonicalSessionChange = { sessions: live.sessions, sessionPauseLogs: live.sessionPauseLogs, auditLogs };
+    mapped.canonicalChange = tabRejection
+      ? { customerTabs: live.customerTabs, auditLogs }
+      : { sessions: live.sessions, sessionPauseLogs: live.sessionPauseLogs, auditLogs };
   }
   return mapped;
 }

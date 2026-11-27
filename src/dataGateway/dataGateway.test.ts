@@ -322,6 +322,7 @@ describe("data gateway feature flags", () => {
       rpcFinancialWrites: false,
       normalizedGameHop: false,
       normalizedSessionRejection: false,
+      normalizedTabRejection: false,
       financialRpcV2: false,
       activityFeed: false
     });

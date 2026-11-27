@@ -172,6 +172,7 @@ export interface CustomerTabItem {
 }
 
 export interface CustomerTab {
+  remoteRevision?: string;
   id: string;
   customerId?: string;
   customerName: string;

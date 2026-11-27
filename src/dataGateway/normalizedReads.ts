@@ -207,6 +207,7 @@ interface SessionComboApplicationRow extends ComboApplicationRow {
 }
 
 interface CustomerTabRow {
+  updated_at?: string;
   id: string;
   customer_id: string | null;
   customer_name: string;
@@ -797,6 +798,7 @@ function mapNormalizedCustomerTab(
   const raw = toRecord(row.raw_data);
   return {
     id: row.id,
+    remoteRevision: row.updated_at,
     customerId: toOptionalString(raw.customerId) ?? toOptionalString(row.customer_id),
     customerName: toStringValue(raw.customerName, row.customer_name),
     customerPhone: toOptionalString(raw.customerPhone) ?? toOptionalString(row.customer_phone),
@@ -1355,7 +1357,7 @@ export async function loadNormalizedLiveData(
       client
         .from("customer_tabs")
         .select(
-          "id, customer_id, customer_name, customer_phone, status, opened_at, closed_at, continued_from_session_ids, closed_bill_id, close_disposition, close_reason, raw_data, created_at"
+          "id, customer_id, customer_name, customer_phone, status, opened_at, closed_at, continued_from_session_ids, closed_bill_id, close_disposition, close_reason, raw_data, created_at, updated_at"
         )
         .eq("organization_id", organizationId)
         .eq("status", "open")
@@ -1477,7 +1479,7 @@ export async function loadNormalizedLiveDataByIds(
           client
             .from("customer_tabs")
             .select(
-              "id, customer_id, customer_name, customer_phone, status, opened_at, closed_at, continued_from_session_ids, closed_bill_id, close_disposition, close_reason, raw_data, created_at"
+              "id, customer_id, customer_name, customer_phone, status, opened_at, closed_at, continued_from_session_ids, closed_bill_id, close_disposition, close_reason, raw_data, created_at, updated_at"
             )
             .eq("organization_id", organizationId)
             .in("id", customerTabIds),

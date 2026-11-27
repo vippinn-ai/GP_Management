@@ -375,13 +375,13 @@ export function reconcileOperationalServerIdentity(
   return appData;
 }
 
-export function hasPinnedSessionCommand(mutation: OperationalMutation): boolean {
+export function hasPinnedOperationalCommand(mutation: OperationalMutation): boolean {
   return (mutation.kind === "hopSession" && Boolean(mutation.hopRevision)) ||
-    (mutation.kind === "rejectSession" && Boolean(mutation.rejectionRevision));
+    ((mutation.kind === "rejectSession" || mutation.kind === "rejectCustomerTab") && Boolean(mutation.rejectionRevision));
 }
 
 export function canRetryFromSyncPanel(mutation: OperationalMutation): boolean {
-  return mutation.status === "failed" && (mutation.retryPolicy !== "manual" || hasPinnedSessionCommand(mutation));
+  return mutation.status === "failed" && (mutation.retryPolicy !== "manual" || hasPinnedOperationalCommand(mutation));
 }
 
 export function isOperationalMutationSyncable(mutation: OperationalMutation) {
@@ -1053,7 +1053,7 @@ export function rebasePendingMutations(remoteData: AppData, mutations: Operation
   for (const mutation of mutations.filter((entry) => entry.status !== "conflict")) {
     // A closed row can be the result of our own interrupted command. Only the
     // server ledger can distinguish that outcome from another operator's action.
-    if (hasPinnedSessionCommand(mutation)) {
+    if (hasPinnedOperationalCommand(mutation)) {
       pendingMutations.push({ ...mutation, status: mutation.status === "syncing" ? "pending" : mutation.status });
       continue;
     }

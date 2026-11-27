@@ -216,7 +216,7 @@ import {
   getOperationalMutationForDispatch,
   getOperationalConflictMessages,
   hasPendingOperationalMutationForEntity,
-  hasPinnedSessionCommand,
+  hasPinnedOperationalCommand,
   isOperationalMutationSyncable,
   loadPendingOperationalMutations,
   reconcileOperationalServerIdentity,
@@ -869,7 +869,7 @@ export default function App() {
 
   const applyRemoteSnapshotWithPending = useCallback((snapshot: RemoteAppDataSnapshot) => {
     const activePending = pendingOperationalMutationsRef.current.filter(
-      (mutation) => mutation.status !== "conflict" && (mutation.id !== snapshot.sourceMutationId || hasPinnedSessionCommand(mutation))
+      (mutation) => mutation.status !== "conflict" && (mutation.id !== snapshot.sourceMutationId || hasPinnedOperationalCommand(mutation))
     );
     const normalizedRemoteData = normalizeAppDataCustomers(snapshot.appData);
     const rebased = rebasePendingMutations(normalizedRemoteData, activePending);
@@ -2392,7 +2392,7 @@ export default function App() {
     if (syncableMutations.length === 0) {
       return;
     }
-    if (syncableMutations.some(hasPinnedSessionCommand) &&
+    if (syncableMutations.some(hasPinnedOperationalCommand) &&
         (!defaultRemoteDataGateway.commitOperationalMutation || !BACKEND_FEATURE_FLAGS.normalizedBootstrap)) {
       setRemoteError("Restore normalized sync to recover the pending session action.");
       return;
@@ -2421,14 +2421,14 @@ export default function App() {
             continue;
           }
           try {
-            if (hasPinnedSessionCommand(mutation) && mutation.userId !== activeUserId) {
+            if (hasPinnedOperationalCommand(mutation) && mutation.userId !== activeUserId) {
               throw new Error("Sign in as the operator who submitted this action to recover it.");
             }
             const result = await defaultRemoteDataGateway.commitOperationalMutation(mutation);
             const lineReconciliation = getCustomerTabLineIdReconciliation(mutation, result);
             let reconciledData = reconcileOperationalRpcResult(appDataRef.current, mutation, result);
-            if (result.canonicalSessionChange) {
-              reconciledData = mergeNormalizedAppDataOverlay(reconciledData, result.canonicalSessionChange);
+            if (result.canonicalChange) {
+              reconciledData = mergeNormalizedAppDataOverlay(reconciledData, result.canonicalChange);
             } else if (mutation.optimistic === false || shouldReapplyAcknowledgedOperationalMutation(mutation.kind)) {
               reconciledData = applyOperationalMutation(reconciledData, mutation, { skipValidation: true });
             }
@@ -2822,7 +2822,7 @@ export default function App() {
         return outcome;
       }
 
-      if (hasPinnedSessionCommand(mutation)) return outcome;
+      if (hasPinnedOperationalCommand(mutation)) return outcome;
       const confirmedData = applyOperationalMutation(appDataRef.current, mutation, { skipValidation: true });
       skipRemotePersistRef.current = true;
       appDataRef.current = confirmedData;
@@ -5289,7 +5289,7 @@ export default function App() {
         { existingMutation: true }
       );
       if (outcome.status !== "synced") {
-        window.alert(`The previous tab rejection is still unconfirmed. The tab remains open locally. ${outcome.failureReason}`);
+        window.alert(`The previous tab rejection is still unconfirmed. Check Live actions for its status. ${outcome.failureReason}`);
         return;
       }
       finishReject();
@@ -5326,12 +5326,19 @@ export default function App() {
       },
       { retryPolicy: "manual", optimistic: false, acknowledgementRequired: true }
     );
+    if (mutation && backendConfigured && BACKEND_FEATURE_FLAGS.normalizedTabRejection) {
+      if (!tab.remoteRevision) {
+        window.alert("Refresh the floor before rejecting this tab.");
+        return;
+      }
+      mutation.rejectionRevision = tab.remoteRevision;
+    }
     const outcome = await commitCriticalOperationalChange(mutation, `reject-customer-tab:${customerTabId}`);
     if (outcome.status !== "synced") {
       window.alert(
         outcome.status === "conflict"
-          ? "The customer tab was not rejected because the latest server state changed. Its prior game remains linked. Refresh and review before trying again."
-          : `The customer tab was not rejected. Its prior game remains linked. ${outcome.failureReason}`
+          ? "The server reported a conflict. Refresh and review the tab before trying again."
+          : `The tab rejection is unconfirmed. Check Live actions and recover the same action. ${outcome.failureReason}`
       );
       return;
     }
