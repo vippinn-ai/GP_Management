@@ -1,11 +1,13 @@
 // Run from the repository root with E2E_RUN_ID, F07_STAGING_RUN_DIR and F07_EXPECTED_ASSET_SHA256.
 // The account provisioning script must already have verified the two temporary roles.
+// Set F07_REJECTION_TARGET=customer_tab to run the consumables-tab flow.
 // Supply the phase (baseline, candidate or recovery) and a fresh trial suffix.
 // For a flag-off recovery rehearsal, set F07_ROLLBACK_DIST and F07_ROLLBACK_SHA256.
 const assert = require("node:assert/strict"),
   fs = require("node:fs"),
   path = require("node:path"),
   crypto = require("node:crypto");
+const { prepareCustomerTab } = require("./staging-customer-tab-rejection.cjs");
 const { chromium } = require(path.resolve("node_modules/playwright"));
 (async () => {
   const {
@@ -32,8 +34,13 @@ const { chromium } = require(path.resolve("node_modules/playwright"));
   const kind = process.argv[2],
     run = process.argv[3];
   assert(["baseline", "candidate", "recovery"].includes(kind) && run && /^[a-z0-9-]{1,18}$/.test(run));
-  const expectedRpc = kind === "baseline" ? "reject_session" : "commit_session_rejection";
-  const fixture = "F07 Reject " + process.env.E2E_RUN_ID + " " + kind + " " + run,
+  const target = process.env.F07_REJECTION_TARGET || "session";
+  assert(["session", "customer_tab"].includes(target));
+  const isTab = target === "customer_tab";
+  const legacyRpc = isTab ? "reject_customer_tab" : "reject_session";
+  const candidateRpc = isTab ? "commit_customer_tab_rejection" : "commit_session_rejection";
+  const expectedRpc = kind === "baseline" ? legacyRpc : candidateRpc;
+  const fixture = (isTab ? "F07 Tab " : "F07 Reject ") + process.env.E2E_RUN_ID + " " + kind + " " + run,
     report = { fixture, stageRef: STAGING_PROJECT_REF, startedAt: new Date().toISOString(), steps: [] };
   const out = path.join(dir, kind + "-" + run + ".json");
   fs.writeFileSync(out, "{}", { flag: "wx" });
@@ -134,60 +141,75 @@ const { chromium } = require(path.resolve("node_modules/playwright"));
       assert(r.ok(), table + " " + r.status());
       return r.json();
     };
-    const sessions = () =>
-      read("sessions", {
+    const rows = () =>
+      read(isTab ? "customer_tabs" : "sessions", {
         organization_id: "eq.org-primary",
         customer_name: "eq." + fixture,
         select: "id,status,close_disposition,close_reason,closed_bill_id"
       });
     const version = async () => (await read("app_state", { id: "eq.primary", select: "version" }))[0].version;
-    const card = (p) =>
-      p.locator("article.station-card").filter({ has: p.getByRole("heading", { name: station, exact: true }) });
-    assert.equal((await sessions()).length, 0);
-    await Promise.all([a, b].map((p) => card(p).getByRole("button", { name: "Start", exact: true }).waitFor()));
-    record("distinct operators verified and fixture absent");
-    await card(a).getByRole("button", { name: "Start", exact: true }).click();
-    const f = a.getByRole("dialog", { name: "Start New Session" });
-    await f.getByLabel("Customer Name", { exact: true }).fill(fixture);
-    await f.getByRole("button", { name: "Start Session", exact: true }).click();
-    await Promise.all([a, b].map((p) => card(p).getByText(fixture, { exact: true }).waitFor()));
-    await a
-      .locator(".sync-detail-card")
-      .getByText(/^Synced/)
-      .waitFor();
-    const initial = await sessions();
-    assert.equal(initial.length, 1);
-    assert.notEqual(initial[0].status, "closed");
-    report.sessionId = initial[0].id;
+    async function prepareSession() {
+      const card = (p) =>
+        p.locator("article.station-card").filter({ has: p.getByRole("heading", { name: station, exact: true }) });
+      assert.equal((await rows()).length, 0);
+      await Promise.all([a, b].map((p) => card(p).getByRole("button", { name: "Start", exact: true }).waitFor()));
+      record("distinct operators verified and fixture absent");
+      await card(a).getByRole("button", { name: "Start", exact: true }).click();
+      const f = a.getByRole("dialog", { name: "Start New Session" });
+      await f.getByLabel("Customer Name", { exact: true }).fill(fixture);
+      await f.getByRole("button", { name: "Start Session", exact: true }).click();
+      await Promise.all([a, b].map((p) => card(p).getByText(fixture, { exact: true }).waitFor()));
+      await a
+        .locator(".sync-detail-card")
+        .getByText(/^Synced/)
+        .waitFor();
+      const initial = await rows();
+      assert.equal(initial.length, 1);
+      assert.notEqual(initial[0].status, "closed");
+      report.sessionId = initial[0].id;
+
+      record("both terminals saw exact synthetic session");
+      await card(a).getByRole("button", { name: "Manage", exact: true }).click();
+      const d = a.getByRole("dialog", { name: station, exact: true });
+      return {
+        id: report.sessionId,
+        rejectButton: d.getByRole("button", { name: "Reject Session", exact: true }),
+        isPresent: async () => (await card(b).innerText()).includes(fixture),
+        waitClosed: (p) => card(p).getByRole("button", { name: "Start", exact: true }).waitFor({ timeout: 60000 })
+      };
+    }
+    const flow = isTab
+      ? await prepareCustomerTab({ a, b, db, read, rows, fixture, report, record })
+      : await prepareSession();
     report.versionBefore = await version();
-    record("both terminals saw exact synthetic session");
-    await card(a).getByRole("button", { name: "Manage", exact: true }).click();
-    const d = a.getByRole("dialog", { name: station, exact: true });
-    const reason = "Staging F07 rejection " + run;
-    const otherRpc = kind === "baseline" ? "commit_session_rejection" : "reject_session";
+    const reason = (isTab ? "Staging F07 tab rejection " : "Staging F07 rejection ") + run;
+    const otherRpc = kind === "baseline" ? candidateRpc : legacyRpc;
     let wrongRouteAttempts = 0;
-    await a.route(db + "/rest/v1/rpc/" + otherRpc, (route) => {
+    const blockUnexpectedRejection = (route) => {
       if (route.request().method() !== "POST") return route.continue();
       wrongRouteAttempts++;
       return route.abort();
-    });
+    };
+    await a.route(db + "/rest/v1/rpc/" + otherRpc, blockUnexpectedRejection);
+    if (isTab) await a.route(db + "/rest/v1/rpc/reject_customer_tab_v2", blockUnexpectedRejection);
     const endpoint = db + "/rest/v1/rpc/" + expectedRpc;
     function assertOwnedCommand(request) {
       const command = request.postDataJSON()?.payload;
       assert(
         command &&
           command.organization_id === "org-primary" &&
-          command.mutation_kind === "rejectSession" &&
-          command.entity_type === "session" &&
-          command.entity_id === report.sessionId,
+          command.mutation_kind === (isTab ? "rejectCustomerTab" : "rejectSession") &&
+          command.entity_type === target &&
+          command.entity_id === flow.id,
         "Command targets a different fixture"
       );
       if (kind === "baseline") {
+        const legacyEntity = isTab ? command.payload?.tab : command.payload?.session;
         assert(
-          command.payload?.session?.id === report.sessionId &&
-            command.payload?.session?.customerName === fixture &&
-            command.payload?.session?.closeReason === reason &&
-            command.payload?.auditLog?.entityId === report.sessionId,
+          legacyEntity?.id === flow.id &&
+            legacyEntity?.customerName === fixture &&
+            legacyEntity?.closeReason === reason &&
+            command.payload?.auditLog?.entityId === flow.id,
           "Legacy command does not match the staging fixture"
         );
       } else {
@@ -250,7 +272,7 @@ const { chromium } = require(path.resolve("node_modules/playwright"));
         }
       });
       start = performance.now();
-      const click = d.getByRole("button", { name: "Reject Session", exact: true }).click();
+      const click = flow.rejectButton.click();
       const observed = await Promise.race([
         firstOutcome,
         new Promise((resolve) => {
@@ -260,16 +282,13 @@ const { chromium } = require(path.resolve("node_modules/playwright"));
       ]);
       assert(observed.committed, observed.error);
       await click;
-      assert((await card(b).innerText()).includes(fixture), "observer applied a release while disconnected");
+      assert(await flow.isPresent(), "observer applied a release while disconnected");
       disconnected = false;
       const reconnectStart = performance.now();
       await b.context().setOffline(false);
-      const observerRecovered = card(b)
-        .getByRole("button", { name: "Start", exact: true })
-        .waitFor({ timeout: 60000 })
-        .then(() => {
-          report.reconnectMs = Math.round(performance.now() - reconnectStart);
-        });
+      const observerRecovered = flow.waitClosed(b).then(() => {
+        report.reconnectMs = Math.round(performance.now() - reconnectStart);
+      });
       const retry = a.locator(".sync-detail-card").getByRole("button", { name: "Retry", exact: true });
       await retry.waitFor();
       if (rollbackBuild) {
@@ -294,7 +313,8 @@ const { chromium } = require(path.resolve("node_modules/playwright"));
       assert.deepEqual(replayed.request().postDataJSON(), original);
       report.serverMs = saved.server_duration_ms;
       report.replayedSameCommand = true;
-      await Promise.all([observerRecovered, card(a).getByRole("button", { name: "Start", exact: true }).waitFor()]);
+      if (flow.openPanel) await flow.openPanel(a);
+      await Promise.all([observerRecovered, flow.waitClosed(a)]);
     } else {
       const rpc = a
         .waitForResponse((r) => r.request().method() === "POST" && r.url() === db + "/rest/v1/rpc/" + expectedRpc)
@@ -306,18 +326,15 @@ const { chromium } = require(path.resolve("node_modules/playwright"));
           report.serverMs = body.server_duration_ms;
         });
       const available = (p, key) =>
-        card(p)
-          .getByRole("button", { name: "Start", exact: true })
-          .waitFor({ timeout: 45000 })
-          .then(() => {
-            report[key] = Math.round(performance.now() - start);
-          });
+        flow.waitClosed(p).then(() => {
+          report[key] = Math.round(performance.now() - start);
+        });
       start = performance.now();
       await Promise.all([
         rpc,
         available(a, "actorAvailableMs"),
         available(b, "observerAvailableMs"),
-        d.getByRole("button", { name: "Reject Session", exact: true }).click()
+        flow.rejectButton.click()
       ]);
     }
     assert.equal(wrongRouteAttempts, 0, "rejection crossed the intended release boundary");
@@ -329,9 +346,9 @@ const { chromium } = require(path.resolve("node_modules/playwright"));
       report.versionBefore + (kind === "baseline" ? 1 : 0),
       "snapshot version changed unexpectedly"
     );
-    const end = await sessions();
+    const end = await rows();
     assert.equal(end.length, 1);
-    assert.equal(end[0].id, report.sessionId);
+    assert.equal(end[0].id, flow.id);
     assert.equal(end[0].status, "closed");
     assert.equal(end[0].close_disposition, "rejected");
     assert.equal(end[0].close_reason, reason);
@@ -340,19 +357,27 @@ const { chromium } = require(path.resolve("node_modules/playwright"));
       (
         await read(table, {
           organization_id: "eq.org-primary",
-          entity_id: "eq." + report.sessionId,
+          entity_id: "eq." + flow.id,
           select: "id",
           ...params
         })
       ).length;
     report.rejectionEvents = await countRows("operational_events", {
-      event_type: "eq." + (kind === "baseline" ? "reject_session" : "reject_session_v2")
+      event_type: "eq." + (kind === "baseline" ? legacyRpc : legacyRpc + "_v2")
     });
     assert.equal(report.rejectionEvents, 1);
-    report.rejectionAudits = await countRows("audit_logs", { action: "eq.session_rejected" });
+    report.rejectionAudits = await countRows("audit_logs", { action: "eq." + target + "_rejected" });
     assert.equal(report.rejectionAudits, 1);
+    if (flow.verifyEffects) await flow.verifyEffects();
     await b.reload();
-    await card(b).getByRole("button", { name: "Start", exact: true }).waitFor();
+    if (flow.openPanel) {
+      await flow.openPanel(b);
+      await b
+        .locator(".sync-detail-card")
+        .getByText(/^Synced/)
+        .waitFor();
+    }
+    await flow.waitClosed(b);
     report.result = "passed";
     record("single rejected row with expected reason and no bill, observer still available after reload");
   } catch (e) {

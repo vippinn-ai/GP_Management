@@ -1,0 +1,113 @@
+{
+  "stagingProject": "tkbdyzxwwbhkpztgjjxh",
+  "fixtureItem": "inventory-6212b171-4db2-4b9d-88b9-4ec5a0533f99",
+  "baseline": [
+    {
+      "fixture": "F07 Tab f07-tab-1127a baseline a1",
+      "tabId": "customer-tab-aa02c9e8-5973-469e-b42a-9946c4029f91",
+      "startedAt": "2026-11-27T10:26:49.918Z",
+      "entry": "/assets/index-ChcDIbir.js",
+      "buildSha256": "e989735e849c6600720f6ac014ee93f625dc40bee338c19f5b1e793f843ff30e",
+      "requestMs": 44,
+      "httpResponseMs": 709,
+      "serverMs": 472.033,
+      "actorAvailableMs": 802,
+      "observerAvailableMs": 7345,
+      "versionBefore": 770,
+      "versionAfter": 771,
+      "rejectionEvents": 1,
+      "rejectionAudits": 1,
+      "stockBefore": {
+        "physical": 5,
+        "movements": 11
+      },
+      "stockAfter": {
+        "physical": 5,
+        "movements": 11
+      },
+      "commands": 1,
+      "result": "passed"
+    },
+    {
+      "fixture": "F07 Tab f07-tab-1127a baseline a2",
+      "tabId": "customer-tab-647a0e11-1c5c-4a0e-94ff-1c1c7e142a1f",
+      "startedAt": "2026-11-27T10:27:35.810Z",
+      "entry": "/assets/index-ChcDIbir.js",
+      "buildSha256": "e989735e849c6600720f6ac014ee93f625dc40bee338c19f5b1e793f843ff30e",
+      "requestMs": 34,
+      "httpResponseMs": 624,
+      "serverMs": 382.754,
+      "actorAvailableMs": 790,
+      "observerAvailableMs": 9367,
+      "versionBefore": 771,
+      "versionAfter": 772,
+      "rejectionEvents": 1,
+      "rejectionAudits": 1,
+      "stockBefore": {
+        "physical": 5,
+        "movements": 11
+      },
+      "stockAfter": {
+        "physical": 5,
+        "movements": 11
+      },
+      "commands": 1,
+      "result": "passed"
+    },
+    {
+      "fixture": "F07 Tab f07-tab-1127a baseline a3",
+      "tabId": "customer-tab-01e5baf0-1aad-4f5b-8354-d3231d34fd1b",
+      "startedAt": "2026-11-27T10:28:22.056Z",
+      "entry": "/assets/index-ChcDIbir.js",
+      "buildSha256": "e989735e849c6600720f6ac014ee93f625dc40bee338c19f5b1e793f843ff30e",
+      "requestMs": 38,
+      "httpResponseMs": 590,
+      "serverMs": 369.47,
+      "actorAvailableMs": 794,
+      "observerAvailableMs": 3313,
+      "versionBefore": 772,
+      "versionAfter": 773,
+      "rejectionEvents": 1,
+      "rejectionAudits": 1,
+      "stockBefore": {
+        "physical": 5,
+        "movements": 11
+      },
+      "stockAfter": {
+        "physical": 5,
+        "movements": 11
+      },
+      "commands": 1,
+      "result": "passed"
+    }
+  ],
+  "preparation": "Initial trial a1 timed out selecting the tab before any item or rejection command. Reconciled the open, empty tab by fixture ID and name and resumed preparation on the same row.",
+  "legacyProbe": {
+    "normalizedBodyMd5": "9b684b6f028eab03c5643e7cd051b5f2",
+    "snapshotVersion": 773,
+    "unchangedSnapshotMd5": "8570c24fca488fe668f25f1cec5b99be",
+    "openSessions": 0,
+    "openTabs": 0,
+    "retainedProbeTabs": 0,
+    "trials": [
+      {
+        "lockingSelectMs": 0.435,
+        "buildPatchMs": 227.127,
+        "rowRewriteMs": 115.716,
+        "serverMs": 574.542
+      },
+      {
+        "lockingSelectMs": 0.312,
+        "buildPatchMs": 184.255,
+        "rowRewriteMs": 123.218,
+        "serverMs": 327.656
+      },
+      {
+        "lockingSelectMs": 0.341,
+        "buildPatchMs": 141.969,
+        "rowRewriteMs": 139.331,
+        "serverMs": 304.032
+      }
+    ]
+  }
+}
