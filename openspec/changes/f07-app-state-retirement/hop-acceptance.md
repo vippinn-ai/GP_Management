@@ -22,3 +22,5 @@ Use the project role-account staging utility for a unique run. Build the candida
 Independent review covered concurrency, overwrite protection, queue recovery, billing and the observer. Two regression tests cover a missed event and event ordering across a rejoin. Final build and 570 unit tests passed.
 
 Before enabling production, establish a supported-client cutoff for old cached/offline builds and snapshot writers, rehearse normalized recovery, and run repeated same-size connected-observer comparisons on the final shared staging build. Keep the command flag disabled until the compatible frontend, SQL and terminal guard are verified together. The whole-document restore/backfill cannot safely roll back normalized hops. Production promotion requires the owner's explicit approval.
+
+The subsequent [shared staging rehearsal](shared-staging-rehearsal.md) completed the shared frontend deployment, repeated timings and client upgrade trials. The production device and writer cutoff remains open.

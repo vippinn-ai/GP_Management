@@ -1,5 +1,5 @@
 # F07 continuity tracker
-Updated 27 November 2026. Game-hop implementation and isolated staging acceptance completed. Resume at the production rollout gates in [hop acceptance](hop-acceptance.md). Earlier entries preserve the investigation history.
+Updated 27 November 2026. Game-hop implementation and isolated staging acceptance completed. Shared staging now serves the candidate. Resume at the [production cutoff and rehearsal results](shared-staging-rehearsal.md). Earlier entries preserve the investigation history.
 
 | Step | Status | Evidence or completion condition |
 |---|---|---|
@@ -49,3 +49,6 @@ F07-01 step 1 executed. [Timing evidence and postflight](staging-hop-timings.md)
 
 ## Game-hop implementation handoff
 [Staging acceptance and rollout gates](hop-acceptance.md). Final review, build and 570 tests passed. The deployed production build still uses the legacy hop. Next F07 work is shared-staging rollout rehearsal and repeated connected measurements. Rejections remain the next business operation in the retirement specification. The refreshed local code atlas covers 14,653 nodes and 38,472 edges.
+
+## Shared staging rollout · 27 November 2026
+The staging Worker now serves 534629e. Three connected runs per build reduced median observer visibility from 8.35 s to 1.79 s. Manager continuation measured 1.29 s on both. Production cutoff requires an accounted-for device/queue inventory or a server fence. An old queued hop may show conflict after commit when its acknowledgement and realtime notification are both lost. Confirm its original event and audit before taking action. See [measurements, upgrade cases and cleanup](shared-staging-rehearsal.md).
