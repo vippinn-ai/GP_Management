@@ -171,6 +171,39 @@ const { chromium } = require(path.resolve("node_modules/playwright"));
       wrongRouteAttempts++;
       return route.abort();
     });
+    const endpoint = db + "/rest/v1/rpc/" + expectedRpc;
+    function assertOwnedCommand(request) {
+      const command = request.postDataJSON()?.payload;
+      assert(
+        command &&
+          command.organization_id === "org-primary" &&
+          command.mutation_kind === "rejectSession" &&
+          command.entity_type === "session" &&
+          command.entity_id === report.sessionId,
+        "Command targets a different fixture"
+      );
+      if (kind === "baseline") {
+        assert(
+          command.payload?.session?.id === report.sessionId &&
+            command.payload?.session?.customerName === fixture &&
+            command.payload?.session?.closeReason === reason &&
+            command.payload?.auditLog?.entityId === report.sessionId,
+          "Legacy command does not match the staging fixture"
+        );
+      } else {
+        assert.equal(command.payload?.reason, reason, "Command reason does not match the staging trial");
+      }
+    }
+    await a.route(endpoint, async (route) => {
+      if (route.request().method() !== "POST") return route.continue();
+      try {
+        assertOwnedCommand(route.request());
+      } catch {
+        wrongRouteAttempts++;
+        return route.abort();
+      }
+      return route.continue();
+    });
     let commands = 0;
     let start;
     a.on("request", (r) => {
@@ -191,15 +224,20 @@ const { chromium } = require(path.resolve("node_modules/playwright"));
       await observerSocket.close({ code: 1001 });
       await observerServer.close({ code: 1001 });
       await b.getByText("Offline fallback", { exact: true }).waitFor();
-      const endpoint = db + "/rest/v1/rpc/" + expectedRpc;
       let saved, original, notify;
       const firstOutcome = new Promise((resolve) => {
         notify = resolve;
       });
       await a.route(endpoint, async (route) => {
         const req = route.request();
-        if (req.method() !== "POST" || saved) return route.continue();
+        if (req.method() !== "POST") return route.fallback();
         try {
+          assertOwnedCommand(req);
+          if (saved) {
+            assert.deepEqual(req.postDataJSON(), original, "Only the identical lost command may be retried");
+            return route.fallback();
+          }
+          assert(!original, "Duplicate in-flight command");
           original = req.postDataJSON();
           const result = await route.fetch({ maxRetries: 0 });
           saved = await result.json();
