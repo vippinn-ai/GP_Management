@@ -19,8 +19,16 @@ async function main() {
     [phase, trial] = process.argv.slice(2);
   assert(dir && run && /^[a-z0-9-]{6,48}$/.test(run));
   const stockPhase = ["stock-baseline", "stock-candidate", "stock-recovery", "stock-denial"].includes(phase);
+  const availabilityPhase = [
+    "availability-baseline",
+    "availability-candidate",
+    "availability-recovery",
+    "availability-denial"
+  ].includes(phase);
   assert(
-    stockPhase || ["create", "baseline", "candidate", "recovery", "collision", "restore", "archive"].includes(phase)
+    availabilityPhase ||
+      stockPhase ||
+      ["create", "baseline", "candidate", "recovery", "collision", "restore", "archive"].includes(phase)
   );
   assert(trial && /^[a-z0-9-]{1,20}$/.test(trial));
   const load = (k) => parseEnvFile(path.join(dir, k));
@@ -73,7 +81,10 @@ async function main() {
       await context.route(db + "/rest/v1/app_state**", (r) =>
         ["GET", "HEAD", "OPTIONS"].includes(r.request().method()) ? r.continue() : r.abort()
       );
-      if ((phase === "recovery" || phase === "stock-recovery") && user === roles.E2E_ADMIN_USER) {
+      if (
+        (phase === "recovery" || phase === "stock-recovery" || phase === "availability-recovery") &&
+        user === roles.E2E_ADMIN_USER
+      ) {
         await context.routeWebSocket("wss://" + STAGING_PROJECT_REF + ".supabase.co/**", (socket) => {
           if (observerWire.offline) {
             socket.close({ code: 1001 });
@@ -139,7 +150,8 @@ async function main() {
         name: "eq." + name,
         select:
           "id,name,price,stock_qty,active,category,low_stock_threshold,barcode,raw_data" +
-          (editV2 || stockPhase ? ",catalog_revision" : "")
+          (editV2 || stockPhase || availabilityPhase ? ",catalog_revision" : "") +
+          (availabilityPhase ? ",archived_at,archived_by_user_id,archive_reason" : "")
       });
     const version = async () => (await read("app_state", { id: "eq.primary", select: "version" }))[0].version;
     const before = await byName();
@@ -153,10 +165,13 @@ async function main() {
       assert.equal(owner.run, run);
       assert.equal(before.length, 1);
       assert.equal(before[0].id, owner.id);
-      assert.equal(before[0].active, true);
+      if (!availabilityPhase) assert.equal(before[0].active, true);
     }
-    if (stockPhase) {
-      await require("./verify-f07-stock-movement-staging.cjs")({
+    if (stockPhase || availabilityPhase) {
+      const verify = availabilityPhase
+        ? require("./verify-f07-availability-staging.cjs")
+        : require("./verify-f07-stock-movement-staging.cjs");
+      await verify({
         phase,
         trial,
         run,
