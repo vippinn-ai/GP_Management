@@ -28,7 +28,7 @@ if(phase==="seed"){
       and ((role='admin' and user_id='${adminId}') or (role='receptionist' and user_id='${cashierId}'));
     if (select count(*) from public.organization_members where organization_id='${org}')<>2 then raise exception 'Unexpected staging account membership'; end if;
     foreach ord in array array['archive-first','add-first'] loop
-      insert into public.inventory_items(organization_id,id,name,price,stock_qty) values('${org}','race-item-'||ord,'Tab water',12,10);
+      insert into public.inventory_items(organization_id,id,name,price,stock_qty,catalog_row_version) values('${org}','race-item-'||ord,'Tab water',12,10,0);
       insert into public.customer_tabs(organization_id,id,customer_name) values('${org}','race-tab-'||ord,'F07 availability QA');
     end loop;
   end;

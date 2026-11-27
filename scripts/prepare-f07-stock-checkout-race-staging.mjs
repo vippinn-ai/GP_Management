@@ -24,7 +24,7 @@ begin
        or (user_id='${cashier}' and role='receptionist'));
   if (select count(*) from organization_members where organization_id=org)<>2 then raise exception 'Missing approved staging test member'; end if;
   foreach label in array array['sale-first','stock-first'] loop
-    insert into inventory_items(organization_id,id,name,category,price,stock_qty) values(org,'race-item-'||label,'Tab water','QA stock race',12,10);
+    insert into inventory_items(organization_id,id,name,category,price,stock_qty,catalog_row_version) values(org,'race-item-'||label,'Tab water','QA stock race',12,10,0);
     insert into customer_tabs(organization_id,id,customer_name) values(org,'race-tab-'||label,'Stock race QA');
     insert into customer_tab_items(organization_id,customer_tab_id,id,inventory_item_id,name,quantity,unit_price)
       values(org,'race-tab-'||label,'line-'||label,'race-item-'||label,'Tab water',1,12);
