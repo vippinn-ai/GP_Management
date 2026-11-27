@@ -18,7 +18,10 @@ async function main() {
     run = process.env.E2E_RUN_ID,
     [phase, trial] = process.argv.slice(2);
   assert(dir && run && /^[a-z0-9-]{6,48}$/.test(run));
-  assert(["create", "baseline", "candidate", "recovery", "collision", "restore", "archive"].includes(phase));
+  const stockPhase = ["stock-baseline", "stock-candidate", "stock-recovery", "stock-denial"].includes(phase);
+  assert(
+    stockPhase || ["create", "baseline", "candidate", "recovery", "collision", "restore", "archive"].includes(phase)
+  );
   assert(trial && /^[a-z0-9-]{1,20}$/.test(trial));
   const load = (k) => parseEnvFile(path.join(dir, k));
   const env = load(".env.e2e.local"),
@@ -70,7 +73,7 @@ async function main() {
       await context.route(db + "/rest/v1/app_state**", (r) =>
         ["GET", "HEAD", "OPTIONS"].includes(r.request().method()) ? r.continue() : r.abort()
       );
-      if (phase === "recovery" && user === roles.E2E_ADMIN_USER) {
+      if ((phase === "recovery" || phase === "stock-recovery") && user === roles.E2E_ADMIN_USER) {
         await context.routeWebSocket("wss://" + STAGING_PROJECT_REF + ".supabase.co/**", (socket) => {
           if (observerWire.offline) {
             socket.close({ code: 1001 });
@@ -136,7 +139,7 @@ async function main() {
         name: "eq." + name,
         select:
           "id,name,price,stock_qty,active,category,low_stock_threshold,barcode,raw_data" +
-          (editV2 ? ",catalog_revision" : "")
+          (editV2 || stockPhase ? ",catalog_revision" : "")
       });
     const version = async () => (await read("app_state", { id: "eq.primary", select: "version" }))[0].version;
     const before = await byName();
@@ -151,6 +154,38 @@ async function main() {
       assert.equal(before.length, 1);
       assert.equal(before[0].id, owner.id);
       assert.equal(before[0].active, true);
+    }
+    if (stockPhase) {
+      await require("./verify-f07-stock-movement-staging.cjs")({
+        phase,
+        trial,
+        run,
+        name,
+        report,
+        owner,
+        item: before[0],
+        a,
+        b,
+        org,
+        first,
+        roles,
+        login,
+        host,
+        db,
+        entry,
+        read,
+        byName,
+        version,
+        flush,
+        observerWire,
+        inventoryPanel,
+        STAGING_PROJECT_REF,
+        PRODUCTION_PROJECT_REF
+      });
+      report.result = "passed";
+      flush();
+      console.log(JSON.stringify(report));
+      return;
     }
     const price = phase === "create" || phase === "restore" ? 20 : Number(process.env.F07_TEST_PRICE);
     if (phase !== "archive") assert(Number.isInteger(price) && price >= 20 && price <= 99);

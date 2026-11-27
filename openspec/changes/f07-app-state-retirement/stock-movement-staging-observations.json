@@ -1,0 +1,175 @@
+{
+  "legacyRollbackProbe": {
+    "before": [
+      {
+        "version": 784,
+        "digest": "e66580f0ab9754572e1ee518562a4c28",
+        "stock": "3.000",
+        "probe_rows": 0
+      }
+    ],
+    "samples": [
+      [
+        {
+          "locking_select_ms": "0.844000",
+          "build_patch_ms": "408.355000",
+          "rewrite_ms": "151.133000",
+          "server_ms": "724.268000"
+        }
+      ],
+      [
+        {
+          "locking_select_ms": "0.341000",
+          "build_patch_ms": "624.203000",
+          "rewrite_ms": "121.531000",
+          "server_ms": "814.148000"
+        }
+      ],
+      [
+        {
+          "locking_select_ms": "0.442000",
+          "build_patch_ms": "417.501000",
+          "rewrite_ms": "137.358000",
+          "server_ms": "649.619000"
+        }
+      ]
+    ],
+    "after": [
+      {
+        "version": 784,
+        "digest": "e66580f0ab9754572e1ee518562a4c28",
+        "stock": "3.000",
+        "probe_rows": 0
+      }
+    ]
+  },
+  "ui": [
+    {
+      "phase": "create",
+      "trial": "stock",
+      "run": "f07-stock-1127a",
+      "name": "F07 Catalog f07-stock-1127a",
+      "stageRef": "tkbdyzxwwbhkpztgjjxh",
+      "startedAt": "2026-11-27T11:18:20.505Z",
+      "entry": "/assets/index-B-LxeCSQ.js",
+      "sha256": "5a09fb9f937fb75a71e54bb96f1f535d66c550c4a7ac1695e25981b1e2b90232",
+      "versionBefore": 780,
+      "mutationId": "admin-change-9b9d62d3-8f9c-4441-9e1a-3dbdc11c0604",
+      "itemId": "inventory-2490bd47-e271-4150-a4dd-9aa3f82c444d",
+      "requestMs": 77,
+      "httpMs": 1374,
+      "serverMs": 975.696,
+      "eventId": "event-6aca5bb3-39e5-4f56-978d-87645bf383b8",
+      "actorMs": 2034,
+      "observerMs": 13481,
+      "versionAfter": 781,
+      "sends": 1,
+      "result": "passed"
+    },
+    {
+      "phase": "stock-baseline",
+      "trial": "b0",
+      "run": "f07-stock-1127a",
+      "name": "F07 Catalog f07-stock-1127a",
+      "stageRef": "tkbdyzxwwbhkpztgjjxh",
+      "startedAt": "2026-11-27T11:19:54.427Z",
+      "entry": "/assets/index-B-LxeCSQ.js",
+      "sha256": "5a09fb9f937fb75a71e54bb96f1f535d66c550c4a7ac1695e25981b1e2b90232",
+      "itemId": "inventory-2490bd47-e271-4150-a4dd-9aa3f82c444d",
+      "before": 0,
+      "quantity": 1,
+      "type": "restock",
+      "reason": "f07-stock-1127a stock-baseline b0",
+      "versionBefore": 781,
+      "error": "locator.selectOption: Timeout 35000ms exceeded.",
+      "result": "failed"
+    },
+    {
+      "phase": "stock-baseline",
+      "trial": "t0",
+      "run": "f07-stock-1127a",
+      "name": "F07 Catalog f07-stock-1127a",
+      "stageRef": "tkbdyzxwwbhkpztgjjxh",
+      "startedAt": "2026-11-27T11:20:57.795Z",
+      "entry": "/assets/index-B-LxeCSQ.js",
+      "sha256": "5a09fb9f937fb75a71e54bb96f1f535d66c550c4a7ac1695e25981b1e2b90232",
+      "itemId": "inventory-2490bd47-e271-4150-a4dd-9aa3f82c444d",
+      "before": 0,
+      "quantity": 1,
+      "type": "restock",
+      "reason": "f07-stock-1127a stock-baseline t0",
+      "versionBefore": 781,
+      "auditId": "audit-4e0b2d4d-87e2-460b-8ecf-8b6cc741d36c",
+      "movementId": "stock-4098ecda-0b74-458a-b983-544758ac2502",
+      "mutationId": "admin-change-f11d2f2c-58e9-41fb-a537-e36bcc2f1db4",
+      "requestMs": 53,
+      "httpMs": 1024,
+      "eventId": "event-fb8011a7-60f8-446b-82e9-f1e6858709ea",
+      "serverMs": 748.594,
+      "actorMs": 1296,
+      "observerMs": 9364,
+      "versionAfter": 782,
+      "sends": 1,
+      "after": 1,
+      "result": "passed"
+    },
+    {
+      "phase": "stock-baseline",
+      "trial": "t1",
+      "run": "f07-stock-1127a",
+      "name": "F07 Catalog f07-stock-1127a",
+      "stageRef": "tkbdyzxwwbhkpztgjjxh",
+      "startedAt": "2026-11-27T11:21:14.379Z",
+      "entry": "/assets/index-B-LxeCSQ.js",
+      "sha256": "5a09fb9f937fb75a71e54bb96f1f535d66c550c4a7ac1695e25981b1e2b90232",
+      "itemId": "inventory-2490bd47-e271-4150-a4dd-9aa3f82c444d",
+      "before": 1,
+      "quantity": 1,
+      "type": "restock",
+      "reason": "f07-stock-1127a stock-baseline t1",
+      "versionBefore": 782,
+      "auditId": "audit-02954862-e367-4f4a-bf5c-453b67a52570",
+      "movementId": "stock-4f537b7f-28aa-412b-954b-7025268dabff",
+      "mutationId": "admin-change-908c55c1-0b86-4298-bfe7-40b7407e1d73",
+      "requestMs": 50,
+      "httpMs": 1208,
+      "eventId": "event-4588b0f5-fc50-498c-92fe-5032fc60c19e",
+      "serverMs": 909.985,
+      "actorMs": 1841,
+      "observerMs": 13918,
+      "versionAfter": 783,
+      "sends": 1,
+      "after": 2,
+      "result": "passed"
+    },
+    {
+      "phase": "stock-baseline",
+      "trial": "t2",
+      "run": "f07-stock-1127a",
+      "name": "F07 Catalog f07-stock-1127a",
+      "stageRef": "tkbdyzxwwbhkpztgjjxh",
+      "startedAt": "2026-11-27T11:22:00.161Z",
+      "entry": "/assets/index-B-LxeCSQ.js",
+      "sha256": "5a09fb9f937fb75a71e54bb96f1f535d66c550c4a7ac1695e25981b1e2b90232",
+      "itemId": "inventory-2490bd47-e271-4150-a4dd-9aa3f82c444d",
+      "before": 2,
+      "quantity": 1,
+      "type": "restock",
+      "reason": "f07-stock-1127a stock-baseline t2",
+      "versionBefore": 783,
+      "auditId": "audit-bbd7d01c-7cbe-4d7e-bcd9-24033fee9f84",
+      "movementId": "stock-cb7ee730-080c-412b-a752-f84494021e57",
+      "mutationId": "admin-change-a18594e5-aa45-4c05-b743-d9e0371f64cf",
+      "requestMs": 50,
+      "httpMs": 1237,
+      "eventId": "event-79dc41b4-5119-4895-85eb-34f019d23944",
+      "serverMs": 892.34,
+      "actorMs": 1869,
+      "observerMs": 13411,
+      "versionAfter": 784,
+      "sends": 1,
+      "after": 3,
+      "result": "passed"
+    }
+  ]
+}
