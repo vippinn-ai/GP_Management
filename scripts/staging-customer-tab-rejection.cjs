@@ -1,6 +1,7 @@
 const assert = require("node:assert/strict");
-async function prepareCustomerTab({ a, b, db, read, rows, fixture, report, record }) {
-  const itemId = "inventory-6212b171-4db2-4b9d-88b9-4ec5a0533f99";
+const timingItem = { id: "inventory-6212b171-4db2-4b9d-88b9-4ec5a0533f99", name: "COCONUT WATER" };
+async function prepareCustomerTab({ a, b, db, read, rows, fixture, report, record, item = timingItem }) {
+  const itemId = item.id;
   const openPanel = async (p) => {
     await p.getByRole("button", { name: "Consumables Tab", exact: true }).click();
     await p.getByRole("heading", { name: "Consumables Catalog", exact: true }).waitFor();
@@ -13,7 +14,7 @@ async function prepareCustomerTab({ a, b, db, read, rows, fixture, report, recor
       read("stock_movements", { organization_id: "eq.org-primary", item_id: "eq." + itemId, select: "id" })
     ]);
     assert.equal(stock.length, 1);
-    assert.equal(stock[0].name, "COCONUT WATER");
+    assert.equal(stock[0].name, item.name);
     return { physical: stock[0].stock_qty, movements: movements.length };
   };
   assert.equal((await rows()).length, 0);
@@ -93,7 +94,7 @@ async function prepareCustomerTab({ a, b, db, read, rows, fixture, report, recor
     a.waitForResponse((r) => r.url() === addEndpoint && r.request().method() === "POST"),
     a
       .locator("button.catalog-card")
-      .filter({ has: a.getByText("COCONUT WATER", { exact: true }) })
+      .filter({ has: a.getByText(item.name, { exact: true }) })
       .evaluate((el) => el.click())
   ]);
   assert(added.ok(), "could not reserve staging item");
