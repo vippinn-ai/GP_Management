@@ -3,6 +3,7 @@ import type { AppData } from "./types";
 import { isHoppedSessionContinuationRecoverable } from "./utils";
 import {
   applyOperationalMutation,
+  canRetryFromSyncPanel,
   createOperationalMutationAcknowledgementRegistry,
   getOperationalMutationForDispatch,
   isOperationalMutationSyncable,
@@ -76,6 +77,18 @@ function mutation(
 }
 
 describe("operational sync", () => {
+  it("retains the original unknown hop across a reload even when the session has left the open floor", () => {
+    const data = createAppData();
+    const queued: OperationalMutation = {
+      ...mutation("hopSession", "session", "departed-session", { sessionId: "departed-session" } as OperationalMutationPayload),
+      hopRevision: "2026-11-27T10:00:00.123456Z", retryPolicy: "manual", optimistic: false, status: "failed"
+    };
+    const rebased = rebasePendingMutations(data, [queued]);
+    expect(rebased.conflicts).toEqual([]);
+    expect(rebased.pendingMutations).toEqual([queued]);
+    expect(isOperationalMutationSyncable(queued)).toBe(false);
+    expect(canRetryFromSyncPanel(queued)).toBe(true);
+  });
   it("reconciles an optimistic customer id to the canonical server id", () => {
     const appData = createAppData();
     appData.customers.push({

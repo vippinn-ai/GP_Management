@@ -13,6 +13,7 @@ export interface BackendFeatureFlags {
   rpcOperationalWrites: boolean;
   rpcFinancialWrites: boolean;
   financialRpcV2: boolean;
+  normalizedGameHop: boolean;
   activityFeed: boolean;
 }
 
@@ -31,6 +32,7 @@ export const DEFAULT_BACKEND_FEATURE_FLAGS: BackendFeatureFlags = Object.freeze(
   rpcOperationalWrites: false,
   rpcFinancialWrites: false,
   financialRpcV2: false,
+  normalizedGameHop: false,
   activityFeed: false
 });
 
@@ -51,6 +53,7 @@ const ENV_FLAG_NAMES: Record<BackendFeatureFlagKey, keyof ImportMetaEnv> = {
   rpcOperationalWrites: "VITE_BACKEND_RPC_OPERATIONAL_WRITES",
   rpcFinancialWrites: "VITE_BACKEND_RPC_FINANCIAL_WRITES",
   financialRpcV2: "VITE_BACKEND_FINANCIAL_RPC_V2",
+  normalizedGameHop: "VITE_BACKEND_NORMALIZED_GAME_HOP",
   activityFeed: "VITE_BACKEND_ACTIVITY_FEED"
 };
 
@@ -73,6 +76,9 @@ export function resolveBackendFeatureFlags(
     ...resolved,
     ...overrides
   };
+  if (merged.normalizedGameHop && !(merged.normalizedBootstrap && merged.normalizedLiveReads && merged.normalizedRealtime && merged.rpcOperationalWrites && merged.financialRpcV2)) {
+    throw new Error("Normalized game hop requires normalized startup, live reads, realtime, operational writes and financial v2.");
+  }
   if (merged.financialRpcV2) {
     const requiredFlags: BackendFeatureFlagKey[] = [
       "normalizedBootstrap",

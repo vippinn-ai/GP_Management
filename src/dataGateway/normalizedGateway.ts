@@ -14,14 +14,18 @@ import { loadNormalizedCustomerDirectory } from "./normalizedCustomerSearch";
 import {
   emitGenericAppStateSaveEvent,
   loadNormalizedRealtimeOverlay,
-  subscribeToOperationalEvents
+  subscribeToOperationalEvents,
+  type OperationalEventRow
 } from "./normalizedRealtime";
 import {
   loadNormalizedAppDataOverlay,
   loadNormalizedAuditLogs,
   loadNormalizedExpenseAdminData,
+  loadNormalizedLiveData,
+  loadNormalizedLiveDataByIds,
   loadNormalizedStockMovements
 } from "./normalizedReads";
+import { resolveNormalizedOrganizationId } from "./normalizedOrganization";
 import { invokeOperationalMutationRpc } from "./rpcClient";
 import type { RemoteDataGateway } from "./types";
 import {
@@ -46,6 +50,7 @@ function mergeLiveSessions(baseSessions: Session[], normalizedSessions: Session[
   const baseSessionsById = new Map(baseSessions.map((session) => [session.id, session]));
   const effectiveNormalizedSessions = normalizedSessions.filter((session) => {
     const existing = baseSessionsById.get(session.id);
+    if (existing?.closedBillId && !session.closedBillId) return false;
     return !(existing?.status === "closed" && session.status !== "closed");
   });
   const normalizedSessionIds = new Set(effectiveNormalizedSessions.map((session) => session.id));
@@ -395,6 +400,7 @@ async function loadNormalizedBootstrapSnapshot(): Promise<RemoteAppDataSnapshot>
 
 export function createNormalizedRemoteDataGateway(_flags: BackendFeatureFlags): RemoteDataGateway {
   let lastSnapshot: RemoteAppDataSnapshot | null = null;
+  let needsFullRecovery = false;
   const gateway: RemoteDataGateway = {
     async loadAppDataSnapshot() {
       if (_flags.normalizedBootstrap) {
@@ -435,16 +441,30 @@ export function createNormalizedRemoteDataGateway(_flags: BackendFeatureFlags): 
       }
       return nextVersion;
     },
-    subscribeToAppData(onChange) {
+    subscribeToAppData(onChange, onError) {
       if (_flags.normalizedRealtime) {
         const client = getSupabaseClient();
-        return subscribeToOperationalEvents(client, async (event) => {
+        let active = true;
+        let joined = false;
+        let ordered = Promise.resolve();
+        function enqueue(work: () => Promise<void>) {
+          ordered = ordered.then(() => active ? work() : undefined)
+            .catch((error) => {
+              if (active) {
+                needsFullRecovery = true;
+                onError?.(error instanceof Error ? error : new Error("Unable to refresh the game floor."));
+              }
+            });
+          return ordered;
+        }
+        const applyEvent = async (event: OperationalEventRow) => {
           const startedAt = Date.now();
           try {
             if (!lastSnapshot) {
               lastSnapshot = await gateway.loadAppDataSnapshot();
             }
             const overlay = await loadNormalizedRealtimeOverlay(event, _flags, client);
+            if (!active) return;
             if (overlay.requiresFullRefresh) {
               lastSnapshot = {
                 ...(await gateway.loadAppDataSnapshot()),
@@ -470,7 +490,7 @@ export function createNormalizedRemoteDataGateway(_flags: BackendFeatureFlags): 
               status: "success",
               skippedFullSnapshot: !overlay.requiresFullRefresh
             });
-            onChange(lastSnapshot);
+            if (active) onChange(lastSnapshot);
           } catch (error) {
             recordCompactRealtimeTelemetry({
               eventPayload: event,
@@ -483,9 +503,40 @@ export function createNormalizedRemoteDataGateway(_flags: BackendFeatureFlags): 
               errorMessage: error instanceof Error ? error.message : "Unable to refresh compact realtime event.",
               skippedFullSnapshot: true
             });
+            if (_flags.normalizedGameHop) throw error;
             console.warn("Unable to apply compact realtime event.", error);
           }
-        });
+        };
+        const unsubscribe = subscribeToOperationalEvents(client,
+          (event) => _flags.normalizedGameHop ? enqueue(() => applyEvent(event)) : applyEvent(event),
+          _flags.normalizedGameHop ? () => { void enqueue(async () => {
+            // Cover changes while disconnected and between initial load and subscribe.
+            const previous = lastSnapshot;
+            let snapshot: RemoteAppDataSnapshot;
+            if (!joined && previous && !needsFullRecovery) {
+              const org = await resolveNormalizedOrganizationId(client);
+              const live = await loadNormalizedLiveData(org, client);
+              const present = new Set(live.sessions.map((row) => row.id));
+              const tabs = new Set(live.customerTabs.map((row) => row.id));
+              const gone = await loadNormalizedLiveDataByIds(org, {
+                sessionIds: previous.appData.sessions.filter((row) => !present.has(row.id) &&
+                  (row.status !== "closed" || (row.closeDisposition === "hopped" && !row.closedBillId))).map((row) => row.id),
+                customerTabIds: previous.appData.customerTabs.filter((row) => row.status === "open" && !tabs.has(row.id)).map((row) => row.id)
+              }, client);
+              const appData = mergeNormalizedAppDataOverlay(previous.appData, live);
+              snapshot = { ...previous, appData: mergeNormalizedAppDataOverlay(appData, gone) };
+            } else {
+              snapshot = await loadNormalizedBootstrapSnapshot();
+            }
+            joined = true;
+            if (active) {
+              needsFullRecovery = false;
+              lastSnapshot = snapshot;
+              onChange(snapshot);
+            }
+          }); } : undefined
+        );
+        return () => { active = false; unsubscribe(); };
       }
       return appStateRemoteDataGateway.subscribeToAppData(onChange);
     }

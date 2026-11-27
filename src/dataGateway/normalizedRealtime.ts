@@ -275,7 +275,8 @@ export async function loadNormalizedRealtimeOverlay(
 
 export function subscribeToOperationalEvents(
   client: SupabaseClient,
-  onEvent: (event: OperationalEventRow) => void | Promise<void>
+  onEvent: (event: OperationalEventRow) => void | Promise<void>,
+  onSubscribed?: () => void
 ): () => void {
   const channel = client
     .channel("operational-events-sync")
@@ -290,7 +291,9 @@ export function subscribeToOperationalEvents(
         void onEvent(payload.new as OperationalEventRow);
       }
     )
-    .subscribe();
+    .subscribe((status) => {
+      if (status === "SUBSCRIBED") onSubscribed?.();
+    });
 
   return () => {
     void client.removeChannel(channel);

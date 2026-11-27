@@ -226,6 +226,9 @@ export function useAppSync(params: {
         setRemoteError("");
       }
       setRemoteRestoreState("ready");
+    }, (error) => {
+      setRemoteError(error.message);
+      setRemoteRestoreState("stale-cache");
     });
   }, [activeUserId, backendConfigured, dataGateway, remoteRestoreState]); // eslint-disable-line react-hooks/exhaustive-deps
 

@@ -1,6 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { getSupabaseClient } from "../backend";
 import type { OperationalMutation, OperationalMutationKind } from "../operationalSync";
+import { loadNormalizedLiveDataByIds, loadNormalizedAuditLogsByIds } from "./normalizedReads";
 import { resolveNormalizedOrganizationId } from "./normalizedOrganization";
 import type { OperationalRpcCommitResult } from "./types";
 
@@ -222,8 +223,17 @@ export async function invokeOperationalMutationRpc(
 ): Promise<OperationalRpcCommitResult> {
   const client = options.client ?? getSupabaseClient();
   const organizationId = options.organizationId ?? (await resolveNormalizedOrganizationId(client));
-  const rpcName = getOperationalRpcFunctionName(mutation.kind);
-  const payload = buildOperationalRpcPayload(mutation, organizationId);
+  const canonicalHop = mutation.kind === "hopSession" && Boolean(mutation.hopRevision);
+  const rpcName = canonicalHop ? "commit_game_hop" : getOperationalRpcFunctionName(mutation.kind);
+  const legacy = buildOperationalRpcPayload(mutation, organizationId);
+  const source = toRecord(mutation.payload);
+  const auditId = toOptionalString(toRecord(source.auditLog).id);
+  const payload = canonicalHop ? {
+    organization_id: organizationId, mutation_id: mutation.id, mutation_kind: mutation.kind,
+    entity_type: mutation.entityType, entity_id: mutation.entityId,
+    payload: { effective_ended_at: toRecord(source.session).endedAt, audit_log_id: auditId,
+      expected_revision: mutation.hopRevision }
+  } : legacy;
 
   let result: RpcResult<unknown>;
   try {
@@ -243,10 +253,26 @@ export async function invokeOperationalMutationRpc(
     throw createOperationalRpcError({ error: result.error, rpcName, mutationId: mutation.id });
   }
 
-  return mapOperationalRpcResult({
+  const mapped = mapOperationalRpcResult({
     data: result.data,
     mutation,
     organizationId,
     rpcName
   });
+  if (canonicalHop) {
+    const row = toRecord(result.data);
+    if (row.mutation_id !== mutation.id || row.entity_id !== mutation.entityId ||
+        row.organization_id !== organizationId || !mapped.eventId || !auditId) {
+      throw new Error("The hop response could not be verified. Recover the same action.");
+    }
+    const [live, auditLogs] = await Promise.all([
+      loadNormalizedLiveDataByIds(organizationId, { sessionIds: [mutation.entityId] }, client),
+      loadNormalizedAuditLogsByIds(organizationId, [auditId], client)
+    ]);
+    if (live.sessions.length !== 1 || live.sessions[0].status !== "closed" || auditLogs.length !== 1) {
+      throw new Error("The hop was acknowledged, but its records are not available yet. Recover the same action.");
+    }
+    mapped.canonicalHop = { sessions: live.sessions, sessionPauseLogs: live.sessionPauseLogs, auditLogs };
+  }
+  return mapped;
 }

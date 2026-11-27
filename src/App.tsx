@@ -210,6 +210,7 @@ import {
 } from "./billing";
 import {
   applyOperationalMutation,
+  canRetryFromSyncPanel,
   createOperationalMutationAcknowledgementRegistry,
   getOperationalMutationForDispatch,
   getOperationalConflictMessages,
@@ -867,7 +868,7 @@ export default function App() {
 
   const applyRemoteSnapshotWithPending = useCallback((snapshot: RemoteAppDataSnapshot) => {
     const activePending = pendingOperationalMutationsRef.current.filter(
-      (mutation) => mutation.status !== "conflict" && mutation.id !== snapshot.sourceMutationId
+      (mutation) => mutation.status !== "conflict" && (mutation.id !== snapshot.sourceMutationId || Boolean(mutation.hopRevision))
     );
     const normalizedRemoteData = normalizeAppDataCustomers(snapshot.appData);
     const rebased = rebasePendingMutations(normalizedRemoteData, activePending);
@@ -924,11 +925,11 @@ export default function App() {
     if (
       !hoppedSession ||
       hoppedSession.status !== "closed" ||
-      hoppedSession.closeDisposition !== "hopped" ||
-      hoppedSession.closedBillId
+      (hoppedSession.closeDisposition !== "hopped" && !hoppedSession.closedBillId)
     ) {
       return;
     }
+    if (pendingOperationalMutations.some((mutation) => mutation.hopRevision && mutation.entityId === hoppedSession.id && mutation.status !== "conflict")) return;
     const continuationConsumed =
       appData.sessions.some(
         (session) =>
@@ -940,7 +941,8 @@ export default function App() {
           !isReleasedRejectedContinuationConsumer(tab) &&
           tab.continuedFromSessionIds?.includes(hoppedSession.id)
       );
-    if (continuationConsumed) {
+    setManageSessionId((previous) => previous === hoppedSession.id ? null : previous);
+    if (hoppedSession.closedBillId || continuationConsumed) {
       setCheckoutState(null);
       setIsHopMode(false);
       return;
@@ -957,7 +959,7 @@ export default function App() {
       customerPhone: hoppedSession.customerPhone ?? ""
     }));
     setShowStartSessionModal(true);
-  }, [appData.customerTabs, appData.sessions, checkoutState, isHopMode, setLastHoppedSessionId]);
+  }, [appData.customerTabs, appData.sessions, checkoutState, isHopMode, pendingOperationalMutations, setLastHoppedSessionId]);
 
   useEffect(() => {
     if (!lastHoppedSessionId) {
@@ -2420,6 +2422,11 @@ export default function App() {
     if (syncableMutations.length === 0) {
       return;
     }
+    if (syncableMutations.some((mutation) => mutation.hopRevision) &&
+        (!defaultRemoteDataGateway.commitOperationalMutation || !BACKEND_FEATURE_FLAGS.normalizedBootstrap)) {
+      setRemoteError("Restore normalized sync to recover the pending game hop.");
+      return;
+    }
     const syncIds = new Set(syncableMutations.map((mutation) => mutation.id));
     operationalSyncInFlightRef.current = true;
     updatePendingOperationalMutations((previous) =>
@@ -2444,10 +2451,15 @@ export default function App() {
             continue;
           }
           try {
+            if (mutation.hopRevision && mutation.userId !== activeUserId) {
+              throw new Error("Sign in as the operator who submitted this hop to recover it.");
+            }
             const result = await defaultRemoteDataGateway.commitOperationalMutation(mutation);
             const lineReconciliation = getCustomerTabLineIdReconciliation(mutation, result);
             let reconciledData = reconcileOperationalRpcResult(appDataRef.current, mutation, result);
-            if (mutation.optimistic === false || shouldReapplyAcknowledgedOperationalMutation(mutation.kind)) {
+            if (result.canonicalHop) {
+              reconciledData = mergeNormalizedAppDataOverlay(reconciledData, result.canonicalHop);
+            } else if (mutation.optimistic === false || shouldReapplyAcknowledgedOperationalMutation(mutation.kind)) {
               reconciledData = applyOperationalMutation(reconciledData, mutation, { skipValidation: true });
             }
             if (result.appStateVersion) {
@@ -2840,6 +2852,7 @@ export default function App() {
         return outcome;
       }
 
+      if (mutation.hopRevision) return outcome;
       const confirmedData = applyOperationalMutation(appDataRef.current, mutation, { skipValidation: true });
       skipRemotePersistRef.current = true;
       appDataRef.current = confirmedData;
@@ -2876,11 +2889,11 @@ export default function App() {
 
   function retryOperationalSyncNow() {
     pendingOperationalMutationsRef.current
-      .filter((mutation) => mutation.status === "failed" && mutation.retryPolicy !== "manual")
+      .filter(canRetryFromSyncPanel)
       .forEach((mutation) => alertedOperationalMutationIdsRef.current.delete(mutation.id));
     updatePendingOperationalMutations((previous) =>
       previous.map((mutation) =>
-        mutation.status === "failed" && mutation.retryPolicy !== "manual"
+        canRetryFromSyncPanel(mutation)
           ? { ...mutation, status: "pending", failureReason: undefined }
           : mutation
       )
@@ -4233,6 +4246,7 @@ export default function App() {
       mutationId: createId("financial"),
       sessionId,
       closedAt,
+      hopRevision: session.remoteRevision,
       sessionStartedAt: session.startedAt,
       sessionEndedAt: effectiveEndAt,
       customerId: session.customerId,
@@ -5007,7 +5021,7 @@ export default function App() {
       return;
     }
     const targetSession = getSessionById(sessionId);
-    if (!targetSession || targetSession.status === "closed") {
+    if (!targetSession || (targetSession.status === "closed" && !retryMutation?.hopRevision)) {
       return;
     }
     const hoppedAt = new Date().toISOString();
@@ -5049,6 +5063,13 @@ export default function App() {
           acknowledgementRequired: true
         }
       );
+    if (!retryMutation && mutation && backendConfigured && BACKEND_FEATURE_FLAGS.normalizedGameHop) {
+      if (!checkoutState.hopRevision) {
+        window.alert("Refresh the floor and reopen checkout to confirm the current session.");
+        return;
+      }
+      mutation.hopRevision = checkoutState.hopRevision;
+    }
     const outcome = await commitCriticalOperationalChange(
       mutation,
       `hop:${sessionId}`,
@@ -5061,10 +5082,12 @@ export default function App() {
       window.alert(
         outcome.status === "conflict"
           ? "The game hop was not completed. Latest data has been refreshed; review the session and try again."
-          : `The game hop was not completed. ${outcome.failureReason}`
+          : `The game hop could not be confirmed. ${outcome.failureReason}`
       );
       return;
     }
+    // Canonical reconciliation also handles a hop consumed on another device.
+    if (mutation?.hopRevision) return;
     setCheckoutState(null);
     setIsHopMode(false);
     setLastHoppedSessionId(sessionId);
@@ -7519,7 +7542,7 @@ export default function App() {
   ).length;
   const failedOperationalCount = pendingOperationalMutations.filter((mutation) => mutation.status === "failed").length;
   const retryableFailedOperationalCount = pendingOperationalMutations.filter(
-    (mutation) => mutation.status === "failed" && mutation.retryPolicy !== "manual"
+    canRetryFromSyncPanel
   ).length;
   const conflictOperationalCount = pendingOperationalMutations.filter((mutation) => mutation.status === "conflict").length;
   const operationalStatusLabel =
@@ -9459,6 +9482,10 @@ export default function App() {
           )}
           <div className="button-row">
             <button className="secondary-button" type="button" onClick={() => {
+              if (checkoutRetryableHopMutation?.hopRevision) {
+                setCheckoutState(null);
+                return;
+              }
               if (checkoutRetryableHopMutation) {
                 discardOperationalMutation(checkoutRetryableHopMutation.id);
                 setIsHopMode(false);
@@ -9473,7 +9500,7 @@ export default function App() {
                 setReplacementItemForm({ sellableOptionId: "", quantity: 1 });
               }
             }}>
-              {checkoutRetryableHopMutation
+              {checkoutRetryableHopMutation?.hopRevision ? "Close" : checkoutRetryableHopMutation
                 ? "Cancel Hop & Bill"
                 : checkoutSession?.closeDisposition === "hopped"
                   ? "Start New Game Instead"

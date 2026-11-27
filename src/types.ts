@@ -132,6 +132,7 @@ export interface SessionComboApplication {
 }
 
 export interface Session {
+  remoteRevision?: string;
   id: string;
   stationId: string;
   stationNameSnapshot: string;
@@ -457,6 +458,7 @@ export interface DraftLineDiscountMap {
 }
 
 export interface CheckoutState {
+  hopRevision?: string;
   mode: "session" | "customer_tab" | "bill_replacement";
   mutationId?: string;
   sessionId?: string;

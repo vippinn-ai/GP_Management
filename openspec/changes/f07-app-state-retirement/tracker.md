@@ -1,0 +1,51 @@
+# F07 continuity tracker
+Updated 27 November 2026. Game-hop implementation and isolated staging acceptance completed. Resume at the production rollout gates in [hop acceptance](hop-acceptance.md). Earlier entries preserve the investigation history.
+
+| Step | Status | Evidence or completion condition |
+|---|---|---|
+| 1. Inventory and graph | Complete for 9796d7f | Review and architect findings in plan.md. Local test-artifacts/f07-code-atlas/explorer.html belongs to that revision. Refresh graph against production-matched source before implementation. |
+| 2. Identify served frontend | Verified 27 Nov | production-frontend-2026-11-27.json contains public asset hash, length, 12 flags and three RPC symbols. Compare with original project's test-artifacts/evidence/u1-production-frontend-20261023.json. Source c0e0d21. |
+| 3b. Rank remaining operational costs | Partial; checkout traffic and five installed bodies verified below | On production project rrdwbxvuwrbxefarxnse inspect recent existing API logs for v1/v2 checkout and adjustment counts, windows, statuses and admin/hop timeouts. Read catalog definitions and helper dependencies in a bounded read-only transaction. Save counts, fingerprints, dependency classification and retention limits. Never invoke a checkout for verification. |
+| 4. Write first change specification | Superseded by hop-spec.md | Initial proposal: choose one admin command by frequency and latency, identify its callers, permissions, normalized records, compatibility consumers, idempotency and response contract. Define how old clients are fenced and how to recover after ambiguous completion. Record decision if a different operation ranks first. |
+| 5. Specify floor read scope | Queued | Identify first-paint fields and required open records across business days; measure current request sizes/times. Specify lazy history/customer/report loads and invalidation. Accept when large closed history does not grow initial payload, prior-day sessions remain visible, and deferred pages retain parity. |
+| 6. Implement one approved specification at a time | Hop implemented and staging-tested | Start from verified production-equivalent code, record baseline metrics, add staging comparisons for business effects, concurrent operators, duplicate and interrupted requests, and rollback. Review results before selecting the next item. |
+| 7. Retire final dependencies | Queued | Trace remaining writers, metadata version consumers, recovery, subscriptions and jobs. Demonstrate zero access across normal operation and recovery in staging before archival. |
+
+## Decisions, assumptions and evidence history
+- 27 Nov: owner identified growth in shared state as the suspected cause. Measured impact remains open. Initial branch review established a full-snapshot checkout implementation.
+- 27 Nov: live asset verification superseded that branch as a description of production checkout. The September closeout in the original project's openspec/changes/financial-checkout-app-state-decoupling/release-b-production-closeout-2026-09-03.md documents actual historical commits and timeout stacks. Recent usage and server drift cannot be inferred from a matching frontend hash.
+- Prioritization assumes the admin snapshot writer still serves a meaningful share of traffic. Revisit after item 3. Retain F03 and abandoned U1 as separate work.
+
+## 27 November production dashboard readback
+In-app browser authenticated to breakperfect-production. Edge Logs, last 24 hours starting 26 Nov 06:40:50 UTC, checkout-name search: ten displayed successful POSTs to commit_checkout_bill_v2 and nine OPTIONS. This is an observed sample, not a count of independently reconciled bills. A separate 11:23 dashboard log burst included GETs for bills, payments, expenses, stock movements, audits and customers. Operator latency and page identity were not measured.
+
+Production pg_proc query, read-only transaction with five-second statement timeout and rollback. Direct body-text app_state match and MD5 of CR-stripped prosrc:
+
+| Function | Contains app_state | Body MD5 |
+|---|---|---|
+| commit_checkout_bill_v2 | no | ab81c5eafc90b58b8fcb4220a9fe11fe |
+| commit_financial_adjustment_v2 | no | 4c59d5c7289b0a78983527c69f93ada2 |
+| get_financial_mutation_result | no | e353743212d77a29200386b552f51361 |
+| commit_admin_data_change | yes | bdb7a830e937eec62dc7314b51dc8476 |
+| hop_session | yes | 418de681fa162b38a16c38dbc3e294e6 |
+
+Next specification input: rank admin and hop volume and latency over a representative trading window, and trace compatibility consumers. Recent adjustment traffic and transitive helper dependencies were not established by the checkout filter or direct body check.
+
+## Busy-window comparison · 27 November 2026
+Item 3b produced a first priority decision. Resume at item 4, review [F07-01 hop specification](hop-spec.md) and trace callers against c0e0d21 before implementation. The earlier admin-first assumption is superseded for this slice.
+
+Production SQL Editor, read-only transactions, five-second statement timeout, rollback. Source public.operational_events for org-primary, half-open 20 November 00:00 to 27 November 00:00 IST. Ranked IST calendar days and clock hours independently by COUNT(*) of all operational events. Compared event_type admin_data_committed and hop_session; duration is metadata.server_duration_ms. These event rows measure committed work, exclude failed attempts and omit network/rendering and final transaction completion. The edge-log five-day selection prompted a retention notice; attempt/error rates for the busy day are unknown.
+
+| Window (IST) | All operational events | Admin committed | Hops committed | Recorded hop server time |
+|---|---:|---:|---:|---|
+| Busiest day, Sun 22 Nov | 75 | 0 | 2 | 18:19 7214.6 ms; 18:43 4868.2 ms; mean 6041.4 ms |
+| Busiest hour, 22 Nov 19:00–20:00 | 21 | 0 | 0 | No samples |
+| Full seven days | — | 0 | 6 | Mean 5490.0 ms; median 5185.6 ms; max 7594.6 ms |
+
+Weekly hop times in chronological order (ms): 4391.0, 3368.7, 7214.6, 4868.2, 5502.9, 7594.6. Admin latency unmeasured. No conclusion about all admin-screen activity or which statement consumed the hop time. Frequency here means committed events per stated interval.
+
+## 27 November staging reproduction and next decision
+F07-01 step 1 executed. [Timing evidence and postflight](staging-hop-timings.md). A production-body replica on 11.96 MB of history took 5.830 s: 4.591 s constructing compatibility JSON and 0.683 s rewriting it. Independent native-scale first lock+read 2.907 ms. Second operator visibility on a separate native staging hop was 8.347 s from click, 7.132 s after HTTP response. The fixture is closed/billed and both temporary roles are inactive. First change: version the hop transaction and eliminate compatibility JSON work once stale readers/writers are fenced; measure observer event-to-render separately. Resume at the [hop interface](hop-spec.md) and the [retirement sequence](retirement-spec.md). No numerical release target is assumed.
+
+## Game-hop implementation handoff
+[Staging acceptance and rollout gates](hop-acceptance.md). Final review, build and 570 tests passed. The deployed production build still uses the legacy hop. Next F07 work is shared-staging rollout rehearsal and repeated connected measurements. Rejections remain the next business operation in the retirement specification. The refreshed local code atlas covers 14,653 nodes and 38,472 edges.
