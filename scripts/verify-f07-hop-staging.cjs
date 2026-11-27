@@ -111,7 +111,9 @@ if (new URL(env.E2E_BASE_URL).origin !== base || env.E2E_USER_A === env.E2E_USER
       .getByText(/^Synced/)
       .waitFor();
     await card(a).getByText(label, { exact: false }).first().waitFor();
+    const nativeDialogs = [];
     a.on("dialog", async (d) => {
+      nativeDialogs.push(d.type());
       console.log("origin dialog", d.message().slice(0, 160));
       await d.dismiss();
     });
@@ -177,6 +179,39 @@ if (new URL(env.E2E_BASE_URL).origin !== base || env.E2E_USER_A === env.E2E_USER
         await card(b).getByText("Available", { exact: true }).first().waitFor();
         return;
       }
+    } else if (process.env.F07_SCENARIO === "delayed-ack") {
+      step = "delay successful hop acknowledgement";
+      let requests = 0;
+      let release;
+      const hold = new Promise(resolve => { release = resolve; });
+      let auditId;
+      // Both the RPC and the canonical read have 15-second timeouts. Delay
+      // them in sequence to exercise the overall 20-second acknowledgement timer.
+      await a.route("**/rpc/commit_game_hop", async route => {
+        const req = route.request();
+        if (req.method() === "POST") {
+          requests++;
+          auditId = req.postDataJSON().payload.payload.audit_log_id;
+          await new Promise(resolve => setTimeout(resolve, 10_000));
+        }
+        await route.continue();
+      });
+      await a.route("**/rest/v1/audit_logs?**", async route => {
+        const filter = new URL(route.request().url()).searchParams.get("id");
+        if (auditId && filter?.includes(auditId)) await hold;
+        await route.continue();
+      });
+      try {
+        await m.getByRole("button", { name: "Confirm Game Hop" }).click();
+        await a.getByRole("status", { name: "Closing session for game hop..." }).waitFor();
+        await card(b).getByText("Available", { exact: true }).first().waitFor();
+        await a.getByRole("dialog").getByRole("alert").filter({ hasText: "did not confirm this action in time" }).waitFor();
+      } finally {
+        release();
+      }
+      await a.getByRole("dialog", { name: "Continue Customer" }).waitFor();
+      if (requests !== 1 || nativeDialogs.length) throw Error("Expected one hop and no native dialogs");
+      console.log("Late acknowledgement recovered in checkout without a native dialog or retry");
     } else {
       step = "disconnect observer";
       if (!observerSocket || !observerHeaders) throw Error("Observer realtime or authentication unavailable");

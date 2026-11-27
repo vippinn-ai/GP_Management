@@ -571,7 +571,6 @@ export default function App() {
     operationalMutationAcknowledgementsRef.current = createOperationalMutationAcknowledgementRegistry();
   }
   const alertedOperationalMutationIdsRef = useRef<Set<string>>(new Set());
-  const lastCheckoutPendingSyncAlertKeyRef = useRef<string | null>(null);
   const financialAdjustmentMutationIdsRef = useRef<Map<string, string>>(new Map());
   const todayDateKey = toLocalDateKey(new Date());
   const [reportFilter, setReportFilter] = useState<ReportFilterState>({
@@ -1017,37 +1016,6 @@ export default function App() {
     attentionMutations.forEach((mutation) => alertedOperationalMutationIdsRef.current.add(mutation.id));
     showLiveSyncAlert(`Live action could not sync:\n\n${attentionMutations.map(getOperationalAttentionMessage).join("\n\n")}`);
   }, [pendingOperationalMutations]);
-
-  useEffect(() => {
-    const entity =
-      checkoutState?.mode === "session" && checkoutState.sessionId
-        ? { type: "session" as const, id: checkoutState.sessionId, label: "this session" }
-        : checkoutState?.mode === "customer_tab" && checkoutState.customerTabId
-          ? { type: "customer_tab" as const, id: checkoutState.customerTabId, label: "this customer tab" }
-          : null;
-    if (!entity) {
-      lastCheckoutPendingSyncAlertKeyRef.current = null;
-      return;
-    }
-    const pendingForCheckout = pendingOperationalMutations.filter(
-      (mutation) =>
-        mutation.entityType === entity.type &&
-        mutation.entityId === entity.id &&
-        (mutation.status === "pending" || mutation.status === "syncing" || mutation.status === "failed")
-    );
-    if (pendingForCheckout.length === 0) {
-      lastCheckoutPendingSyncAlertKeyRef.current = null;
-      return;
-    }
-    const alertKey = `${entity.type}:${entity.id}:${pendingForCheckout.map((mutation) => mutation.id).join("|")}`;
-    if (lastCheckoutPendingSyncAlertKeyRef.current === alertKey) {
-      return;
-    }
-    lastCheckoutPendingSyncAlertKeyRef.current = alertKey;
-    showLiveSyncAlert(
-      `Live changes for ${entity.label} are still syncing with the server. Please wait until Live actions shows Synced before issuing the bill, hopping, rejecting, or closing it.`
-    );
-  }, [checkoutState, pendingOperationalMutations]);
 
   useAppSync({
     backendConfigured,
@@ -4991,12 +4959,13 @@ export default function App() {
       return;
     }
     const sessionId = checkoutState.sessionId;
+    setCheckoutSubmissionError("");
     if (backendConfigured && !guardRemoteWrite()) {
-      window.alert(remoteReadOnlyMessage);
+      setCheckoutSubmissionError(remoteReadOnlyMessage);
       return;
     }
     if (backendConfigured && !online) {
-      window.alert("An internet connection is required to confirm a game hop safely.");
+      setCheckoutSubmissionError("An internet connection is required to confirm a game hop safely.");
       return;
     }
     const retryMutation = pendingOperationalMutationsRef.current.find(
@@ -5007,7 +4976,7 @@ export default function App() {
         mutation.status === "failed"
     );
     if (hasPendingOperationalForSession(sessionId) && !retryMutation) {
-      window.alert("This session has pending sync changes. Please wait for sync to finish before hopping.");
+      setCheckoutSubmissionError("This session has pending sync changes. Please wait for sync to finish before hopping.");
       scheduleOperationalSync(0);
       return;
     }
@@ -5017,7 +4986,7 @@ export default function App() {
     const hopCustomerPhone = checkoutState.customerPhone;
     const hopCustomerId = checkoutState.customerId;
     if (new Date(effectiveEndAt).getTime() > Date.now()) {
-      window.alert("Session end time cannot be in the future.");
+      setCheckoutSubmissionError("Session end time cannot be in the future.");
       return;
     }
     const targetSession = getSessionById(sessionId);
@@ -5065,7 +5034,7 @@ export default function App() {
       );
     if (!retryMutation && mutation && backendConfigured && BACKEND_FEATURE_FLAGS.normalizedGameHop) {
       if (!checkoutState.hopRevision) {
-        window.alert("Refresh the floor and reopen checkout to confirm the current session.");
+        setCheckoutSubmissionError("Refresh the floor and reopen checkout to confirm the current session.");
         return;
       }
       mutation.hopRevision = checkoutState.hopRevision;
@@ -5079,7 +5048,7 @@ export default function App() {
       if (mutation) {
         alertedOperationalMutationIdsRef.current.add(mutation.id);
       }
-      window.alert(
+      setCheckoutSubmissionError(
         outcome.status === "conflict"
           ? "The game hop was not completed. Latest data has been refreshed; review the session and try again."
           : `The game hop could not be confirmed. ${outcome.failureReason}`
@@ -8913,7 +8882,10 @@ export default function App() {
                 <input
                   type="checkbox"
                   checked={isHopMode}
-                  onChange={(event) => setIsHopMode(event.target.checked)}
+                  onChange={(event) => {
+                    setCheckoutSubmissionError("");
+                    setIsHopMode(event.target.checked);
+                  }}
                 />
                 <span>Game hop - close station without billing (customer will pay with their next game)</span>
               </label>
@@ -9478,7 +9450,7 @@ export default function App() {
             </div>
           )}
           {checkoutHasPendingOperational && (
-            <div className="inline-sync-warning">Pending live changes are still syncing. Billing will unlock after sync completes.</div>
+            <div className="inline-sync-warning" role="status">Pending live changes are still syncing. Billing will unlock after sync completes.</div>
           )}
           <div className="button-row">
             <button className="secondary-button" type="button" onClick={() => {
@@ -9488,6 +9460,7 @@ export default function App() {
               }
               if (checkoutRetryableHopMutation) {
                 discardOperationalMutation(checkoutRetryableHopMutation.id);
+                setCheckoutSubmissionError("");
                 setIsHopMode(false);
                 setRemoteError("");
                 return;

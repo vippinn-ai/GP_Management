@@ -410,12 +410,12 @@ test.describe.serial("Release B admin checkout versus game-hop concurrency", () 
           hop: hopCommand.captureCount()
         };
         const losingHopAlert = "The game hop was not completed. Latest data has been refreshed; review the session and try again.";
-        if (hopCommitted) {
-          expect(observerDialogs).not.toContain(losingHopAlert);
-        } else {
-          await expect.poll(() => observerDialogs.join("\n"), { timeout: 5_000 })
-            .toContain(losingHopAlert);
-          raceEvidence.losingHopAlert = observerDialogs;
+        expect(observerDialogs).not.toContain(losingHopAlert);
+        if (!hopCommitted) {
+          const inlineConflict = observer.page.getByRole("alert").filter({ hasText: losingHopAlert });
+          const syncConflict = observer.page.locator(".sync-detail-card.has-conflict");
+          await expect(inlineConflict.or(syncConflict).first()).toBeVisible();
+          raceEvidence.losingHopAlert = "In-app conflict feedback displayed";
         }
         observer.page.off("dialog", dismissObserverDialog);
         await page.unroute("**/rest/v1/rpc/commit_checkout_bill_v2");
