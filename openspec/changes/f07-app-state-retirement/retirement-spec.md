@@ -16,3 +16,12 @@ Production-matched normalizedGateway.ts disallows full browser saves with normal
 6. **Archive.** Produce a point-in-time recovery copy and demonstrate restore/reconciliation on a disposable target. Complete parity checks for older IDs, open/closed records, charges, dues, payment splits, receipts, audit lineage and inventory. Retain the archived snapshot for the agreed retention period. Only after bounded observation across real trading workflows and separate production write approval, revoke old writer access and retire the table.
 
 Each item advances independently after its staging correctness, concurrency and recovery evidence is attached to the tracker. A material conflicting writer discovered in the compatibility review moves ahead of the affected cutover. Run one specification at a time.
+
+## Operator performance priorities after hop
+
+Measure two named journeys before choosing the next performance implementation. Rejection remains the next known snapshot writer to migrate.
+
+- **Bill closing (Issue Bill to receipt and free station).** Capture any pending-sync wait before the checkout timer starts, client preparation, financial v2 request and server duration, post-commit row refresh, receipt display/PDF generation and independent observer release. The existing financial_rpc client timer includes the awaited row refresh. Use separate intervals to choose the first fix. Verify exactly one bill, correct payment/discount and safe recovery after an ambiguous response.
+- **App startup (launch to usable floor).** Measure cold and warm launches, time to usable station controls, bytes and request durations for live data versus history and administrative reads. Check which reads block floor interaction. If historical reads dominate, load them on the owning screen and verify prior-day open sessions and live station availability at startup.
+
+Record build, device, network and data volume with staging measurements. Compare like for like before and after a change. These journeys span the existing workstreams and have their own acceptance evidence.

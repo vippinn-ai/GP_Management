@@ -50,3 +50,8 @@ The [retirement specification](retirement-spec.md) records the production catalo
 
 ## Current handoff
 The first server-owned operation is implemented on codex/f07-slowness and exercised against staging. See [staging acceptance](hop-acceptance.md) for the actual contract, measured outcomes and rollout gates.
+
+## Next performance measurements after hop
+Bill closing and app startup are explicit priorities following the operator's report. See [the two journey definitions and acceptance criteria](retirement-spec.md#operator-performance-priorities-after-hop). Measure both before choosing the next performance fix.
+
+Vipin selected Issue Bill first. [The Issue Bill staging specification](issue-bill-spec.md) covers the scoped browser draft, game-only refresh and acceptance. Startup remains a separate measurement priority.
