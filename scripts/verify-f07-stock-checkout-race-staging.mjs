@@ -3,49 +3,23 @@
 // Run after the fixture SQL creates both items/tabs and authorizes these two test roles.
 import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
-import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { createClient } from "@supabase/supabase-js";
 import { checkout } from "./verify-f07-customer-tab-rejection-local.mjs";
-import { assertStagingSupabaseEnvironment,parseEnvFile,sanitizeRunId,STAGING_MUTATION_CONFIRMATION } from "./playwright-staging-env.mjs";
+import { sanitizeRunId } from "./playwright-staging-env.mjs";
+import { inventoryRaceSessions,awaitInventoryRaceGate } from "./f07-inventory-race-staging.mjs";
 
 const [directory,runInput,order] = process.argv.slice(2);
 assert.ok(directory && runInput && ["sale-first","stock-first"].includes(order));
 const run=sanitizeRunId(runInput);
-const config=parseEnvFile(join(directory,".env.staging"));
-assertStagingSupabaseEnvironment(config,true);
-const roles=parseEnvFile(join(directory,".env.e2e.roles.local"));
-assert.equal(roles.E2E_CONFIRM_STAGING_MUTATIONS,STAGING_MUTATION_CONFIRMATION);
-assert.equal(roles.E2E_ROLE_ACCOUNT_STATE,"active");
 const org="f07-stock-race-"+run;
 const tab="race-tab-"+order, item="race-item-"+order;
-const client=()=>createClient(config.VITE_SUPABASE_URL,config.VITE_SUPABASE_ANON_KEY,
-  {auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false}});
-async function signIn(role) {
-  const db=client();
-  const email=await db.functions.invoke("resolve-login-email",{body:{username:roles["E2E_"+role+"_USER"]}});
-  assert.ok(!email.error && email.data?.email,"Unable to resolve staging test account");
-  const login=await db.auth.signInWithPassword({email:email.data.email,password:roles["E2E_"+role+"_PASSWORD"]});
-  assert.ok(!login.error && login.data?.user,"Unable to sign in staging test account");
-  const member=await db.rpc("current_user_org_role",{target_organization_id:org});
-  assert.equal(member.data,role.toLowerCase());
-  return [db,login.data.user.id];
-}
-const [[admin,adminId],[cashier,cashierId]]=await Promise.all([signIn("ADMIN"),signIn("RECEPTIONIST")]);
-assert.notEqual(adminId,cashierId);
+const sessions=await inventoryRaceSessions(directory,org);
+const {admin,adminId,cashier,cashierId}=sessions;
 const financial={...checkout(tab,item),organization_id:org,mutation_id:run+"-"+order+"-checkout"};
 const stock={organization_id:org,mutation_id:run+"-"+order+"-stock",entity_type:"inventory_item",entity_id:item,mutation_kind:"recordInventoryStockMovement",
   payload:{movement_type:order==="sale-first"?"restock":"adjustment",quantity:order==="sale-first"?4:2,reason:"F07 staging checkout overlap",
     stock_movement_id:"manual-"+order,audit_log_id:"audit-"+order,expected_catalog_revision:0}};
-const checkpoint=join(directory,run+"-"+order);
-writeFileSync(checkpoint+".ready",JSON.stringify({org,order,adminId,cashierId}),{flag:"wx"});
-for(let attempt=0;;attempt++){
-  assert.ok(attempt<600,"Coordinator did not arm this fixture in time");
-  const gate=await admin.from("organizations").select("business_profile").eq("id",org).single();
-  if(gate.error)throw Error("Unable to read fixture gate: "+gate.error.code);
-  if(gate.data.business_profile?.[order]===true)break;
-  await delay(750);
-}
+const checkpoint=await awaitInventoryRaceGate(sessions,directory,run,order,org);
 async function execute(db,name,cmd){
   const {data,error}=await db.rpc(name,{payload:cmd});
   if(error)throw Error(name+" failed: "+error.code+" "+error.message);

@@ -2,6 +2,7 @@
 // The generator never connects to a database or reads credentials.
 import assert from "node:assert/strict";
 import { sanitizeRunId, STAGING_PROJECT_REF } from "./playwright-staging-env.mjs";
+import { inventoryRaceGateSql } from "./f07-inventory-race-staging.mjs";
 const [projectRef,phase,runInput,admin,cashier]=process.argv.slice(2);
 assert.equal(projectRef,STAGING_PROJECT_REF);
 assert.ok(["seed","sale-first","stock-first","verify","retire"].includes(phase));
@@ -34,45 +35,9 @@ select (select count(*) from inventory_items where organization_id='f07-stock-ra
   (select count(*) from customer_tabs where organization_id='f07-stock-race-${run}') as tabs;
 commit;
 `);
-else if(["sale-first","stock-first"].includes(phase)) console.log(`begin;
-update public.organizations set business_profile=business_profile||jsonb_build_object('${phase}',true)
-where id='${org}' and name='F07 stock checkout isolated race ${run}';
-commit;
-begin;
-set local lock_timeout='2s';
-set local statement_timeout='28s';
-do $gate$
-declare
-  root_pid integer := pg_backend_pid();
-  observed jsonb;
-  deadline timestamptz:=clock_timestamp()+interval '24 seconds';
-begin
-  perform 1 from public.inventory_items where organization_id='${org}' and id='race-item-${phase}' and stock_qty=10
-    and catalog_row_version=0 and name='Tab water' for update;
-  if not found then raise exception 'Missing or previously used stock race fixture'; end if;
-  -- This private advisory marker advertises that our exact fixture row is held.
-  perform pg_advisory_xact_lock(77071127,${firstSale?1:2});
-  loop
-    perform pg_stat_clear_snapshot();
-    with recursive queue(pid) as (
-      select pid from pg_stat_activity where root_pid=any(pg_blocking_pids(pid))
-      union select a.pid from pg_stat_activity a join queue q on q.pid=any(pg_blocking_pids(a.pid))
-    )
-    select jsonb_agg(jsonb_build_object('pid',a.pid,'rpc',case when position('commit_inventory_stock_movement' in a.query)>0 then 'movement'
-      when position('commit_checkout_bill_v2' in a.query)>0 then 'checkout' else 'unknown' end,
-      'wait_event',a.wait_event,'query_start',a.query_start,'blockers',pg_blocking_pids(a.pid)) order by a.query_start)
-    into observed from queue join pg_stat_activity a using(pid) where a.wait_event_type='Lock';
-    if jsonb_array_length(observed)>=2 then exit; end if;
-    if clock_timestamp()>deadline then raise exception 'Two RPC waiters were not observed (%).',observed; end if;
-    perform pg_sleep(0.025);
-  end loop;
-  if observed->0->>'rpc'<> '${firstSale?"checkout":"movement"}' or observed->1->>'rpc'<>'${firstSale?"movement":"checkout"}' then raise exception 'Wrong RPC arrival order %',observed; end if;
-  perform set_config('f07.queue_observation',jsonb_build_object('coordinator',root_pid,'waiters',observed)::text,true);
-end;
-$gate$;
-select current_setting('f07.queue_observation')::jsonb as queue_observation;
-commit;
-`);
+else if(["sale-first","stock-first"].includes(phase)) console.log(inventoryRaceGateSql({org,name:"F07 stock checkout isolated race "+run,phase,
+  firstName:firstSale?"checkout":"movement",secondName:firstSale?"movement":"checkout",
+  firstRpc:firstSale?"commit_checkout_bill_v2":"commit_inventory_stock_movement",secondRpc:firstSale?"commit_inventory_stock_movement":"commit_checkout_bill_v2"}));
 else if(phase==="verify") console.log(`with item_result as (
   select i.id,i.stock_qty as final_stock,i.catalog_revision,i.catalog_row_version, b.status,b.amount_paid, bl.unit_price,
     p.amount as cash_received, m.quantity as manual_delta, sm.quantity as sale_delta,
