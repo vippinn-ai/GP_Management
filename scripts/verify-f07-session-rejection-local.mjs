@@ -4,11 +4,13 @@
 // F07_PG_DEPS=/tmp/f07-local-pg node scripts/verify-f07-session-rejection-local.mjs
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { execFileSync } from "node:child_process";
 import { mkdtemp, readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { resolve, join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { buildRejectionPrerequisite } from "./build-f07-rejection-prerequisite.mjs";
 
 const require = createRequire(resolve(process.env.F07_PG_DEPS || ".", "package.json"));
 const { default: EmbeddedPostgres } = await import(pathToFileURL(require.resolve("embedded-postgres")));
@@ -75,6 +77,79 @@ async function waitForBlock(client) {
   }
   assert.fail("The second connection did not encounter the planned row lock");
 }
+function legacyCommand(sessionId, mutationId, baseVersion) {
+  const at = new Date().toISOString();
+  return {organization_id: org, mutation_id:mutationId, mutation_kind:"rejectSession", user_id:actor,
+    entity_type:"session", entity_id:sessionId, base_app_state_version:baseVersion, payload:{
+      session:{id:sessionId,status:"closed",closeDisposition:"rejected",closeReason:"Older terminal trial",endedAt:at},
+      auditLog:{id:"audit-"+mutationId,action:"session_rejected",entityType:"session",entityId:sessionId,
+        message:"Older terminal trial",userId:actor,createdAt:at}
+    }};
+}
+async function rehearseLegacyUpgrade() {
+  // These historical functions match the installed production bodies byte-for-byte with CRLF.
+  const original = execFileSync("git", ["show", "0cc5d4af453a4204144ebae466d486bc44c91ce3:supabase/phase4-reject-rpcs.sql"], {encoding:"utf8"});
+  await admin.query(original.replaceAll("\r\n", "\n").replaceAll("\n", "\r\n"));
+  await admin.query("insert into sessions(organization_id,id,started_at) values ($1,'pre-upgrade',now())", [org]);
+  const originalCommand = legacyCommand("pre-upgrade", "pre-upgrade-command", 0);
+  const issue = (await operator.query("select reject_session($1) as result", [originalCommand])).rows[0].result;
+  assert.equal(issue.app_state_version, 1);
+  const catalogSql = `select oid::regprocedure::text as signature, oid::text, md5(prosrc) as body,
+    pg_get_userbyid(proowner) as owner, proacl::text as acl, prosecdef, proconfig from pg_proc
+    where pronamespace='public'::regnamespace order by oid`;
+  const before = (await admin.query(catalogSql)).rows;
+  const session = before.find(row => row.signature === "reject_session(jsonb)");
+  const tab = before.find(row => row.signature === "reject_customer_tab(jsonb)");
+  assert.equal(session.body, "6b72173be6389bc9b97fbc7035915fc8");
+  assert.equal(tab.body, "5663ab66a420913e9293515c16926d30");
+  const prerequisite = buildRejectionPrerequisite();
+  await admin.query("alter function public.reject_session(jsonb) set search_path = pg_catalog");
+  await assert.rejects(admin.query(prerequisite), /Unqualified legacy session/);
+  await admin.query("rollback");
+  await admin.query("alter function public.reject_session(jsonb) set search_path = public");
+  await admin.query(prerequisite);
+  const after = (await admin.query(catalogSql)).rows;
+  assert.deepEqual(after, before.map(row => row === session ? {...row, body:"fe7f0231dfa0f6a9a4a8b2753732b3bb"} : row));
+  await admin.query(prerequisite);
+  assert.deepEqual((await admin.query(catalogSql)).rows, after);
+  const retry = (await operator.query("select reject_session($1) as result", [originalCommand])).rows[0].result;
+  assert.equal(retry.event_id, issue.event_id);
+  assert.equal(retry.idempotent, true);
+  const receipts = (await admin.query(`select (select version from app_state where id='primary') as version,
+    (select count(*)::int from audit_logs where entity_id='pre-upgrade') as audits,
+    (select count(*)::int from operational_events where entity_id='pre-upgrade') as events`)).rows[0];
+  assert.deepEqual(receipts, {version:1,audits:1,events:1});
+}
+async function checkOlderCommand() {
+  await admin.query("begin");
+  try {
+    await admin.query(`insert into sessions(organization_id,id,started_at,continued_from_session_ids)
+      values ('org-primary','legacy',now()-interval '5 minutes','["old-hop"]'),('org-primary','mixed',now(),null)`);
+    const newCommand = await command("mixed", "mixed-command");
+    const legacy = legacyCommand("legacy", "old-command", 1);
+    await admin.query("set local role authenticated");
+    await admin.query("select set_config('request.jwt.claim.sub',$1,true)", [actor]);
+    const legacyResult = (await admin.query("select reject_session($1) as result", [legacy])).rows[0].result;
+    assert.equal(legacyResult.app_state_version, 2);
+    const replay = (await admin.query("select reject_session($1) as result", [legacy])).rows[0].result;
+    assert.equal(replay.idempotent, true);
+    assert.equal(replay.event_id, legacyResult.event_id);
+    await admin.query("savepoint old_key");
+    await mustFail(run(admin, {...newCommand, mutation_id:legacy.mutation_id}), "mutation_identity_mismatch");
+    await admin.query("rollback to old_key");
+    await run(admin, newCommand);
+    await admin.query("savepoint new_key");
+    await mustFail(admin.query("select reject_session($1)", [{...legacy, mutation_id:newCommand.mutation_id}]), "mutation_identity_mismatch");
+    await admin.query("rollback to new_key");
+    await admin.query("reset role");
+    const row = (await admin.query(`select s.continued_from_session_ids as links, s.status, s.close_disposition,
+      a.user_id, (select version from app_state where id='primary') as version
+      from sessions s join audit_logs a on a.entity_id=s.id where s.id='legacy'`)).rows[0];
+    assert.deepEqual(row, {links:[],status:"closed",close_disposition:"rejected",user_id:actor,version:2});
+  } finally {
+    await admin.query("rollback");
+  }
+}
 try {
   await pg.initialise();
   await pg.start();
@@ -82,19 +157,17 @@ try {
   operator = await connect();
   observer = await connect();
   // Supply the authentication primitives normally installed by Supabase.
-  await admin.query(`create role authenticated; create role anon; create schema auth;
+  await admin.query(`create role authenticated; create role anon; create role service_role;
+    alter default privileges grant execute on functions to service_role;
+    create schema auth;
     create table auth.users(id uuid primary key);
     create function auth.uid() returns uuid language sql stable as
     $$select nullif(current_setting('request.jwt.claim.sub', true),'')::uuid$$;
     create publication supabase_realtime;`);
   for (const file of ["schema.sql", "phase1-normalized-schema.sql", "phase4-start-session-rpc.sql",
-    "phase10-financial-v2-rpcs.sql", "f07-game-hop.sql", "f07-session-rejection.sql"]) {
+    "phase10-financial-v2-rpcs.sql", "f07-game-hop.sql"]) {
     await admin.query(await readFile(new URL("../supabase/" + file, import.meta.url), "utf8"));
   }
-  await admin.query("alter table public.app_state rename to unavailable_legacy_document");
-  const grants = await admin.query(`select has_function_privilege('anon','commit_session_rejection(jsonb)','execute') as anonymous,
-    has_function_privilege('authenticated','commit_session_rejection(jsonb)','execute') as authenticated`);
-  assert.deepEqual(grants.rows[0], {anonymous:false,authenticated:true});
   await admin.query("insert into organizations(id,name) values ($1,'Local proof')", [org]);
   for (const [id, name, role] of [[actor,"operator","manager"],[secondActor,"observer","receptionist"]]) {
     await admin.query("insert into auth.users(id) values ($1)", [id]);
@@ -104,6 +177,13 @@ try {
     await client.query("set role authenticated");
     await client.query("select set_config('request.jwt.claim.sub',$1,false)", [id]);
   }
+  await rehearseLegacyUpgrade();
+  await admin.query(await readFile(new URL("../supabase/f07-session-rejection.sql", import.meta.url), "utf8"));
+  const grants = await admin.query(`select has_function_privilege('anon','commit_session_rejection(jsonb)','execute') as anonymous,
+    has_function_privilege('authenticated','commit_session_rejection(jsonb)','execute') as authenticated`);
+  assert.deepEqual(grants.rows[0], {anonymous:false,authenticated:true});
+  await checkOlderCommand();
+  await admin.query("alter table public.app_state rename to unavailable_legacy_document");
   await admin.query(`insert into sessions(organization_id,id,started_at,status,continued_from_session_ids,close_disposition)
     values ('org-primary','paused',now()-interval '20 min','paused','["prior"]',null),
     ('org-primary','prior',now()-interval '30 min','closed','[]','hopped'),
@@ -187,8 +267,9 @@ try {
   const counts = await admin.query(`select (select count(*)::int from operational_mutations) as mutations,
     (select count(*)::int from audit_logs where action='session_rejected') as audits,(select count(*)::int from operational_events where event_type='reject_session_v2') as events,
     (select count(*)::int from bills) as bills,(select count(*)::int from financial_mutations) as financial`);
-  assert.deepEqual(counts.rows[0], {mutations:3,audits:3,events:3,bills:1,financial:1});
+  assert.deepEqual(counts.rows[0], {mutations:3,audits:4,events:3,bills:1,financial:1});
   console.log(JSON.stringify({postgres:(await admin.query("show server_version")).rows[0].server_version,
+    productionLegacyUpgrade:true,olderCommitReplayedAfterUpgrade:true,otherRpcsAndGrantsPreserved:true,mixedVersionReplay:true,
     snapshotTableUnavailable:true,pausedContinuationAndStock:true,replay:true,conflictRollback:true,legacyGuard:true,
     concurrentRejections:true,concurrentCheckoutLost:true,concurrentRejectionLost:true,...counts.rows[0]}, null, 2));
 } finally {
