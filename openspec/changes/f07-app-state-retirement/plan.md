@@ -69,3 +69,5 @@ The generic admin RPC still owns creating an item, restocking, archiving and res
 The [manual movement specification](manual-stock-movement.md) moves these two admin actions from the generic snapshot writer to a transactional delta command. Staging acceptance measures both signed-in operators and reconciles physical units, signed history, checkout effects and idempotent replay. Production promotion requires a separate decision. Catalog creation, archive and restore continue through the generic admin path. [Staging measurements](stock-movement-staging.md)
 
 The next inventory operation after Restock and Deduct is [Archive and Restore](inventory-availability.md). Qualify the open-work race, durable retry and both operator views in staging before production approval.
+
+After Archive and Restore, qualify [New Item](new-item.md) in shared staging, covering exactly-once creation and a connecting operator adding it to a tab.
