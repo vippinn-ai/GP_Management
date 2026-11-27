@@ -76,5 +76,33 @@
     ],
     "activeRoleCount": 0,
     "credentialFileRemoved": true
+  },
+  "legacySqlProbe": {
+    "rawBodyMd5": "70e083b3bdabb55ac2d9fbef775c143a",
+    "lfNormalizedBodyMd5": "fe7f0231dfa0f6a9a4a8b2753732b3bb",
+    "snapshotVersionBeforeAndAfter": 770,
+    "snapshotMd5BeforeAndAfter": "e3a4ba70a6af85251b526f9f7c0f074b",
+    "retainedProbeSessions": 0,
+    "openSessionsAfter": 0,
+    "trials": [
+      {
+        "lockingSelectMs": 0.462,
+        "buildPatchMs": 163.099,
+        "rewriteRowMs": 121.44,
+        "serverTotalMs": 901.163
+      },
+      {
+        "lockingSelectMs": 0.413,
+        "buildPatchMs": 159.063,
+        "rewriteRowMs": 135.88,
+        "serverTotalMs": 327.906
+      },
+      {
+        "lockingSelectMs": 0.341,
+        "buildPatchMs": 149.627,
+        "rewriteRowMs": 98.449,
+        "serverTotalMs": 265.436
+      }
+    ]
   }
 }

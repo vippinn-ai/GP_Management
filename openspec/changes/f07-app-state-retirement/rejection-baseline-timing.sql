@@ -32,6 +32,8 @@ begin
     and event_type='reject_session' and entity_id=fixture.id and created_by=expected_actor::text) then
     raise exception 'Exact staging baseline fixture provenance unavailable';
   end if;
+  -- The installed staging body uses CRLF. Require byte identity after CRLF-to-LF conversion.
+  original_body := replace(original_body, E'\r\n', E'\n');
   if md5(original_body) is distinct from 'fe7f0231dfa0f6a9a4a8b2753732b3bb' then
     raise exception 'Installed staging body differs from instrumented source; investigate before timing';
   end if;
