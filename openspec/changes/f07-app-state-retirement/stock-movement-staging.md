@@ -36,3 +36,29 @@ The staging Worker served `index-qDf2hCOy.js`, SHA-256 `29d1b06238685427cd9b8b22
 The existing archive UI then removed the zero-stock item from both operators' active catalogs. A post-archive SQL read confirmed the item inactive at ₹20, stock zero, nine movement audits, six complete normalized receipts, and zero rollback probe rows. Archive moved snapshot v784 → v785 (MD5 `2b6fd58803aaced8b097cdb50bde8e7a`).
 
 After the checkout-race owner released the accounts, the QA Admin and Receptionist were deactivated. A direct read of both run-specific profiles confirmed `active=false`. The generated credential file was removed and its absence verified.
+
+## Concurrent checkout and manual stock movement
+
+Two independently signed-in staging users called the actual HTTP RPCs against separate items and tabs in the dedicated test organization `f07-stock-race-f07stock1127b`. The receptionist submitted checkout. The administrator submitted the manual movement. Each tab had one line captured at ₹12, one unit reserved and ten units physically on hand.
+
+A separate PostgreSQL connection published a start signal in the test organization's profile, then locked only the target item's row. The clients waited for that signal. The coordinator released the row after `pg_blocking_pids` showed both RPC backends in the expected order. These deliberately contended runs verify serialization. The candidate UI timing table above measures normal click latency.
+
+| First command | PostgreSQL wait chain on Nov 27 (UTC) | Committed effects and replay |
+|---|---|---|
+| Checkout | 11:30:55.424 checkout PID 1583164 waited on coordinator 1583177. At 11:30:56.925 movement PID 1583170 waited on checkout PID 1583164. | Sale deducted 1. Restock applied +4 to 9. Final stock 13. Identical restock replay returned its original event `event-aa3566b7-82d0-4b9b-af5f-3a388d0e2d3a`. |
+| Manual deduction | 11:31:06.973 movement PID 1583174 waited on coordinator 1583179. At 11:31:08.549 checkout PID 1583176 waited on movement PID 1583174. | Deduct applied −2 to 10, then sale deducted 1 from 8. Final stock 7. Identical deduction replay returned its original event `event-0d71fab6-7dc6-442a-b82e-a37486287b81`. |
+
+An independent SQL read found one issued ₹12 bill, one ₹12 cash payment, one captured ₹12 line, one sale movement, one manual movement, one matching manual audit and one committed receipt and event per command in each trial. Both catalog revisions were 0 and both item row versions were 2. The movement and audit actors matched the test administrator. The checkout actors matched the separate receptionist. The pre-race archive read and post-race read both returned snapshot v785, MD5 `2b6fd58803aaced8b097cdb50bde8e7a`. Its last update at 11:26:35 UTC preceded both qualified races.
+
+**Fixture reconciliation.** A preliminary timing-based trial in `f07-stock-race-f07stock1127a` reached final stock 13, but the movement won despite the checkout request starting first. It produced no observed lock chain and was excluded from acceptance. Deleting the test organization triggered a report dirty-date insert referencing the removed parent. The transaction rolled back. Managed PostgreSQL denied a proposed session-local cleanup override. Both test organizations were deactivated and all four test memberships were deleted. Independent postflight found zero active test organizations, zero memberships, zero race bills or command events in the lounge organization and normal trigger mode. No shared reporting triggers were changed.
+
+| Retained staging records per inactive test organization | Preliminary `1127a` | Qualified `1127b` |
+|---|---:|---:|
+| Items, tabs, tab lines (each) | 2 | 2 |
+| Bills, bill lines, payments (each) | 1 | 2 |
+| Stock movements, audits, operational events (each) | 2 | 4 |
+| Operational and financial command receipts (each) | 1 | 2 |
+| Activity events | 4 | 8 |
+| Analytics and inventory-report dirty-date entries (each) | 1 | 1 |
+
+**Reproduction.** The [SQL generator](../../../scripts/prepare-f07-stock-checkout-race-staging.mjs) takes the staging project ref, phase, unique run ID, staging test admin UUID and cashier UUID. Run the generated `seed` SQL on staging. Start the [authenticated runner](../../../scripts/verify-f07-stock-checkout-race-staging.mjs) once per order with the private staging env directory, same run ID and `sale-first` or `stock-first`. Wait for both local `.ready` documents, then execute each matching generated SQL phase. Use `verify` to reconcile committed rows and `retire` to deactivate the isolated organization and remove its two memberships.

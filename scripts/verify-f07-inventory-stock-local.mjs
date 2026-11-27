@@ -54,7 +54,9 @@ export async function verifyManualStockMovement({admin,operator,observer,actor,s
   await mustFail(run(movement("manual-dupe-move","adjustment",1,{stock_movement_id:first.payload.stock_movement_id})),"movement_id_conflict");
   await mustFail(run(movement("manual-dupe-audit","adjustment",1,{audit_log_id:first.payload.audit_log_id})),"audit_id_conflict");
   await mustFail(run(movement("manual-negative","adjustment",31)),"inventory_stock_insufficient");
-  await mustFail(run({...first,mutation_id:"old-tab-command",entity_id:"nonexistent"}),"inventory_item_inactive");
+  await mustFail(run({...first,mutation_id:"manual-missing",entity_id:"nonexistent"}),"inventory_item_inactive");
+  const olderKey=(await admin.query("select metadata->>'mutation_id' as id from operational_events where metadata->>'mutation_kind'='commitAdminDataChange' limit 1")).rows[0].id;
+  await mustFail(run({...first,mutation_id:olderKey}),"mutation_identity_mismatch");
   assert.equal((await state()).seq,1);
   const deduct=await run(movement("manual-deduct","adjustment",3));
   assert.deepEqual([deduct.stock_before,deduct.stock_after],[30,27]);
@@ -86,13 +88,12 @@ export async function verifyManualStockMovement({admin,operator,observer,actor,s
   const once=movement("manual-duplicate","restock",1);
   await operator.query("begin");
   const winning=await run(once);
+  await observer.query("select set_config('request.jwt.claim.sub',$1,false)",[actor]);
   const replay=run(once,observer);
-  // This actor has a different ID. Same key cannot claim the first actor's receipt.
-  const denied=mustFail(replay,"mutation_identity_mismatch");
   await waitForBlock(observer);
   await operator.query("commit");
-  await denied;
-  assert.deepEqual(await run(once),{...winning,idempotent:true});
+  assert.deepEqual(await replay,{...winning,idempotent:true});
+  await observer.query("select set_config('request.jwt.claim.sub',$1,false)",[secondActor]);
   await operator.query("begin");
   await run(movement("manual-concurrent-a","restock",2));
   const other=run(movement("manual-concurrent-b","adjustment",3),observer);
