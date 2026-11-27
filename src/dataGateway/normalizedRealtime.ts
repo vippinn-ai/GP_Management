@@ -201,15 +201,21 @@ export async function loadNormalizedRealtimeOverlay(
   const refreshedSlices: string[] = [];
   const appData: Partial<AppData> = {};
 
-  if (_flags.normalizedCatalogEdit && event.event_type === "inventory_item_edited" && event.entity_type === "inventory_item") {
-    const [items, audits, categories] = await Promise.all([
+  const stockEvent = _flags.normalizedStockMovement && event.event_type === "inventory_stock_movement_recorded";
+  if (event.entity_type === "inventory_item" && (stockEvent ||
+      (_flags.normalizedCatalogEdit && event.event_type === "inventory_item_edited"))) {
+    const [items, audits, categories, movements] = await Promise.all([
       loadNormalizedInventoryItemsByIds(event.organization_id, [event.entity_id], client),
       loadNormalizedAuditLogsByIds(event.organization_id, plan.auditLogIds, client),
       changedRowIds(getOperationalEventChangedRows(event), "inventory_categories").length
-        ? loadInventoryCategoryNames(event.organization_id, client) : undefined
+        ? loadInventoryCategoryNames(event.organization_id, client) : undefined,
+      stockEvent ? loadNormalizedStockMovementsByIds(event.organization_id, plan.stockMovementIds, client) : []
     ]);
     if (items.length !== 1 || audits.length !== 1) throw new Error("Unable to refresh the edited inventory item.");
-    return { appData: { auditLogs: audits, ...(categories ? { inventoryCategories: categories } : {}) }, editedCatalogItem: items[0], refreshedSlices: ["catalog", "audit_logs"],
+    if (stockEvent && (movements.length !== 1 || movements[0].itemId !== event.entity_id)) {
+      throw new Error("Unable to refresh the recorded stock movement.");
+    }
+    return { appData: { auditLogs: audits, ...(stockEvent ? { stockMovements: movements } : {}), ...(categories ? { inventoryCategories: categories } : {}) }, editedCatalogItem: items[0], refreshedSlices: stockEvent ? ["catalog", "audit_logs", "stock_movements"] : ["catalog", "audit_logs"],
       sourceMutationId, requiresFullRefresh: false };
   }
 

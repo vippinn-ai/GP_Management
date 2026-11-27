@@ -1,13 +1,14 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { getSupabaseClient } from "../backend";
-import type { CatalogItemEditPayload, OperationalMutation, OperationalMutationKind } from "../operationalSync";
-import { loadNormalizedLiveDataByIds, loadNormalizedAuditLogsByIds, loadNormalizedInventoryItemsByIds } from "./normalizedReads";
+import type { CatalogItemEditPayload, InventoryStockMovementPayload, OperationalMutation, OperationalMutationKind } from "../operationalSync";
+import { loadNormalizedLiveDataByIds, loadNormalizedAuditLogsByIds, loadNormalizedInventoryItemsByIds, loadNormalizedStockMovementsByIds } from "./normalizedReads";
 import { resolveNormalizedOrganizationId } from "./normalizedOrganization";
 import type { OperationalRpcCommitResult } from "./types";
 
 const OPERATIONAL_RPC_TIMEOUT_MS = 15_000;
 
 export const OPERATIONAL_RPC_FUNCTION_NAMES: Record<OperationalMutationKind, string> = Object.freeze({
+  recordInventoryStockMovement: "commit_inventory_stock_movement",
   editInventoryItem: "commit_inventory_item_edit",
   startSession: "start_session",
   pauseSession: "pause_session",
@@ -237,10 +238,12 @@ export async function invokeOperationalMutationRpc(
   const session = toRecord(source.session);
   const rejectedEntity = tabRejection ? toRecord(source.tab) : session;
   const catalogEdit = mutation.kind === "editInventoryItem";
-  const payload = canonicalHop || rejection || catalogEdit ? {
+  const stockCommand = mutation.kind === "recordInventoryStockMovement";
+  const inventoryCommand = catalogEdit || stockCommand;
+  const payload = canonicalHop || rejection || inventoryCommand ? {
     organization_id: organizationId, mutation_id: mutation.id, mutation_kind: mutation.kind,
     entity_type: mutation.entityType, entity_id: mutation.entityId,
-    payload: catalogEdit ? mutation.payload : rejection
+    payload: inventoryCommand ? mutation.payload : rejection
       ? { reason: rejectedEntity.closeReason, audit_log_id: auditId, expected_revision: mutation.rejectionRevision }
       : { effective_ended_at: session.endedAt, audit_log_id: auditId, expected_revision: mutation.hopRevision }
   } : buildOperationalRpcPayload(mutation, organizationId);
@@ -269,25 +272,42 @@ export async function invokeOperationalMutationRpc(
     organizationId,
     rpcName
   });
-  if (catalogEdit) {
+  if (inventoryCommand) {
     const row = toRecord(result.data);
-    const edit = mutation.payload as CatalogItemEditPayload;
+    const edit = mutation.payload as CatalogItemEditPayload | InventoryStockMovementPayload;
+    const movement = stockCommand ? mutation.payload as InventoryStockMovementPayload : undefined;
     if (row.mutation_id !== mutation.id || row.entity_id !== mutation.entityId ||
         row.entity_type !== "inventory_item" || row.organization_id !== organizationId || !mapped.eventId) {
       throw new Error("The inventory edit response could not be verified. Retry in Live actions.");
     }
-    const [items, audits] = await Promise.all([
+    const [items, audits, movements] = await Promise.all([
       loadNormalizedInventoryItemsByIds(organizationId, [mutation.entityId], client),
-      loadNormalizedAuditLogsByIds(organizationId, [edit.audit_log_id], client)
+      loadNormalizedAuditLogsByIds(organizationId, [edit.audit_log_id], client),
+      movement ? loadNormalizedStockMovementsByIds(organizationId, [movement.stock_movement_id], client) : []
     ]);
     if (items.length !== 1 || items[0].id !== mutation.entityId || audits.length !== 1 ||
         audits[0].id !== edit.audit_log_id || audits[0].userId !== mutation.userId ||
         audits[0].entityId !== mutation.entityId || audits[0].entityType !== "inventory_item" ||
-        audits[0].action !== "inventory_updated") {
+        audits[0].action !== (movement ? "stock_movement" : "inventory_updated")) {
       throw new Error("The inventory edit records could not be verified. Retry in Live actions.");
     }
+    const committedVersion = toOptionalNumber(row.catalog_row_version);
+    const before = toOptionalNumber(row.stock_before);
+    const after = toOptionalNumber(row.stock_after);
+    const signedQuantity = movement?.movement_type === "adjustment" ? -movement.quantity : movement?.quantity;
+    if (movement && (before === undefined || after === undefined ||
+        Math.round(after * 1000) - Math.round(before * 1000) !== signedQuantity! * 1000 ||
+        row.mutation_kind !== mutation.kind || committedVersion === undefined ||
+        items[0].catalogRowVersion === undefined || items[0].catalogRowVersion < committedVersion ||
+        (items[0].catalogRowVersion === committedVersion && items[0].stockQty !== after) ||
+        movements.length !== 1 || movements[0].id !== movement.stock_movement_id ||
+        movements[0].itemId !== mutation.entityId || movements[0].userId !== mutation.userId ||
+        movements[0].type !== movement.movement_type || movements[0].reason !== movement.reason ||
+        movements[0].quantity !== signedQuantity)) {
+      throw new Error("The stock movement could not be verified. Retry in Live actions.");
+    }
     mapped.editedCatalogItem = items[0];
-    mapped.canonicalChange = { auditLogs: audits };
+    mapped.canonicalChange = { auditLogs: audits, ...(movement ? { stockMovements: movements } : {}) };
   }
   if (canonicalHop || rejection) {
     const row = toRecord(result.data);

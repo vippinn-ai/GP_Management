@@ -21,7 +21,7 @@ import type {
 
 export interface OperationalRpcCommitResult {
   editedCatalogItem?: InventoryItem;
-  canonicalChange?: Partial<Pick<AppData, "sessions" | "sessionPauseLogs" | "customerTabs" | "auditLogs">>;
+  canonicalChange?: Partial<Pick<AppData, "sessions" | "sessionPauseLogs" | "customerTabs" | "auditLogs" | "stockMovements">>;
   mutationId: string;
   rpcName: string;
   organizationId: string;

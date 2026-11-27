@@ -110,6 +110,27 @@ describe("InventoryPanel", () => {
     expect(dialog.getByRole("button", { name: "Update Item" })).toBeEnabled();
   });
 
+  it("restocks cigarette packs in base units, deducts singles, and blocks repeat clicks while saving", () => {
+    const props = panelProps();
+    const item = { ...props.itemForm, id: "cigarettes", name: "Test pack", active: true,
+      cigarettePack: { size: 10, packPrice: 55 } };
+    const movementProps = { ...props, inventoryItems: [item],
+      inventoryAction: { itemId: item.id, quantity: 3, reason: "Inventory count" } };
+    const { rerender } = render(<InventoryPanel {...movementProps} />);
+    expect(screen.getByText("Restock adds 30 individual cigarettes. Deduct removes 3 individual cigarettes.")).toBeVisible();
+    const restock = screen.getByRole("button", { name: "Restock" });
+    const deduct = screen.getByRole("button", { name: "Deduct / Adjust" });
+    fireEvent.click(restock);
+    fireEvent.click(deduct);
+    expect(props.onRecordStockMovement).toHaveBeenNthCalledWith(1, "restock", 30);
+    expect(props.onRecordStockMovement).toHaveBeenNthCalledWith(2, "adjustment");
+    rerender(<InventoryPanel {...movementProps} stockMovementSaving />);
+    expect(restock).toBeDisabled();
+    expect(deduct).toBeDisabled();
+    rerender(<InventoryPanel {...movementProps} stockMovementError="Insufficient stock." />);
+    expect(screen.getByRole("alert")).toHaveTextContent("Insufficient stock.");
+  });
+
   it("fails closed and retries without rendering cached stock totals or rows", () => {
     const onRefresh = vi.fn();
     render(<InventoryPanel {...panelProps(onRefresh)} />);

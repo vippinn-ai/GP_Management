@@ -25,6 +25,7 @@ export const PENDING_OPERATION_STORAGE_KEY = "game-parlour-management-system/pen
 
 export type OperationalMutationKind =
   | "editInventoryItem"
+  | "recordInventoryStockMovement"
   | "startSession"
   | "pauseSession"
   | "resumeSession"
@@ -264,6 +265,15 @@ interface SaveLiveCustomerTabDetailsPayload {
   auditLog?: AuditLog;
 }
 
+export interface InventoryStockMovementPayload {
+  movement_type: "restock" | "adjustment";
+  quantity: number;
+  reason: string;
+  stock_movement_id: string;
+  audit_log_id: string;
+  expected_catalog_revision: number;
+}
+
 export interface CatalogItemEditPayload {
   expected_revision: number;
   audit_log_id: string;
@@ -273,6 +283,7 @@ export interface CatalogItemEditPayload {
 }
 
 export type OperationalMutationPayload =
+  | InventoryStockMovementPayload
   | CatalogItemEditPayload
   | StartSessionPayload
   | PauseSessionPayload
@@ -387,7 +398,7 @@ export function reconcileOperationalServerIdentity(
 }
 
 export function hasPinnedOperationalCommand(mutation: OperationalMutation): boolean {
-  return mutation.kind === "editInventoryItem" || (mutation.kind === "hopSession" && Boolean(mutation.hopRevision)) ||
+  return mutation.kind === "recordInventoryStockMovement" || mutation.kind === "editInventoryItem" || (mutation.kind === "hopSession" && Boolean(mutation.hopRevision)) ||
     ((mutation.kind === "rejectSession" || mutation.kind === "rejectCustomerTab") && Boolean(mutation.rejectionRevision));
 }
 
@@ -582,6 +593,7 @@ function getSessionPayload(mutation: OperationalMutation): StartSessionPayload {
 
 export function validateOperationalMutation(appData: AppData, mutation: OperationalMutation): OperationalValidationResult {
   switch (mutation.kind) {
+    case "recordInventoryStockMovement":
     case "editInventoryItem":
       return { ok: true }; // Server verifies the captured revision before applying a non-optimistic edit.
     case "startSession": {

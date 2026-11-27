@@ -84,6 +84,18 @@ describe("normalized game floor recovery", () => {
     dispose();
   });
 
+  it("repairs movement history and invalidates stock reports for a write missed during startup", async () => {
+    const gateway = createNormalizedRemoteDataGateway({ ...flags, normalizedCatalogEdit: true, normalizedStockMovement: true });
+    await gateway.loadAppDataSnapshot();
+    reads.missedCatalog.mockResolvedValue([{ id: "item-1", category: "Drinks", catalogRowVersion: 2 }]);
+    const changed = vi.fn<(s: RemoteAppDataSnapshot) => void>();
+    const dispose = gateway.subscribeToAppData(changed);
+    transport().joined();
+    await vi.waitFor(() => expect(changed.mock.lastCall?.[0].refreshedSlices).toContain("stock_movements"));
+    expect(changed.mock.lastCall?.[0].appData.inventoryItems[0].catalogRowVersion).toBe(2);
+    dispose();
+  });
+
   it("resolves a failed non-floor event from authoritative bootstrap after re-subscription", async () => {
     const gateway = createNormalizedRemoteDataGateway(flags);
     await gateway.loadAppDataSnapshot();

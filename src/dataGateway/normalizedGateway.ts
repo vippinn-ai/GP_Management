@@ -531,6 +531,12 @@ export function createNormalizedRemoteDataGateway(_flags: BackendFeatureFlags): 
                 _flags.normalizedCatalogEdit ? loadMissedCatalogEdits(org, previous.appData.inventoryItems, client) : [],
                 _flags.normalizedCatalogEdit ? loadInventoryCategoryNames(org, client) : undefined
               ]);
+              // Snapshot stock history is read after the catalog. Repair both history
+              // slices when the first subscription finds intervening item writes.
+              const [movements, audits] = _flags.normalizedStockMovement && catalogEdits.length
+                ? await Promise.all([loadNormalizedBootstrapStockMovements(org, client),
+                    loadNormalizedAuditLogs(org, { limit: NORMALIZED_BOOTSTRAP_RECENT_AUDIT_LOGS }, client)])
+                : [undefined, undefined];
               const present = new Set(live.sessions.map((row) => row.id));
               const tabs = new Set(live.customerTabs.map((row) => row.id));
               const gone = await loadNormalizedLiveDataByIds(org, {
@@ -538,12 +544,13 @@ export function createNormalizedRemoteDataGateway(_flags: BackendFeatureFlags): 
                   (row.status !== "closed" || (row.closeDisposition === "hopped" && !row.closedBillId))).map((row) => row.id),
                 customerTabIds: previous.appData.customerTabs.filter((row) => row.status === "open" && !tabs.has(row.id)).map((row) => row.id)
               }, client);
-              const appData = mergeNormalizedAppDataOverlay(previous.appData, { ...live, ...(categories ? { inventoryCategories: categories } : {}) });
-              snapshot = { ...previous, appData: catalogEdits.reduce(
+              const appData = mergeNormalizedAppDataOverlay(previous.appData, { ...live, ...(movements ? { stockMovements: movements, auditLogs: audits } : {}), ...(categories ? { inventoryCategories: categories } : {}) });
+              snapshot = { ...previous, ...(movements ? { refreshedSlices: ["stock_movements", "audit_logs", "catalog"] } : {}), appData: catalogEdits.reduce(
                 (data, item) => mergeNormalizedAppDataOverlay(data, {}, item), mergeNormalizedAppDataOverlay(appData, gone)
               ) };
             } else {
               snapshot = await loadNormalizedBootstrapSnapshot();
+              if (_flags.normalizedStockMovement) snapshot = { ...snapshot, refreshedSlices: ["stock_movements"] };
             }
             joined = true;
             if (active) {

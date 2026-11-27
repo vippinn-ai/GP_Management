@@ -615,6 +615,10 @@ export default function App() {
   const [editItemForm, setEditItemForm] = useState<InventoryItem | null>(null);
   const [useCustomEditItemCategory, setUseCustomEditItemCategory] = useState(false);
   const [customEditItemCategory, setCustomEditItemCategory] = useState("");
+  const stockMovementSelectionRevisionRef = useRef<number | undefined>(undefined);
+  const stockMovementDraftIdRef = useRef<string | null>(null);
+  const [stockMovementSaving, setStockMovementSaving] = useState(false);
+  const [stockMovementError, setStockMovementError] = useState("");
   const [inventoryAction, setInventoryAction] = useState({
     itemId: "",
     quantity: 1,
@@ -903,6 +907,9 @@ export default function App() {
     setRemoteVersion(snapshot.version);
     if (snapshot.sourceEventId) {
       setLatestActivityEventId(snapshot.sourceEventId);
+    }
+    if (BACKEND_FEATURE_FLAGS.normalizedStockMovement && snapshot.refreshedSlices?.includes("stock_movements")) {
+      setInventoryReportRefreshSignal(previous => previous + 1);
     }
     if (snapshot.refreshedSlices?.includes("bills")) {
       setNormalizedBillRegisterRefreshSignal((previous) => previous + 1);
@@ -2463,6 +2470,11 @@ export default function App() {
               updatePendingOperationalMutations((previous) =>
                 previous.map((entry) => rewriteCustomerTabLineReference(entry, lineReconciliation))
               );
+            }
+            if (mutation.kind === "recordInventoryStockMovement" && stockMovementDraftIdRef.current === mutation.id) {
+              stockMovementDraftIdRef.current = null;
+              setInventoryAction({ itemId: "", quantity: 1, reason: "" });
+              setStockMovementError("");
             }
             syncedIds.add(mutation.id);
           } catch (error) {
@@ -6444,9 +6456,63 @@ export default function App() {
     }, () => closeEditInventoryModal());
   }
 
-  function recordStockMovement(type: StockMovementType, quantityOverride?: number) {
+  function changeInventoryAction(next: typeof inventoryAction) {
+    if (next.itemId !== inventoryAction.itemId) {
+      stockMovementSelectionRevisionRef.current = appData.inventoryItems.find((item) => item.id === next.itemId)?.catalogRevision;
+    }
+    stockMovementDraftIdRef.current = null;
+    setStockMovementError("");
+    setInventoryAction(next);
+  }
+
+  async function recordStockMovement(type: "restock" | "adjustment", quantityOverride?: number) {
+    if (!activeUser || !canEditInventory) return;
     const effectiveQty = quantityOverride ?? inventoryAction.quantity;
-    if (!activeUser || !canEditInventory || !inventoryAction.itemId || effectiveQty <= 0 || !inventoryAction.reason.trim()) {
+    const reason = inventoryAction.reason.trim();
+    if (!inventoryAction.itemId || !Number.isSafeInteger(effectiveQty) || effectiveQty <= 0 || !reason) {
+      setStockMovementError("Select an item, enter a positive whole quantity, and give a reason.");
+      return;
+    }
+    const itemId = inventoryAction.itemId;
+    const pending = pendingOperationalMutationsRef.current.find((entry) =>
+      entry.kind === "recordInventoryStockMovement" && entry.entityId === itemId
+    );
+    if (pending) {
+      setStockMovementError(pending.status === "conflict"
+        ? "Review and clear the stock movement conflict in Live actions, then select the item again."
+        : "A stock movement for this item is awaiting confirmation. Use Live actions to recover the original movement.");
+      return;
+    }
+    setStockMovementError("");
+    if (backendConfigured && BACKEND_FEATURE_FLAGS.normalizedStockMovement) {
+      const revision = stockMovementSelectionRevisionRef.current;
+      const item = appData.inventoryItems.find((entry) => entry.id === itemId);
+      if (revision === undefined || !item?.active || item.catalogRevision !== revision) {
+        setStockMovementError("The inventory item changed. Select it again to review the current units.");
+        return;
+      }
+      const mutation = createOperationalMutation("recordInventoryStockMovement", "Recording stock movement",
+        "inventory_item", itemId, {
+          movement_type: type,
+          quantity: effectiveQty,
+          reason,
+          stock_movement_id: createId("stock"),
+          audit_log_id: createId("audit"),
+          expected_catalog_revision: revision
+        }, { retryPolicy: "manual", optimistic: false, acknowledgementRequired: true });
+      if (!mutation) return;
+      stockMovementDraftIdRef.current = mutation.id;
+      setStockMovementSaving(true);
+      try {
+        const outcome = await commitCriticalOperationalChange(mutation, `record-stock:${itemId}`);
+        if (stockMovementDraftIdRef.current === mutation.id && outcome.status !== "synced") {
+          setStockMovementError(outcome.status === "conflict"
+            ? `${outcome.failureReason} Review the conflict in Live actions before recording another movement.`
+            : `${outcome.failureReason} Check Live actions to recover this movement.`);
+        }
+      } finally {
+        setStockMovementSaving(false);
+      }
       return;
     }
     void commitAppDataChange("Recording stock movement...", (draft) => {
@@ -6460,6 +6526,7 @@ export default function App() {
       }
       const signedQuantity = type === "restock" ? effectiveQty : -effectiveQty;
       if (item.stockQty + signedQuantity < 0) {
+        setStockMovementError("There is not enough stock for this deduction.");
         return false;
       }
       item.stockQty += signedQuantity;
@@ -7995,6 +8062,8 @@ export default function App() {
             useCustomEditItemCategory={useCustomEditItemCategory}
             customEditItemCategory={customEditItemCategory}
             inventoryAction={inventoryAction}
+            stockMovementSaving={stockMovementSaving}
+            stockMovementError={stockMovementError}
             inventoryItemSearch={inventoryItemSearch}
             inventoryArchiveView={inventoryArchiveView}
             activeInventoryCount={activeInventoryItems.length}
@@ -8034,7 +8103,7 @@ export default function App() {
             onCustomItemCategoryChange={setCustomItemCategory}
             onUseCustomEditItemCategoryChange={setUseCustomEditItemCategory}
             onCustomEditItemCategoryChange={setCustomEditItemCategory}
-            onInventoryActionChange={setInventoryAction}
+            onInventoryActionChange={changeInventoryAction}
             onInventoryItemSearchChange={setInventoryItemSearch}
             onInventoryArchiveViewChange={setInventoryArchiveView}
             onInventoryReportFilterChange={setInventoryReportFilter}

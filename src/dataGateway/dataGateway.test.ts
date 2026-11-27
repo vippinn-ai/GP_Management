@@ -338,6 +338,7 @@ describe("data gateway feature flags", () => {
       normalizedGameHop: false,
       normalizedSessionRejection: false,
       normalizedCatalogEdit: false,
+      normalizedStockMovement: false,
       normalizedTabRejection: false,
       financialRpcV2: false,
       activityFeed: false

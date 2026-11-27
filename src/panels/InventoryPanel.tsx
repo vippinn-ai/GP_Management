@@ -1,4 +1,4 @@
-import { type FormEvent, useEffect, useState } from "react";
+import { type FormEvent, useEffect, useMemo, useState } from "react";
 import type {
   InventoryItem,
   InventoryReportFilterState,
@@ -168,6 +168,8 @@ export function InventoryPanel(props: {
   useCustomEditItemCategory: boolean;
   customEditItemCategory: string;
   inventoryAction: InventoryAction;
+  stockMovementSaving?: boolean;
+  stockMovementError?: string;
   inventoryItemSearch: string;
   inventoryArchiveView: InventoryArchiveView;
   activeInventoryCount: number;
@@ -216,7 +218,7 @@ export function InventoryPanel(props: {
   onCloseArchiveInventoryModal: () => void;
   onArchiveInventoryItem: (event: FormEvent<HTMLFormElement>) => void;
   onRestoreInventoryItem: (itemId: string) => void;
-  onRecordStockMovement: (type: StockMovementType, quantityOverride?: number) => void;
+  onRecordStockMovement: (type: "restock" | "adjustment", quantityOverride?: number) => void;
 }) {
   const {
     itemForm, editItemForm, useCustomItemCategory, customItemCategory,
@@ -231,6 +233,9 @@ export function InventoryPanel(props: {
   const isItemFormCigarette = itemForm.category === "Cigarettes";
   const isEditItemFormCigarette = editItemForm?.category === "Cigarettes";
   const isArchivedView = inventoryArchiveView === "archived";
+  const recentMovements = useMemo(() => [...props.stockMovements].sort((left, right) =>
+    Date.parse(right.createdAt) - Date.parse(left.createdAt) || right.id.localeCompare(left.id)
+  ).slice(0, 10), [props.stockMovements]);
   const activeMovementItems = props.inventoryItems.filter((item) => item.active);
   const comboSellableOptions = props.sellableOptions;
   const archiveDraftItem = props.inventoryArchiveDraft
@@ -1014,7 +1019,8 @@ export function InventoryPanel(props: {
                 const isCigarette = !!selectedMovementItem?.cigarettePack;
                 const packSize = selectedMovementItem?.cigarettePack?.size ?? 1;
                 return (
-                  <div className="form-grid">
+                  <fieldset className="form-grid" disabled={props.stockMovementSaving} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
+                    {props.stockMovementError && <div className="warning-banner field-span-full" role="alert">{props.stockMovementError}</div>}
                     <label>
                       <span>Item</span>
                       <select value={inventoryAction.itemId} onChange={(event) => props.onInventoryActionChange({ ...inventoryAction, itemId: event.target.value })}>
@@ -1028,7 +1034,7 @@ export function InventoryPanel(props: {
                     </label>
                     {isCigarette && (
                       <div className="muted field-span-full" style={{ fontSize: "0.85em" }}>
-                        = {inventoryAction.quantity * packSize} individual cigarettes will be added to stock
+                        Restock adds {inventoryAction.quantity * packSize} individual cigarettes. Deduct removes {inventoryAction.quantity} individual cigarettes.
                       </div>
                     )}
                     <label className="field-span-full">
@@ -1039,7 +1045,7 @@ export function InventoryPanel(props: {
                       <button className="primary-button" type="button" onClick={() => props.onRecordStockMovement("restock", isCigarette ? inventoryAction.quantity * packSize : undefined)}>Restock</button>
                       <button className="secondary-button" type="button" onClick={() => props.onRecordStockMovement("adjustment")}>Deduct / Adjust</button>
                     </div>
-                  </div>
+                  </fieldset>
                 );
               })()}
             </div>
@@ -1050,7 +1056,7 @@ export function InventoryPanel(props: {
               <p>Latest stock deductions, sales, and manual corrections.</p>
             </div>
             <div className="activity-list">
-              {props.stockMovements.slice(0, 10).map((movement) => (
+              {recentMovements.map((movement) => (
                 <div key={movement.id} className="activity-row">
                   <strong>{props.inventoryItems.find((item) => item.id === movement.itemId)?.name || "Item"}</strong>
                   <span className="muted">{movement.type} · {movement.quantity} · {movement.reason}</span>
