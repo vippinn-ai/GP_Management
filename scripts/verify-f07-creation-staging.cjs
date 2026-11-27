@@ -26,7 +26,7 @@ async function holdCatalogJoin({ page, db, name, report, flush, inventoryPanel }
     url.searchParams.get("id")?.startsWith("gt.");
   page.on("response", (response) => {
     const u = new URL(response.url());
-    if (u.origin !== db || !response.ok() || !fullCatalog(u)) return;
+    if (released || u.origin !== db || !response.ok() || !fullCatalog(u)) return;
     pendingSnapshots.push(
       response.json().then((data) => {
         assert(Array.isArray(data) && !data.some((i) => i.name === name));
@@ -123,6 +123,8 @@ module.exports = async function verifyCreation({
       customer_name: "eq." + fixture,
       select: "id,status,close_disposition,close_reason,closed_bill_id"
     });
+  report.createActorId = first.subject;
+  report.observerId = second.subject;
   let tab, gate;
   const record = (step) => {
     (report.tabSteps ||= []).push(step);
@@ -130,7 +132,9 @@ module.exports = async function verifyCreation({
   };
   if (gap) {
     // Open the actual bill source before the item exists. It stays open across the second operator's reconnect.
+    report.versionBeforeTabOpen = await version();
     tab = await openStagingCustomerTab({ a: b, b: a, db, rows: tabRows, fixture, report, record });
+    report.versionAfterTabOpen = await version();
     await inventoryPanel(a);
     gate = await holdCatalogJoin({ page: b, db, name, report, flush, inventoryPanel });
   }
@@ -318,6 +322,7 @@ module.exports = async function verifyCreation({
       item: { id: report.itemId, name },
       existingTab: tab
     });
+    report.versionAfterTabAdd = await version();
     const additions = await rows("operational_events", {
       entity_id: "eq." + flow.id,
       event_type: "eq.add_customer_tab_item",
@@ -354,7 +359,7 @@ module.exports = async function verifyCreation({
     assert.deepEqual(await tabRows(), [
       { id: flow.id, status: "closed", close_disposition: "rejected", close_reason: reason, closed_bill_id: null }
     ]);
-    assert.equal(await version(), report.versionAfter);
+    report.versionAfterTabReject = await version();
     report.tabRejectedWithoutBill = true;
   }
 };

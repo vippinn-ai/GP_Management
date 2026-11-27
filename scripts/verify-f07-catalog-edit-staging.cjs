@@ -27,7 +27,8 @@ async function main() {
     "availability-denial"
   ].includes(phase);
   assert(
-    creationPhase ||
+    phase === "creation-cleanup" ||
+      creationPhase ||
       availabilityPhase ||
       stockPhase ||
       ["create", "baseline", "candidate", "recovery", "collision", "restore", "archive"].includes(phase)
@@ -167,6 +168,24 @@ async function main() {
           (availabilityPhase ? ",archived_at,archived_by_user_id,archive_reason" : "")
       });
     const version = async () => (await read("app_state", { id: "eq.primary", select: "version" }))[0].version;
+    if (phase === "creation-cleanup") {
+      await require("./cleanup-f07-creation-staging.cjs")({
+        run,
+        dir,
+        db,
+        org,
+        a,
+        first,
+        report,
+        read,
+        version,
+        flush
+      });
+      report.result = "passed";
+      flush();
+      console.log(JSON.stringify(report));
+      return;
+    }
     const before = await byName();
     let owner;
     if (phase === "create" || creationPhase) {

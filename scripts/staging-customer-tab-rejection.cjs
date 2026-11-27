@@ -71,7 +71,10 @@ async function prepareCustomerTab({ a, b, db, read, rows, fixture, report, recor
     assert.equal(current.length, 1);
     assert.equal(current[0].id, id);
     assert.equal(current[0].status, "open");
-    await chip(a).click();
+    if (!(await chip(a).evaluate((el) => el.classList.contains("is-active")))) {
+      await chip(a).evaluate((el) => el.click());
+    }
+    assert(await chip(a).evaluate((el) => el.classList.contains("is-active")));
   }
   const addEndpoint = db + "/rest/v1/rpc/add_customer_tab_item";
   let addedLineId;
