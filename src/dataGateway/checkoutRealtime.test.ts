@@ -5,6 +5,7 @@ function checkoutPlan(changedRows: Record<string, unknown>, eventType = "financi
   return getNormalizedRealtimeRefreshPlan({
     organization_id: "venue",
     id: "event",
+    created_at: "2026-11-27T09:00:00Z",
     event_type: eventType,
     entity_type: "session",
     entity_id: "game",
