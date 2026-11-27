@@ -175,6 +175,8 @@ export function InventoryPanel(props: {
   activeInventoryCount: number;
   archivedInventoryCount: number;
   inventoryArchiveDraft: InventoryArchiveDraft | null;
+  availabilityError?: { itemId: string; message: string } | null;
+  availabilitySavingIds?: string[];
   inventoryReport: InventoryReportModel;
   inventoryReportFilter: InventoryReportFilterState;
   inventoryReportFromDate: string;
@@ -217,7 +219,7 @@ export function InventoryPanel(props: {
   onBeginArchiveInventoryItem: (item: InventoryItem) => void;
   onCloseArchiveInventoryModal: () => void;
   onArchiveInventoryItem: (event: FormEvent<HTMLFormElement>) => void;
-  onRestoreInventoryItem: (itemId: string) => void;
+  onRestoreInventoryItem: (item: InventoryItem) => void;
   onRecordStockMovement: (type: "restock" | "adjustment", quantityOverride?: number) => void;
 }) {
   const {
@@ -831,6 +833,9 @@ export function InventoryPanel(props: {
               <h3>{isArchivedView ? "Archived Items" : "Active Items"}</h3>
               <p>{canEditInventory ? "Review stock position, barcode setup, and lifecycle actions." : "Review stock position, barcode setup, and alert status."}</p>
             </div>
+            {props.availabilityError && props.availabilityError.itemId !== archiveDraftItem?.id && (
+              <div className="warning-banner" role="alert">{props.availabilityError.message}</div>
+            )}
             <div className="segmented-control inventory-archive-tabs" role="tablist" aria-label="Inventory item status">
               <button
                 type="button"
@@ -911,13 +916,13 @@ export function InventoryPanel(props: {
                         {canEditInventory && (
                           <td>
                             {isArchivedView ? (
-                              <button className="secondary-button" type="button" onClick={() => props.onRestoreInventoryItem(item.id)}>
+                              <button className="secondary-button" type="button" disabled={props.availabilitySavingIds?.includes(item.id)} onClick={() => props.onRestoreInventoryItem(item)}>
                                 Restore
                               </button>
                             ) : (
                               <div className="button-row compact-actions">
                                 <button className="ghost-button" type="button" onClick={() => props.onBeginEditInventoryItem(item)}>Edit</button>
-                                <button className="ghost-button danger" type="button" onClick={() => props.onBeginArchiveInventoryItem(item)}>Archive</button>
+                                <button className="ghost-button danger" type="button" disabled={props.availabilitySavingIds?.includes(item.id)} onClick={() => props.onBeginArchiveInventoryItem(item)}>Archive</button>
                               </div>
                             )}
                           </td>
@@ -980,7 +985,7 @@ export function InventoryPanel(props: {
                     </div>
                     {canEditInventory && (
                       isArchivedView ? (
-                        <button className="secondary-button" type="button" onClick={() => props.onRestoreInventoryItem(item.id)}>
+                        <button className="secondary-button" type="button" disabled={props.availabilitySavingIds?.includes(item.id)} onClick={() => props.onRestoreInventoryItem(item)}>
                           Restore Item
                         </button>
                       ) : (
@@ -988,7 +993,7 @@ export function InventoryPanel(props: {
                           <button className="secondary-button" type="button" onClick={() => props.onBeginEditInventoryItem(item)}>
                             Edit Item
                           </button>
-                          <button className="ghost-button danger" type="button" onClick={() => props.onBeginArchiveInventoryItem(item)}>
+                          <button className="ghost-button danger" type="button" disabled={props.availabilitySavingIds?.includes(item.id)} onClick={() => props.onBeginArchiveInventoryItem(item)}>
                             Archive
                           </button>
                         </div>
@@ -1204,6 +1209,9 @@ export function InventoryPanel(props: {
       {archiveDraftItem && props.inventoryArchiveDraft && (
         <Modal title={`Archive Inventory Item - ${archiveDraftItem.name}`} onClose={props.onCloseArchiveInventoryModal}>
           <form className="form-grid" onSubmit={props.onArchiveInventoryItem}>
+            {props.availabilityError?.itemId === archiveDraftItem.id && (
+              <div className="field-span-full warning-banner" role="alert">{props.availabilityError.message}</div>
+            )}
             <div className="field-span-full warning-banner">
               {props.inventoryArchiveDraft.remainingStock > 0
                 ? `${archiveDraftItem.name} still has ${props.inventoryArchiveDraft.remainingStock} ${archiveDraftItem.unit || "unit"} in stock. Archiving will hide it from sales and stock alerts, but the stock quantity will be preserved.`
@@ -1212,6 +1220,7 @@ export function InventoryPanel(props: {
             <label className="field-span-full">
               <span>Archive Reason (optional)</span>
               <input
+                disabled={props.availabilitySavingIds?.includes(archiveDraftItem.id)}
                 value={props.inventoryArchiveDraft.reason}
                 onChange={(event) => props.onArchiveDraftReasonChange(event.target.value)}
                 placeholder="Not restocking, duplicate item, incorrect setup..."
@@ -1221,7 +1230,7 @@ export function InventoryPanel(props: {
               <button className="secondary-button" type="button" onClick={props.onCloseArchiveInventoryModal}>
                 Cancel
               </button>
-              <button className="ghost-button danger" type="submit">
+              <button className="ghost-button danger" type="submit" disabled={props.availabilitySavingIds?.includes(archiveDraftItem.id)}>
                 Archive Item
               </button>
             </div>

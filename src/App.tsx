@@ -246,6 +246,7 @@ const CRITICAL_OPERATION_ACK_TIMEOUT_MS = 20_000;
 
 interface InventoryArchiveDraft {
   itemId: string;
+  catalogRevision?: number;
   reason: string;
   remainingStock: number;
 }
@@ -518,6 +519,9 @@ export default function App() {
   const [customerProfileSort, setCustomerProfileSort] = useState<"last_visit" | "total_spend" | "visit_count">("last_visit");
   const [inventoryItemSearch, setInventoryItemSearch] = useState("");
   const [inventoryArchiveView, setInventoryArchiveView] = useState<InventoryArchiveView>("active");
+  const availabilityInFlightRef = useRef(new Set<string>());
+  const [availabilitySavingIds, setAvailabilitySavingIds] = useState<string[]>([]);
+  const [availabilityError, setAvailabilityError] = useState<{ itemId: string; message: string } | null>(null);
   const [inventoryArchiveDraft, setInventoryArchiveDraft] = useState<InventoryArchiveDraft | null>(null);
   const [activeInventoryPanelView, setActiveInventoryPanelView] = useState<InventoryPanelView>("catalog");
   const [inventoryReportSearch, setInventoryReportSearch] = useState("");
@@ -908,7 +912,8 @@ export default function App() {
     if (snapshot.sourceEventId) {
       setLatestActivityEventId(snapshot.sourceEventId);
     }
-    if (BACKEND_FEATURE_FLAGS.normalizedStockMovement && snapshot.refreshedSlices?.includes("stock_movements")) {
+    if ((BACKEND_FEATURE_FLAGS.normalizedStockMovement && snapshot.refreshedSlices?.includes("stock_movements")) ||
+        (BACKEND_FEATURE_FLAGS.normalizedCatalogEdit && snapshot.refreshedSlices?.includes("catalog"))) {
       setInventoryReportRefreshSignal(previous => previous + 1);
     }
     if (snapshot.refreshedSlices?.includes("bills")) {
@@ -2476,6 +2481,16 @@ export default function App() {
               setInventoryAction({ itemId: "", quantity: 1, reason: "" });
               setStockMovementError("");
             }
+            if (mutation.kind === "setInventoryItemAvailability") {
+              setAvailabilityError((error) => error?.itemId === mutation.entityId ? null : error);
+              const command = mutation.payload as { action: "archive" | "restore" };
+              if (command.action === "archive") {
+                setInventoryArchiveDraft((draft) => draft?.itemId === mutation.entityId ? null : draft);
+                if (reconciledData.inventoryItems.find((item) => item.id === mutation.entityId)?.active === false) {
+                  clearArchivedStockSelection(mutation.entityId);
+                }
+              }
+            }
             syncedIds.add(mutation.id);
           } catch (error) {
             const rejectedMutation: OperationalMutation = {
@@ -3251,12 +3266,8 @@ export default function App() {
     setCustomEditItemCategory(isKnownCategory ? "" : item.category);
   }
 
-  function getInventoryOpenUsage(itemId: string) {
-    return getInventoryItemOpenUsage(itemId, appData.sessions, appData.customerTabs);
-  }
-
-  function formatInventoryOpenUsageMessage(item: InventoryItem) {
-    const usage = getInventoryOpenUsage(item.id);
+  function formatInventoryOpenUsageMessage(item: InventoryItem, data: AppData) {
+    const usage = getInventoryItemOpenUsage(item.id, data.sessions, data.customerTabs, true);
     if (usage.totalQuantity <= 0) {
       return "";
     }
@@ -3269,77 +3280,99 @@ export default function App() {
     return `${item.name} is currently used in open work: ${preview}${remaining}. Remove or bill those lines before archiving.`;
   }
 
+  function clearArchivedStockSelection(itemId: string) {
+    setInventoryAction((selection) => selection.itemId === itemId
+      ? { itemId: "", quantity: 1, reason: "" }
+      : selection);
+  }
+
+  function availabilityIsPending(itemId: string) {
+    const pending = pendingOperationalMutationsRef.current.find((entry) =>
+      entry.kind === "setInventoryItemAvailability" && entry.entityId === itemId
+    );
+    if (!pending && !availabilityInFlightRef.current.has(itemId)) return false;
+    setAvailabilityError({ itemId, message: pending?.status === "conflict"
+      ? "Review and clear the availability conflict in Live actions, then reopen the latest item."
+      : "An availability change for this item is awaiting confirmation. Check Live actions to recover it." });
+    return true;
+  }
+
   function beginArchiveInventoryItem(item: InventoryItem) {
-    if (!activeUser || !canEditInventory) {
+    if (!activeUser || !canEditInventory || availabilityIsPending(item.id)) return;
+    const usageMessage = formatInventoryOpenUsageMessage(item, appDataRef.current);
+    if (!item.active || usageMessage) {
+      setAvailabilityError({ itemId: item.id, message: usageMessage || "This item is already archived." });
       return;
     }
-    if (!item.active) {
-      window.alert("This item is already archived.");
-      return;
+    setAvailabilityError(null);
+    setInventoryArchiveDraft({ itemId: item.id, catalogRevision: item.catalogRevision, reason: "", remainingStock: item.stockQty });
+  }
+
+  async function saveInventoryAvailability(
+    action: "archive" | "restore", itemId: string, revision: number | undefined, reason?: string
+  ) {
+    if (!activeUser || !canEditInventory || availabilityIsPending(itemId)) return;
+    setAvailabilityError(null);
+    availabilityInFlightRef.current.add(itemId);
+    setAvailabilitySavingIds([...availabilityInFlightRef.current]);
+    try {
+      if (backendConfigured && BACKEND_FEATURE_FLAGS.normalizedInventoryAvailability) {
+        if (revision === undefined) {
+          setAvailabilityError({ itemId, message: "Refresh inventory and reopen the item before changing its availability." });
+          return;
+        }
+        const mutation = createOperationalMutation("setInventoryItemAvailability",
+          action === "archive" ? "Archiving inventory item" : "Restoring inventory item", "inventory_item", itemId,
+          { action, expected_catalog_revision: revision, ...(reason ? { reason } : {}), audit_log_id: createId("audit") },
+          { retryPolicy: "manual", optimistic: false, acknowledgementRequired: true });
+        const outcome = await commitCriticalOperationalChange(mutation, `inventory-availability:${itemId}`);
+        if (outcome.status !== "synced") {
+          setAvailabilityError({ itemId, message: outcome.status === "conflict"
+            ? `${outcome.failureReason} Review the conflict in Live actions before changing availability again.`
+            : `${outcome.failureReason} Check Live actions to recover this change.` });
+        }
+        return;
+      }
+
+      const archiving = action === "archive";
+      await commitAppDataChange(archiving ? "Archiving inventory item..." : "Restoring inventory item...", (draft) => {
+        const item = draft.inventoryItems.find((entry) => entry.id === itemId);
+        if (!item || item.active !== archiving || item.catalogRevision !== revision) {
+          setAvailabilityError({ itemId, message: "Inventory changed. Reopen the latest item before changing availability." });
+          return false;
+        }
+        const usageMessage = archiving ? formatInventoryOpenUsageMessage(item, draft) : "";
+        if (usageMessage) {
+          setAvailabilityError({ itemId, message: usageMessage });
+          return false;
+        }
+        item.active = !archiving;
+        item.archivedAt = archiving ? new Date().toISOString() : undefined;
+        item.archivedByUserId = archiving ? activeUser.id : undefined;
+        item.archiveReason = archiving ? reason : undefined;
+        addAuditLog(draft, activeUser.id, archiving ? "inventory_archived" : "inventory_restored", "inventory_item", item.id,
+          archiving ? `Archived ${item.name}${reason ? `. Reason: ${reason}` : ""}.` : `Restored ${item.name}.`);
+      }, () => {
+        if (archiving) {
+          setInventoryArchiveDraft((draft) => draft?.itemId === itemId ? null : draft);
+          clearArchivedStockSelection(itemId);
+        }
+      });
+    } finally {
+      availabilityInFlightRef.current.delete(itemId);
+      setAvailabilitySavingIds([...availabilityInFlightRef.current]);
     }
-    const usageMessage = formatInventoryOpenUsageMessage(item);
-    if (usageMessage) {
-      window.alert(usageMessage);
-      return;
-    }
-    setInventoryArchiveDraft({
-      itemId: item.id,
-      reason: "",
-      remainingStock: item.stockQty
-    });
   }
 
   function archiveInventoryItem(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!activeUser || !canEditInventory || !inventoryArchiveDraft) {
-      return;
-    }
-    const archiveReason = inventoryArchiveDraft.reason.trim();
-    void commitAppDataChange("Archiving inventory item...", (draft) => {
-      const item = draft.inventoryItems.find((entry) => entry.id === inventoryArchiveDraft.itemId);
-      if (!item || !item.active) {
-        return false;
-      }
-      const usageMessage = formatInventoryOpenUsageMessage(item);
-      if (usageMessage) {
-        window.alert(usageMessage);
-        return false;
-      }
-      item.active = false;
-      item.archivedAt = new Date().toISOString();
-      item.archivedByUserId = activeUser.id;
-      item.archiveReason = archiveReason || undefined;
-      addAuditLog(
-        draft,
-        activeUser.id,
-        "inventory_archived",
-        "inventory_item",
-        item.id,
-        `Archived ${item.name}${archiveReason ? `. Reason: ${archiveReason}` : ""}.`
-      );
-    }, () => {
-      setInventoryArchiveDraft(null);
-      if (inventoryAction.itemId === inventoryArchiveDraft.itemId) {
-        setInventoryAction({ itemId: "", quantity: 1, reason: "" });
-      }
-    });
+    if (!inventoryArchiveDraft) return;
+    void saveInventoryAvailability("archive", inventoryArchiveDraft.itemId, inventoryArchiveDraft.catalogRevision,
+      inventoryArchiveDraft.reason.trim() || undefined);
   }
 
-  function restoreInventoryItem(itemId: string) {
-    if (!activeUser || !canEditInventory) {
-      return;
-    }
-    void commitAppDataChange("Restoring inventory item...", (draft) => {
-      const item = draft.inventoryItems.find((entry) => entry.id === itemId);
-      if (!item || item.active) {
-        return false;
-      }
-      item.active = true;
-      item.archivedAt = undefined;
-      item.archivedByUserId = undefined;
-      item.archiveReason = undefined;
-      addAuditLog(draft, activeUser.id, "inventory_restored", "inventory_item", item.id, `Restored ${item.name}.`);
-    });
+  function restoreInventoryItem(item: InventoryItem) {
+    void saveInventoryAvailability("restore", item.id, item.catalogRevision);
   }
 
   function getInventoryState(item: InventoryItem): InventoryState {
@@ -8069,6 +8102,8 @@ export default function App() {
             activeInventoryCount={activeInventoryItems.length}
             archivedInventoryCount={archivedInventoryItems.length}
             inventoryArchiveDraft={inventoryArchiveDraft}
+            availabilityError={availabilityError}
+            availabilitySavingIds={availabilitySavingIds}
             inventoryReport={getInventoryReportModel()}
             inventoryReportFilter={inventoryReportFilter}
             inventoryReportFromDate={inventoryReportFromDate}

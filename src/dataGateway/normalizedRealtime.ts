@@ -202,7 +202,8 @@ export async function loadNormalizedRealtimeOverlay(
   const appData: Partial<AppData> = {};
 
   const stockEvent = _flags.normalizedStockMovement && event.event_type === "inventory_stock_movement_recorded";
-  if (event.entity_type === "inventory_item" && (stockEvent ||
+  const availabilityEvent = event.event_type === "inventory_item_availability_changed" && _flags.normalizedCatalogEdit;
+  if (event.entity_type === "inventory_item" && (availabilityEvent || stockEvent ||
       (_flags.normalizedCatalogEdit && event.event_type === "inventory_item_edited"))) {
     const [items, audits, categories, movements] = await Promise.all([
       loadNormalizedInventoryItemsByIds(event.organization_id, [event.entity_id], client),

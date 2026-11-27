@@ -232,3 +232,7 @@ A rollback-only admin-context production test used a synthetic inventory item wi
 At 17:06:51 IST Cloudflare assigned 100% of production traffic to Worker `f730a5b6-ca8d-405d-bc03-b6a913163884`, replacing `89fac63e-0035-44ab-9c66-fd43ab4cc1cf`. The served HTML and entry matched the production candidate byte-for-byte. Enabled entry `index-DykEinyj.js` SHA-256 `d225be0ef7800d2408df19c43b81932eea2c31aa5ea1f7ecf27cf996bceb8a24`; compatible flag-off entry `index-HK4mlmz9.js` SHA-256 `47d9f97cf28ece62efbfe5fc62952ea9fb4f25d9887be3a7cbaca08bb8e7d10a`. Concurrent checkout and two-device stock propagation timings were verified in staging. Production tests measured only the server command.
 
 Vipin confirmed both lounge devices refreshed after activation, Stock Movement loaded on each, and Live actions showed Synced on both.
+
+### Inventory Archive and Restore · shared staging qualification
+
+Goal opened 27 November 2026. Scope, invariants and staging gates are recorded in [the Archive and Restore specification](inventory-availability.md). Baseline Worker a2b4386d-38fd-447f-8bfc-a7e709efc638. Two-operator baseline measurement and implementation started. Production rollout is a separate decision.

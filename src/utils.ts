@@ -127,10 +127,11 @@ export function getArchivedInventoryItems(inventoryItems: InventoryItem[]): Inve
 export function getInventoryItemOpenUsage(
   itemId: string,
   sessions: Session[],
-  customerTabs: CustomerTab[]
+  customerTabs: CustomerTab[],
+  includeUnbilledHops = false
 ) {
   const sessionMatches = sessions
-    .filter((session) => session.status !== "closed")
+    .filter((session) => session.status !== "closed" || (includeUnbilledHops && session.closeDisposition === "hopped" && !session.closedBillId))
     .map((session) => ({
       label: session.stationNameSnapshot,
       quantity: sumBy(

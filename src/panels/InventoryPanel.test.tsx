@@ -131,6 +131,29 @@ describe("InventoryPanel", () => {
     expect(screen.getByRole("alert")).toHaveTextContent("Insufficient stock.");
   });
 
+  it("keeps the archive reason visible on conflict and binds restore to the displayed revision", () => {
+    const props = panelProps();
+    const item = { ...props.itemForm, id: "tea", name: "Tea", price: 12, stockQty: 4,
+      unit: "piece", lowStockThreshold: 1, active: true, isReusable: false, catalogRevision: 7 };
+    const archiveProps = { ...props, inventoryItems: [item], filteredInventoryItems: [item],
+      inventoryArchiveDraft: { itemId: item.id, reason: "Season ended", remainingStock: item.stockQty } };
+    const { rerender } = render(<InventoryPanel {...archiveProps} availabilitySavingIds={[item.id]} />);
+    const dialog = within(screen.getByRole("dialog", { name: "Archive Inventory Item - Tea" }));
+    expect(dialog.getByRole("button", { name: "Archive Item" })).toBeDisabled();
+    expect(dialog.getByLabelText("Archive Reason (optional)")).toBeDisabled();
+    rerender(<InventoryPanel {...archiveProps} availabilityError={{ itemId: item.id, message: "In use by an open tab." }} />);
+    expect(dialog.getByRole("alert")).toHaveTextContent("In use by an open tab.");
+    expect(dialog.getByLabelText("Archive Reason (optional)")).toHaveValue("Season ended");
+    const archived = { ...item, active: false, catalogRevision: 8 };
+    const restoreProps = { ...props, inventoryArchiveView: "archived" as const,
+      inventoryItems: [archived], filteredInventoryItems: [archived] };
+    rerender(<InventoryPanel {...restoreProps} availabilitySavingIds={[item.id]} />);
+    expect(screen.getByRole("button", { name: "Restore" })).toBeDisabled();
+    rerender(<InventoryPanel {...restoreProps} />);
+    fireEvent.click(screen.getByRole("button", { name: "Restore" }));
+    expect(props.onRestoreInventoryItem).toHaveBeenCalledWith(archived);
+  });
+
   it("fails closed and retries without rendering cached stock totals or rows", () => {
     const onRefresh = vi.fn();
     render(<InventoryPanel {...panelProps(onRefresh)} />);

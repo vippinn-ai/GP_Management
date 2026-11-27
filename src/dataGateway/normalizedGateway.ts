@@ -536,10 +536,12 @@ export function createNormalizedRemoteDataGateway(_flags: BackendFeatureFlags): 
               ]);
               // Snapshot stock history is read after the catalog. Repair both history
               // slices when the first subscription finds intervening item writes.
-              const [movements, audits] = _flags.normalizedStockMovement && catalogEdits.length
-                ? await Promise.all([loadNormalizedBootstrapStockMovements(org, client),
-                    loadNormalizedAuditLogs(org, { limit: NORMALIZED_BOOTSTRAP_RECENT_AUDIT_LOGS }, client)])
-                : [undefined, undefined];
+              const catalogChanged = catalogEdits.length > 0;
+              const [movements, audits] = await Promise.all([
+                catalogChanged && _flags.normalizedStockMovement ? loadNormalizedBootstrapStockMovements(org, client) : undefined,
+                catalogChanged && _flags.normalizedCatalogEdit
+                  ? loadNormalizedAuditLogs(org, { limit: NORMALIZED_BOOTSTRAP_RECENT_AUDIT_LOGS }, client) : undefined
+              ]);
               const present = new Set(live.sessions.map((row) => row.id));
               const tabs = new Set(live.customerTabs.map((row) => row.id));
               const gone = await loadNormalizedLiveDataByIds(org, {
@@ -547,13 +549,13 @@ export function createNormalizedRemoteDataGateway(_flags: BackendFeatureFlags): 
                   (row.status !== "closed" || (row.closeDisposition === "hopped" && !row.closedBillId))).map((row) => row.id),
                 customerTabIds: previous.appData.customerTabs.filter((row) => row.status === "open" && !tabs.has(row.id)).map((row) => row.id)
               }, client);
-              const appData = mergeNormalizedAppDataOverlay(previous.appData, { ...live, ...(movements ? { stockMovements: movements, auditLogs: audits } : {}), ...(categories ? { inventoryCategories: categories } : {}) });
-              snapshot = { ...previous, ...(movements ? { refreshedSlices: ["stock_movements", "audit_logs", "catalog"] } : {}), appData: catalogEdits.reduce(
+              const appData = mergeNormalizedAppDataOverlay(previous.appData, { ...live, ...(movements ? { stockMovements: movements } : {}), ...(audits ? { auditLogs: audits } : {}), ...(categories ? { inventoryCategories: categories } : {}) });
+              snapshot = { ...previous, refreshedSlices: catalogChanged ? ["catalog", "audit_logs", ...(movements ? ["stock_movements"] : [])] : [], appData: catalogEdits.reduce(
                 (data, item) => mergeNormalizedAppDataOverlay(data, {}, item), mergeNormalizedAppDataOverlay(appData, gone)
               ) };
             } else {
               snapshot = await loadNormalizedBootstrapSnapshot();
-              if (_flags.normalizedStockMovement) snapshot = { ...snapshot, refreshedSlices: ["stock_movements"] };
+              if (_flags.normalizedCatalogEdit) snapshot = { ...snapshot, refreshedSlices: ["catalog", ...(_flags.normalizedStockMovement ? ["stock_movements"] : [])] };
             }
             joined = true;
             if (active) {

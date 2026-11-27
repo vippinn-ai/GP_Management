@@ -25,6 +25,7 @@ export const PENDING_OPERATION_STORAGE_KEY = "game-parlour-management-system/pen
 
 export type OperationalMutationKind =
   | "editInventoryItem"
+  | "setInventoryItemAvailability"
   | "recordInventoryStockMovement"
   | "startSession"
   | "pauseSession"
@@ -265,6 +266,13 @@ interface SaveLiveCustomerTabDetailsPayload {
   auditLog?: AuditLog;
 }
 
+export interface InventoryItemAvailabilityPayload {
+  action: "archive" | "restore";
+  expected_catalog_revision: number;
+  reason?: string;
+  audit_log_id: string;
+}
+
 export interface InventoryStockMovementPayload {
   movement_type: "restock" | "adjustment";
   quantity: number;
@@ -283,6 +291,7 @@ export interface CatalogItemEditPayload {
 }
 
 export type OperationalMutationPayload =
+  | InventoryItemAvailabilityPayload
   | InventoryStockMovementPayload
   | CatalogItemEditPayload
   | StartSessionPayload
@@ -398,7 +407,7 @@ export function reconcileOperationalServerIdentity(
 }
 
 export function hasPinnedOperationalCommand(mutation: OperationalMutation): boolean {
-  return mutation.kind === "recordInventoryStockMovement" || mutation.kind === "editInventoryItem" || (mutation.kind === "hopSession" && Boolean(mutation.hopRevision)) ||
+  return mutation.kind === "setInventoryItemAvailability" || mutation.kind === "recordInventoryStockMovement" || mutation.kind === "editInventoryItem" || (mutation.kind === "hopSession" && Boolean(mutation.hopRevision)) ||
     ((mutation.kind === "rejectSession" || mutation.kind === "rejectCustomerTab") && Boolean(mutation.rejectionRevision));
 }
 
@@ -593,6 +602,7 @@ function getSessionPayload(mutation: OperationalMutation): StartSessionPayload {
 
 export function validateOperationalMutation(appData: AppData, mutation: OperationalMutation): OperationalValidationResult {
   switch (mutation.kind) {
+    case "setInventoryItemAvailability":
     case "recordInventoryStockMovement":
     case "editInventoryItem":
       return { ok: true }; // Server verifies the captured revision before applying a non-optimistic edit.

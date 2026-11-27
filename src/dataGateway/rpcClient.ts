@@ -1,6 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { getSupabaseClient } from "../backend";
-import type { CatalogItemEditPayload, InventoryStockMovementPayload, OperationalMutation, OperationalMutationKind } from "../operationalSync";
+import type { CatalogItemEditPayload, InventoryItemAvailabilityPayload, InventoryStockMovementPayload, OperationalMutation, OperationalMutationKind } from "../operationalSync";
 import { loadNormalizedLiveDataByIds, loadNormalizedAuditLogsByIds, loadNormalizedInventoryItemsByIds, loadNormalizedStockMovementsByIds } from "./normalizedReads";
 import { resolveNormalizedOrganizationId } from "./normalizedOrganization";
 import type { OperationalRpcCommitResult } from "./types";
@@ -8,6 +8,7 @@ import type { OperationalRpcCommitResult } from "./types";
 const OPERATIONAL_RPC_TIMEOUT_MS = 15_000;
 
 export const OPERATIONAL_RPC_FUNCTION_NAMES: Record<OperationalMutationKind, string> = Object.freeze({
+  setInventoryItemAvailability: "commit_inventory_item_availability",
   recordInventoryStockMovement: "commit_inventory_stock_movement",
   editInventoryItem: "commit_inventory_item_edit",
   startSession: "start_session",
@@ -239,7 +240,8 @@ export async function invokeOperationalMutationRpc(
   const rejectedEntity = tabRejection ? toRecord(source.tab) : session;
   const catalogEdit = mutation.kind === "editInventoryItem";
   const stockCommand = mutation.kind === "recordInventoryStockMovement";
-  const inventoryCommand = catalogEdit || stockCommand;
+  const availability = mutation.kind === "setInventoryItemAvailability" ? mutation.payload as InventoryItemAvailabilityPayload : undefined;
+  const inventoryCommand = catalogEdit || stockCommand || Boolean(availability);
   const payload = canonicalHop || rejection || inventoryCommand ? {
     organization_id: organizationId, mutation_id: mutation.id, mutation_kind: mutation.kind,
     entity_type: mutation.entityType, entity_id: mutation.entityId,
@@ -274,7 +276,7 @@ export async function invokeOperationalMutationRpc(
   });
   if (inventoryCommand) {
     const row = toRecord(result.data);
-    const edit = mutation.payload as CatalogItemEditPayload | InventoryStockMovementPayload;
+    const edit = mutation.payload as CatalogItemEditPayload | InventoryStockMovementPayload | InventoryItemAvailabilityPayload;
     const movement = stockCommand ? mutation.payload as InventoryStockMovementPayload : undefined;
     if (row.mutation_id !== mutation.id || row.entity_id !== mutation.entityId ||
         row.entity_type !== "inventory_item" || row.organization_id !== organizationId || !mapped.eventId) {
@@ -285,13 +287,28 @@ export async function invokeOperationalMutationRpc(
       loadNormalizedAuditLogsByIds(organizationId, [edit.audit_log_id], client),
       movement ? loadNormalizedStockMovementsByIds(organizationId, [movement.stock_movement_id], client) : []
     ]);
+    const expectedAction = availability
+      ? (availability.action === "archive" ? "inventory_archived" : "inventory_restored")
+      : (movement ? "stock_movement" : "inventory_updated");
     if (items.length !== 1 || items[0].id !== mutation.entityId || audits.length !== 1 ||
         audits[0].id !== edit.audit_log_id || audits[0].userId !== mutation.userId ||
         audits[0].entityId !== mutation.entityId || audits[0].entityType !== "inventory_item" ||
-        audits[0].action !== (movement ? "stock_movement" : "inventory_updated")) {
+        audits[0].action !== expectedAction) {
       throw new Error("The inventory edit records could not be verified. Retry in Live actions.");
     }
     const committedVersion = toOptionalNumber(row.catalog_row_version);
+    if (availability) {
+      const active = availability.action === "restore";
+      const revision = availability.expected_catalog_revision + 1;
+      const item = items[0];
+      if (row.mutation_kind !== mutation.kind || row.active !== active || row.catalog_revision !== revision ||
+          committedVersion === undefined || !Number.isSafeInteger(committedVersion) ||
+          item.catalogRowVersion === undefined || item.catalogRowVersion < committedVersion ||
+          item.catalogRevision === undefined || item.catalogRevision < revision ||
+          (item.catalogRevision === revision && item.active !== active)) {
+        throw new Error("The inventory availability change could not be verified. Retry in Live actions.");
+      }
+    }
     const before = toOptionalNumber(row.stock_before);
     const after = toOptionalNumber(row.stock_after);
     const signedQuantity = movement?.movement_type === "adjustment" ? -movement.quantity : movement?.quantity;
