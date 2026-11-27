@@ -16,3 +16,23 @@ Each click reached `commit_admin_data_change` once and created exactly one match
 A rollback-only copy of the deployed PL/pgSQL handler measured its snapshot-locking SELECT, JSONB patch assembly and snapshot UPDATE through the elapsed-time marker. The three median durations were 0.442 ms, 417.501 ms and 137.358 ms respectively. The locking SELECT includes execution overhead and measures uncontended acquisition in these samples. Before and after all three samples, stock was three, snapshot version was 784, its MD5 was `e66580f0ab9754572e1ee518562a4c28`, and zero probe movements remained. All underlying measurements, receipts and the selector failure appear in [the observations](stock-movement-staging-observations.json). The [rollback-only timing SQL](stock-movement-baseline-timing.sql) pins the installed function source and run-owned creation receipt.
 
 The UI harness runs via `scripts/verify-f07-catalog-edit-staging.cjs <phase> <trial>` with a unique private role directory, `F07_STAGING_RUN_DIR`, matching `E2E_RUN_ID` and the served JavaScript SHA in `F07_EXPECTED_ASSET_SHA256`. Use `create` first. `stock-baseline`, `stock-candidate`, `stock-denial` and `stock-recovery` require `F07_STARTING_STOCK`. Movement types are `restock` and `adjustment`, selected by `F07_MOVEMENT_TYPE`; positive quantities use `F07_MOVEMENT_QUANTITY`. The report observer check is enabled by `F07_REPORT_OBSERVER=true`. Recovery also requires `F07_ROLLBACK_DIST` and `F07_ROLLBACK_SHA256`. Restore stock to zero and run `archive` before deactivating test accounts.
+
+## Candidate acceptance
+
+The staging Worker served `index-qDf2hCOy.js`, SHA-256 `29d1b06238685427cd9b8b221a62552fcb67cada120fe39c4b4e4fef53399cb3`. The same item, two operators, +1 clicks and journal visibility checks exercised `commit_inventory_stock_movement`.
+
+| Restock +1 | Server (ms) | Click to HTTP reply (ms) | Click to actor journal (ms) | Click to observer journal (ms) | Snapshot version |
+|---|---:|---:|---:|---:|---|
+| c3 | 91.422 | 305 | 793 | 1,297 | 784 |
+| c4 | 139.011 | 353 | 788 | 860 | 784 |
+| c5 | 98.807 | 299 | 1,304 | 789 | 784 |
+| Median | 98.807 | 305 | 793 | 860 | |
+
+- A separate deduction moved stock from six to five. The observer had already opened Inventory Report and displayed six in the item's Current Stock cell. The same cell showed five 2,321 ms after the click without user interaction.
+- A separately signed-in Receptionist submitted an otherwise valid command for the owned item. The server returned HTTP 400 with “Only an administrator can record stock movements.” Stock remained five and the attempt created zero movements, audits, events or ledger entries.
+- A guarded request reached the server and committed a +1 restock. The browser dropped its response. A disconnected observer saw the new journal entry 2,315 ms after reconnection. The submitting browser reloaded the flag-off asset `2d17cbb6ca7157e91394806e4a69aba48f4d2f2f86128a97cada03c35b718b67`, found the single failed command in durable storage, and retried the exact original command. The server returned the same event ID with `idempotent=true`. The client displayed Synced and its durable queue was empty.
+- A final manual deduction of six restored stock to zero. Before archive, an independent SQL read reconciled nine movements, signed total zero, nine matching movement audits, six normalized committed receipts and six matching normalized event / movement / audit sets. The catalog revision remained zero throughout manual movements. The primary snapshot was still v784 and its MD5 matched the pre-candidate sample byte for byte. Fixture creation and archival use the generic catalog commands.
+
+The existing archive UI then removed the zero-stock item from both operators' active catalogs. A post-archive SQL read confirmed the item inactive at ₹20, stock zero, nine movement audits, six complete normalized receipts, and zero rollback probe rows. Archive moved snapshot v784 → v785 (MD5 `2b6fd58803aaced8b097cdb50bde8e7a`).
+
+After the checkout-race owner released the accounts, the QA Admin and Receptionist were deactivated. A direct read of both run-specific profiles confirmed `active=false`. The generated credential file was removed and its absence verified.
