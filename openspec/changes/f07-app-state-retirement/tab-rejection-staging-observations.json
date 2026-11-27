@@ -109,5 +109,111 @@
         "serverMs": 304.032
       }
     ]
-  }
+  },
+  "candidate": [
+    {
+      "fixture": "F07 Tab f07-tab-1127a candidate c1",
+      "tabId": "customer-tab-198050f5-0a38-437b-9b0b-4b1a6a4c62d6",
+      "startedAt": "2026-11-27T10:31:04.148Z",
+      "entry": "/assets/index-Dwk3lBcc.js",
+      "buildSha256": "8e63ea8f6a8ed8f9eef1edf3307454aaacc88980c12557470343dd11fcf0176c",
+      "requestMs": 42,
+      "httpResponseMs": 328,
+      "serverMs": 110.251,
+      "actorAvailableMs": 799,
+      "observerAvailableMs": 1298,
+      "versionBefore": 773,
+      "versionAfter": 773,
+      "rejectionEvents": 1,
+      "rejectionAudits": 1,
+      "stockBefore": {
+        "physical": 5,
+        "movements": 11
+      },
+      "stockAfter": {
+        "physical": 5,
+        "movements": 11
+      },
+      "commands": 1,
+      "result": "passed"
+    },
+    {
+      "fixture": "F07 Tab f07-tab-1127a candidate c2",
+      "tabId": "customer-tab-4926ad53-6982-49f9-888b-c022e7c8c01c",
+      "startedAt": "2026-11-27T10:31:21.664Z",
+      "entry": "/assets/index-Dwk3lBcc.js",
+      "buildSha256": "8e63ea8f6a8ed8f9eef1edf3307454aaacc88980c12557470343dd11fcf0176c",
+      "requestMs": 49,
+      "httpResponseMs": 322,
+      "serverMs": 101.875,
+      "actorAvailableMs": 806,
+      "observerAvailableMs": 1821,
+      "versionBefore": 773,
+      "versionAfter": 773,
+      "rejectionEvents": 1,
+      "rejectionAudits": 1,
+      "stockBefore": {
+        "physical": 5,
+        "movements": 11
+      },
+      "stockAfter": {
+        "physical": 5,
+        "movements": 11
+      },
+      "commands": 1,
+      "result": "passed"
+    },
+    {
+      "fixture": "F07 Tab f07-tab-1127a candidate c3",
+      "tabId": "customer-tab-d563eb11-a914-41ba-91de-0c3d49015019",
+      "startedAt": "2026-11-27T10:31:37.036Z",
+      "entry": "/assets/index-Dwk3lBcc.js",
+      "buildSha256": "8e63ea8f6a8ed8f9eef1edf3307454aaacc88980c12557470343dd11fcf0176c",
+      "requestMs": 34,
+      "httpResponseMs": 824,
+      "serverMs": 544.859,
+      "actorAvailableMs": 1294,
+      "observerAvailableMs": 1797,
+      "versionBefore": 773,
+      "versionAfter": 773,
+      "rejectionEvents": 1,
+      "rejectionAudits": 1,
+      "stockBefore": {
+        "physical": 5,
+        "movements": 11
+      },
+      "stockAfter": {
+        "physical": 5,
+        "movements": 11
+      },
+      "commands": 1,
+      "result": "passed"
+    }
+  ],
+  "lostResponseRecovery": {
+    "fixture": "F07 Tab f07-tab-1127a recovery r2",
+    "tabId": "customer-tab-171e8378-04c3-4671-aacc-c442341660d8",
+    "startedAt": "2026-11-27T10:33:30.454Z",
+    "entry": "/assets/index-Dwk3lBcc.js",
+    "buildSha256": "8e63ea8f6a8ed8f9eef1edf3307454aaacc88980c12557470343dd11fcf0176c",
+    "flagOffRecoverySha256": "c7e92b825d250fc475ce6b860b75a3d89d1062b46436f491e086be302701a408",
+    "unexpectedDialog": "The tab rejection is unconfirmed. Check Live actions and recover the same action. TypeError: Failed to fetch",
+    "replayedSameCommand": true,
+    "reconnectMs": 2808,
+    "commands": 2,
+    "rejectionEvents": 1,
+    "rejectionAudits": 1,
+    "stockBefore": {
+      "physical": 5,
+      "movements": 11
+    },
+    "stockAfter": {
+      "physical": 5,
+      "movements": 11
+    },
+    "versionBefore": 773,
+    "versionAfter": 773,
+    "result": "passed"
+  },
+  "recoveryPreflight": "The r1 run failed during the read-only asset fetch before launching any browser or sending a command. A database check found zero r1 tabs and zero open venue sessions or tabs. Fresh identity r2 completed."
 }

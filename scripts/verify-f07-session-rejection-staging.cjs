@@ -379,7 +379,11 @@ const { chromium } = require(path.resolve("node_modules/playwright"));
     }
     await flow.waitClosed(b);
     report.result = "passed";
-    record("single rejected row with expected reason and no bill, observer still available after reload");
+    record(
+      isTab
+        ? "single rejected tab with expected reason and no bill, absent after observer reload"
+        : "single rejected session with expected reason and no bill, station available after observer reload"
+    );
   } catch (e) {
     report.result = "failed";
     report.error = e.message.split("\n")[0];
