@@ -90,6 +90,7 @@ test.describe.serial("Release B checkout versus rejection concurrency", () => {
 
         const originSession = await openManagedSession(page, station);
         await originSession.getByRole("button", { name: "Edit Customer Details", exact: true }).click();
+        await expect(originSession.getByLabel("Customer Name", { exact: true })).toHaveValue(customerName);
         await originSession.getByLabel("Session Start Time", { exact: true }).fill(await browserDateTimeLocal(page, -10));
         await originSession.getByRole("button", { name: "Save Session Details", exact: true }).click();
         await waitForSynced(page);
@@ -158,6 +159,13 @@ test.describe.serial("Release B checkout versus rejection concurrency", () => {
         const rejectActorId = authenticatedJwtSubject(capturedReject.headers);
         const restBase = capturedCheckout.url.replace(/\/rpc\/[^/]+$/, "");
         const restHeaders = { apikey: checkoutHeaders.apikey, authorization: checkoutHeaders.authorization };
+        expect(rejectActorId).not.toBe(checkoutActorId);
+        expect(rejectIdentity.payload.organization_id).toBe("org-primary");
+        expect(checkoutIdentity.payload.organization_id).toBe("org-primary");
+        expect(checkoutIdentity.payload.payload.source_session_ids).toEqual([sessionId]);
+        const ownedSessions = await readRestRows<{ id: string; status: string }>(page, restBase, restHeaders,
+          "sessions", { organization_id: "eq.org-primary", customer_name: `eq.${customerName}`, select: "id,status" });
+        expect(ownedSessions).toEqual([{ id: sessionId, status: "active" }]);
         raceEvidence = {
           ordering,
           customerName,
@@ -205,6 +213,7 @@ test.describe.serial("Release B checkout versus rejection concurrency", () => {
           expect(rejectResponse.status()).toBe(200);
           expect(checkoutResponse.status()).toBe(400);
           expect(rpcRejectionCode(checkoutBody)).toBe("session_not_billable");
+          await expect(checkout.getByRole("alert")).toContainText(/The primary session is no longer billable\.?/i);
         }
 
         raceEvidence.checkoutStatus = checkoutResponse.status();
@@ -384,12 +393,7 @@ test.describe.serial("Release B checkout versus rejection concurrency", () => {
         expect(originErrors.consoleErrors).toEqual([]);
         expect(observerErrors.consoleErrors).toEqual([]);
         expect(observerErrors.pageErrors).toEqual([]);
-        if (ordering === "checkout-first") {
-          expect(originErrors.pageErrors).toEqual([]);
-        } else {
-          expect(originErrors.pageErrors).toHaveLength(1);
-          expect(originErrors.pageErrors[0]).toMatch(/The primary session is no longer billable\.?/i);
-        }
+        expect(originErrors.pageErrors).toEqual([]);
       } catch (error) {
         primaryError = error;
         throw error;

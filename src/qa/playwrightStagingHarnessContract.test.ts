@@ -681,7 +681,8 @@ describe("staging Playwright harness contract", () => {
     expect(scenario).toContain('getByRole("button", { name: "Clear", exact: true }).click()');
     expect(scenario).toContain('entry.rpc === "start_session" && entry.status < 300');
     expect(scenario).toContain('page.off("dialog", dismissOriginDialog)');
-    expect(scenario).toContain("expect(originErrors.pageErrors).toHaveLength(1)");
+    expect(scenario).toContain('expect(checkout.getByRole("alert")).toContainText');
+    expect(scenario).toContain("expect(originErrors.pageErrors).toEqual([])");
     expect(scenario).toContain("/The primary session is no longer billable\\.?/i");
     expect(scenario).toContain("raceStarted && !raceResolved");
     expect(scenario).toContain("reconcile their mutation IDs before any cleanup or retry");
