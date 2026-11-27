@@ -216,6 +216,7 @@ import {
   getOperationalMutationForDispatch,
   getOperationalConflictMessages,
   hasPendingOperationalMutationForEntity,
+  hasPinnedSessionCommand,
   isOperationalMutationSyncable,
   loadPendingOperationalMutations,
   reconcileOperationalServerIdentity,
@@ -868,7 +869,7 @@ export default function App() {
 
   const applyRemoteSnapshotWithPending = useCallback((snapshot: RemoteAppDataSnapshot) => {
     const activePending = pendingOperationalMutationsRef.current.filter(
-      (mutation) => mutation.status !== "conflict" && (mutation.id !== snapshot.sourceMutationId || Boolean(mutation.hopRevision))
+      (mutation) => mutation.status !== "conflict" && (mutation.id !== snapshot.sourceMutationId || hasPinnedSessionCommand(mutation))
     );
     const normalizedRemoteData = normalizeAppDataCustomers(snapshot.appData);
     const rebased = rebasePendingMutations(normalizedRemoteData, activePending);
@@ -2391,9 +2392,9 @@ export default function App() {
     if (syncableMutations.length === 0) {
       return;
     }
-    if (syncableMutations.some((mutation) => mutation.hopRevision) &&
+    if (syncableMutations.some(hasPinnedSessionCommand) &&
         (!defaultRemoteDataGateway.commitOperationalMutation || !BACKEND_FEATURE_FLAGS.normalizedBootstrap)) {
-      setRemoteError("Restore normalized sync to recover the pending game hop.");
+      setRemoteError("Restore normalized sync to recover the pending session action.");
       return;
     }
     const syncIds = new Set(syncableMutations.map((mutation) => mutation.id));
@@ -2420,14 +2421,14 @@ export default function App() {
             continue;
           }
           try {
-            if (mutation.hopRevision && mutation.userId !== activeUserId) {
-              throw new Error("Sign in as the operator who submitted this hop to recover it.");
+            if (hasPinnedSessionCommand(mutation) && mutation.userId !== activeUserId) {
+              throw new Error("Sign in as the operator who submitted this action to recover it.");
             }
             const result = await defaultRemoteDataGateway.commitOperationalMutation(mutation);
             const lineReconciliation = getCustomerTabLineIdReconciliation(mutation, result);
             let reconciledData = reconcileOperationalRpcResult(appDataRef.current, mutation, result);
-            if (result.canonicalHop) {
-              reconciledData = mergeNormalizedAppDataOverlay(reconciledData, result.canonicalHop);
+            if (result.canonicalSessionChange) {
+              reconciledData = mergeNormalizedAppDataOverlay(reconciledData, result.canonicalSessionChange);
             } else if (mutation.optimistic === false || shouldReapplyAcknowledgedOperationalMutation(mutation.kind)) {
               reconciledData = applyOperationalMutation(reconciledData, mutation, { skipValidation: true });
             }
@@ -2821,7 +2822,7 @@ export default function App() {
         return outcome;
       }
 
-      if (mutation.hopRevision) return outcome;
+      if (hasPinnedSessionCommand(mutation)) return outcome;
       const confirmedData = applyOperationalMutation(appDataRef.current, mutation, { skipValidation: true });
       skipRemotePersistRef.current = true;
       appDataRef.current = confirmedData;
@@ -4897,7 +4898,7 @@ export default function App() {
         { existingMutation: true }
       );
       if (outcome.status !== "synced") {
-        window.alert(`The previous rejection is still unconfirmed. The session remains open locally. ${outcome.failureReason}`);
+        window.alert(`The previous rejection is still unconfirmed. Check Live actions for its status. ${outcome.failureReason}`);
         return;
       }
       finishReject();
@@ -4943,12 +4944,19 @@ export default function App() {
       },
       { retryPolicy: "manual", optimistic: false, acknowledgementRequired: true }
     );
+    if (mutation && backendConfigured && BACKEND_FEATURE_FLAGS.normalizedSessionRejection) {
+      if (!session.remoteRevision) {
+        window.alert("Refresh the floor before rejecting this session.");
+        return;
+      }
+      mutation.rejectionRevision = session.remoteRevision;
+    }
     const outcome = await commitCriticalOperationalChange(mutation, `reject-session:${sessionId}`);
     if (outcome.status !== "synced") {
       window.alert(
         outcome.status === "conflict"
-          ? "The session was not rejected because the latest server state changed. Its prior game remains linked. Refresh and review before trying again."
-          : `The session was not rejected. Its prior game remains linked. ${outcome.failureReason}`
+          ? "The server reported a conflict. Refresh and review the session before trying again."
+          : `The rejection is unconfirmed. Check Live actions and recover the same action. ${outcome.failureReason}`
       );
       return;
     }

@@ -286,6 +286,7 @@ export type OperationalMutationPayload =
 export interface OperationalMutation {
   // Pinned when the command is created so retries retain the same server contract.
   hopRevision?: string;
+  rejectionRevision?: string;
   id: string;
   kind: OperationalMutationKind;
   label: string;
@@ -374,8 +375,13 @@ export function reconcileOperationalServerIdentity(
   return appData;
 }
 
+export function hasPinnedSessionCommand(mutation: OperationalMutation): boolean {
+  return (mutation.kind === "hopSession" && Boolean(mutation.hopRevision)) ||
+    (mutation.kind === "rejectSession" && Boolean(mutation.rejectionRevision));
+}
+
 export function canRetryFromSyncPanel(mutation: OperationalMutation): boolean {
-  return mutation.status === "failed" && (mutation.retryPolicy !== "manual" || Boolean(mutation.hopRevision));
+  return mutation.status === "failed" && (mutation.retryPolicy !== "manual" || hasPinnedSessionCommand(mutation));
 }
 
 export function isOperationalMutationSyncable(mutation: OperationalMutation) {
@@ -1045,9 +1051,9 @@ export function rebasePendingMutations(remoteData: AppData, mutations: Operation
   const conflicts: OperationalMutation[] = [];
 
   for (const mutation of mutations.filter((entry) => entry.status !== "conflict")) {
-    // A closed row can be the result of our own interrupted hop. Only the
-    // server ledger can distinguish that outcome from another operator's hop.
-    if (mutation.kind === "hopSession" && mutation.hopRevision) {
+    // A closed row can be the result of our own interrupted command. Only the
+    // server ledger can distinguish that outcome from another operator's action.
+    if (hasPinnedSessionCommand(mutation)) {
       pendingMutations.push({ ...mutation, status: mutation.status === "syncing" ? "pending" : mutation.status });
       continue;
     }

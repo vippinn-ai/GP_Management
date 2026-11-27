@@ -1,0 +1,80 @@
+{
+  "project": "tkbdyzxwwbhkpztgjjxh",
+  "servedModule": "/assets/index-BZmkZK_V.js",
+  "sha256": "96b555bc089c1765f80ef278a4f6171379815843defb4a74739b40ac50fc9000",
+  "baseline": [
+    {
+      "fixture": "F07 Reject baseline a1",
+      "sessionId": "session-8b87f9e2-42d0-4493-94c6-fa9484583ad1",
+      "startedAt": "2026-11-27T09:55:24.756Z",
+      "requestMs": 52,
+      "httpResponseMs": 776,
+      "httpStatus": 200,
+      "serverMs": 538.902,
+      "actorAvailableMs": 811,
+      "observerAvailableMs": 9384,
+      "commands": 1,
+      "versionBefore": 767,
+      "versionAfter": 768,
+      "result": "passed"
+    },
+    {
+      "fixture": "F07 Reject baseline a2",
+      "sessionId": "session-b1850029-5988-4862-9124-fc7359b32d8f",
+      "startedAt": "2026-11-27T09:56:17.095Z",
+      "requestMs": 53,
+      "httpResponseMs": 921,
+      "httpStatus": 200,
+      "serverMs": 641.234,
+      "actorAvailableMs": 1301,
+      "observerAvailableMs": 8352,
+      "commands": 1,
+      "versionBefore": 768,
+      "versionAfter": 769,
+      "result": "passed"
+    },
+    {
+      "fixture": "F07 Reject baseline a3",
+      "sessionId": "session-9ab3f26e-40d1-436c-a2e0-0832060fe417",
+      "startedAt": "2026-11-27T09:57:03.941Z",
+      "requestMs": 55,
+      "httpResponseMs": 730,
+      "httpStatus": 200,
+      "serverMs": 496.207,
+      "actorAvailableMs": 815,
+      "observerAvailableMs": 5874,
+      "commands": 1,
+      "versionBefore": 769,
+      "versionAfter": 770,
+      "result": "passed"
+    }
+  ],
+  "baselinePostflight": {
+    "at": "2026-11-27T09:58:37.723Z",
+    "fixtureCounts": [
+      {
+        "trial": "a1",
+        "sessions": 1,
+        "events": 1,
+        "audits": 1,
+        "linkedBills": 0
+      },
+      {
+        "trial": "a2",
+        "sessions": 1,
+        "events": 1,
+        "audits": 1,
+        "linkedBills": 0
+      },
+      {
+        "trial": "a3",
+        "sessions": 1,
+        "events": 1,
+        "audits": 1,
+        "linkedBills": 0
+      }
+    ],
+    "activeRoleCount": 0,
+    "credentialFileRemoved": true
+  }
+}

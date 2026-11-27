@@ -224,15 +224,20 @@ export async function invokeOperationalMutationRpc(
   const client = options.client ?? getSupabaseClient();
   const organizationId = options.organizationId ?? (await resolveNormalizedOrganizationId(client));
   const canonicalHop = mutation.kind === "hopSession" && Boolean(mutation.hopRevision);
-  const rpcName = canonicalHop ? "commit_game_hop" : getOperationalRpcFunctionName(mutation.kind);
+  const canonicalRejection = mutation.kind === "rejectSession" && Boolean(mutation.rejectionRevision);
+  let rpcName = getOperationalRpcFunctionName(mutation.kind);
+  if (canonicalHop) rpcName = "commit_game_hop";
+  if (canonicalRejection) rpcName = "commit_session_rejection";
   const legacy = buildOperationalRpcPayload(mutation, organizationId);
   const source = toRecord(mutation.payload);
   const auditId = toOptionalString(toRecord(source.auditLog).id);
-  const payload = canonicalHop ? {
+  const session = toRecord(source.session);
+  const payload = canonicalHop || canonicalRejection ? {
     organization_id: organizationId, mutation_id: mutation.id, mutation_kind: mutation.kind,
     entity_type: mutation.entityType, entity_id: mutation.entityId,
-    payload: { effective_ended_at: toRecord(source.session).endedAt, audit_log_id: auditId,
-      expected_revision: mutation.hopRevision }
+    payload: canonicalRejection
+      ? { reason: session.closeReason, audit_log_id: auditId, expected_revision: mutation.rejectionRevision }
+      : { effective_ended_at: session.endedAt, audit_log_id: auditId, expected_revision: mutation.hopRevision }
   } : legacy;
 
   let result: RpcResult<unknown>;
@@ -259,20 +264,27 @@ export async function invokeOperationalMutationRpc(
     organizationId,
     rpcName
   });
-  if (canonicalHop) {
+  if (canonicalHop || canonicalRejection) {
     const row = toRecord(result.data);
     if (row.mutation_id !== mutation.id || row.entity_id !== mutation.entityId ||
         row.organization_id !== organizationId || !mapped.eventId || !auditId) {
-      throw new Error("The hop response could not be verified. Recover the same action.");
+      throw new Error("The session response could not be verified. Recover the same action.");
     }
     const [live, auditLogs] = await Promise.all([
       loadNormalizedLiveDataByIds(organizationId, { sessionIds: [mutation.entityId] }, client),
       loadNormalizedAuditLogsByIds(organizationId, [auditId], client)
     ]);
     if (live.sessions.length !== 1 || live.sessions[0].status !== "closed" || auditLogs.length !== 1) {
-      throw new Error("The hop was acknowledged, but its records are not available yet. Recover the same action.");
+      throw new Error("The session change was acknowledged, but its records are not available yet. Recover the same action.");
     }
-    mapped.canonicalHop = { sessions: live.sessions, sessionPauseLogs: live.sessionPauseLogs, auditLogs };
+    if (canonicalRejection && (live.sessions[0].id !== mutation.entityId ||
+        live.sessions[0].closeDisposition !== "rejected" || live.sessions[0].closeReason !== session.closeReason ||
+        auditLogs[0].id !== auditId || auditLogs[0].action !== "session_rejected" ||
+        auditLogs[0].entityType !== "session" || auditLogs[0].entityId !== mutation.entityId ||
+        auditLogs[0].userId !== mutation.userId)) {
+      throw new Error("The rejection records could not be verified. Recover the same action.");
+    }
+    mapped.canonicalSessionChange = { sessions: live.sessions, sessionPauseLogs: live.sessionPauseLogs, auditLogs };
   }
   return mapped;
 }

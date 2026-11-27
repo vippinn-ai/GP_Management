@@ -20,7 +20,7 @@ import type {
 } from "../types";
 
 export interface OperationalRpcCommitResult {
-  canonicalHop?: Pick<AppData, "sessions" | "sessionPauseLogs" | "auditLogs">;
+  canonicalSessionChange?: Pick<AppData, "sessions" | "sessionPauseLogs" | "auditLogs">;
   mutationId: string;
   rpcName: string;
   organizationId: string;

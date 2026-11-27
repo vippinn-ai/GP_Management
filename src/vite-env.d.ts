@@ -1,6 +1,7 @@
 /// <reference types="vite/client" />
 
 interface ImportMetaEnv {
+  readonly VITE_BACKEND_NORMALIZED_SESSION_REJECTION?: string;
   readonly VITE_BACKEND_NORMALIZED_GAME_HOP?: string;
   readonly VITE_SUPABASE_URL?: string;
   readonly VITE_SUPABASE_ANON_KEY?: string;
