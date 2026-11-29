@@ -43,6 +43,7 @@ export interface AnalyticsSummaryData {
 export interface AnalyticsSummaryReadState {
   data: AnalyticsSummaryData | null;
   error: string;
+  loading: boolean;
   loaded: boolean;
   dataQueryKey: string;
 }
@@ -51,7 +52,7 @@ export function isAnalyticsSummaryDataReady(
   state: AnalyticsSummaryReadState,
   queryKey: string
 ): boolean {
-  return state.loaded && !state.error && !!state.data && state.dataQueryKey === queryKey;
+  return state.loaded && !state.loading && !state.error && !!state.data && state.dataQueryKey === queryKey;
 }
 
 function toRecord(value: unknown): Record<string, unknown> {

@@ -69,14 +69,21 @@ describe("analytics summary readiness", () => {
   const data = mapAnalyticsSummaryData({ summary: { gross_revenue: 1200 } });
 
   it("accepts only matching successful data", () => {
-    expect(isAnalyticsSummaryDataReady({ data, error: "", loaded: true, dataQueryKey: "today" }, "today"))
+    expect(isAnalyticsSummaryDataReady({ data, error: "", loading: false, loaded: true, dataQueryKey: "today" }, "today"))
       .toBe(true);
+  });
+
+  it("keeps cached same-range totals hidden when detail rows arrive before the refreshed summary", () => {
+    const cached = { data, error: "", loading: true, loaded: true, dataQueryKey: "today" };
+    expect(isAnalyticsSummaryDataReady(cached, "today")).toBe(false);
+    expect(isAnalyticsSummaryDataReady({ ...cached, loading: false }, "today")).toBe(true);
   });
 
   it("fails closed when a refresh error leaves matching cached data behind", () => {
     expect(isAnalyticsSummaryDataReady({
       data,
       error: "Backend analytics refresh failed.",
+      loading: false,
       loaded: true,
       dataQueryKey: "today"
     }, "today")).toBe(false);
