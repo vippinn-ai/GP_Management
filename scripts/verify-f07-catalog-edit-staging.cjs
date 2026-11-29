@@ -23,6 +23,7 @@ async function main() {
     "template-candidate",
     "template-recovery",
     "template-keep",
+    "template-gap",
     "template-cleanup"
   ].includes(phase);
   const expensePhase = ["expense-baseline", "expense-candidate", "expense-recovery", "expense-race"].includes(phase);
@@ -143,6 +144,42 @@ async function main() {
           });
         });
       }
+      if (phase === "template-gap" && user === env.E2E_USER_A) {
+        report.gap = { suppressed: [], otherOperationalEvents: [] };
+        await context.routeWebSocket("wss://" + STAGING_PROJECT_REF + ".supabase.co/**", (socket) => {
+          const server = socket.connectToServer();
+          server.onMessage((message) => {
+            const action = report.actions?.at(-1);
+            if (action?.action === "cleanup" && action.mutationId) {
+              let packet;
+              try {
+                packet = JSON.parse(String(message));
+              } catch {}
+              const event = Array.isArray(packet) ? packet[3] : packet?.event;
+              const payload = Array.isArray(packet) ? packet[4] : packet?.payload;
+              if (event === "postgres_changes" && payload?.data?.table === "operational_events") {
+                const r = payload.data.record,
+                  m = r?.metadata,
+                  ids = m?.changed_rows?.expense_templates;
+                if (
+                  r.organization_id === org &&
+                  r.event_type === "admin_data_committed" &&
+                  m?.mutation_id === action.mutationId &&
+                  Array.isArray(ids) &&
+                  ids.length === 1 &&
+                  ids[0] === report.templateId
+                ) {
+                  report.gap.suppressed.push({ id: r.id, at: Date.now() });
+                  flush();
+                  return;
+                }
+                report.gap.otherOperationalEvents.push({ id: r.id, at: Date.now() });
+              }
+            }
+            socket.send(message);
+          });
+        });
+      }
       if (tabRevision && user === roles.E2E_ADMIN_USER) {
         await context.routeWebSocket("wss://" + STAGING_PROJECT_REF + ".supabase.co/**", (socket) => {
           const server = socket.connectToServer();
@@ -196,15 +233,27 @@ async function main() {
             table = url.pathname.replace("/rest/v1/", "");
           if (
             url.origin === db &&
-            ["expense_templates", "expense_template_overrides", "app_state"].includes(table) &&
+            ["expense_templates", "expense_template_overrides", "audit_logs", "app_state"].includes(table) &&
             response.request().method() === "GET"
           ) {
-            diagnostic.reads.push({
+            const select = url.searchParams.get("select");
+            const item = {
               at: Date.now(),
               table,
               status: response.status(),
               idFilter: url.searchParams.get("id") || undefined
-            });
+            };
+            diagnostic.reads.push(item);
+            if (select === "id,updated_at") {
+              item.select = select;
+              item.contentRange = response.headers()["content-range"];
+              void response
+                .body()
+                .then((bytes) => {
+                  item.bodyBytes = bytes.length;
+                })
+                .catch(() => {});
+            }
           }
         });
       }

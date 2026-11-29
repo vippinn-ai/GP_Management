@@ -342,7 +342,11 @@ module.exports = async function verifyTemplate(ctx) {
       await form.getByLabel("Monthly Amount").fill(String(2 * monthly));
       trigger = form.getByRole("button", { name: "Update Monthly Template" });
     } else trigger = row(b).getByRole("button", { name: "Delete", exact: true });
-    const s = { action, sends: 0, versionBefore: await version() };
+    if (phase === "template-gap" && action === "cleanup") {
+      report.gap.documentOrigin = await a.evaluate(() => performance.timeOrigin);
+      assert(await a.evaluate(() => document.visibilityState === "visible" && navigator.onLine));
+    }
+    const s = { action, sends: 0, versionBefore: await version(), clickAt: Date.now() };
     report.actions.push(s);
     stage = { s, action, priorRevision: revision, started: performance.now() };
     flush();
@@ -410,6 +414,28 @@ module.exports = async function verifyTemplate(ctx) {
     s.versionAfter = await version();
     assert.equal(s.versionAfter, s.versionBefore + (baseMode || action === "cleanup" ? 1 : 0));
     if (!baseMode) assert.deepEqual(await overrides(), action === "cleanup" ? [] : originalOverrides);
+    if (phase === "template-gap" && action === "cleanup") {
+      assert(s.observerTotalsMs <= 45000, "Observer must recover within 45 seconds");
+      const convergedAt = s.clickAt + s.observerTotalsMs;
+      assert.deepEqual(
+        report.gap.otherOperationalEvents.filter((e) => e.at <= convergedAt),
+        []
+      );
+      assert.equal(await a.evaluate(() => performance.timeOrigin), report.gap.documentOrigin);
+      assert(await a.evaluate(() => document.visibilityState === "visible" && navigator.onLine));
+      await expect.poll(() => report.gap.suppressed.length, { timeout: 45000 }).toBeGreaterThan(0);
+      assert(report.gap.suppressed.every((e) => e.id === s.eventId));
+      report.gap.convergedWithoutReloadAt = convergedAt;
+      const diagnostic = report.browserDiagnostics.observer;
+      const waitFrom = Date.now();
+      const quietReads = () =>
+        diagnostic.reads.filter(
+          (e) => e.at >= waitFrom && e.select === "id,updated_at" && Number.isInteger(e.bodyBytes) && e.status === 200
+        );
+      await expect.poll(() => new Set(quietReads().map((e) => e.table)).size, { timeout: 36000 }).toBe(2);
+      report.gap.quietReads = quietReads();
+      assert(report.gap.quietReads.every((e) => e.contentRange));
+    }
     if (action === "edit" && extraRanges.length) {
       for (const period of extraRanges) {
         await selectExtra(period);
