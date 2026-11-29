@@ -100,10 +100,16 @@ def exercise():
                 paper = []
                 while worker.drain_one(journal, venue, paper.append):
                     pass
-                assert all(sheet["rows"][1]["text"] == "PAID BILL / RECEIPT" for sheet in paper)
+                assert all(
+                    any(row["text"] == "PAID BILL / RECEIPT" for row in sheet["rows"]) for sheet in paper
+                )
                 assert [sheet["rows"][0]["text"] for sheet in paper] == ["CUSTOMER COPY", "VENUE COPY"]
                 assert all(
-                    any(row["text"] == "Balance due  INR 0.00" for row in sheet["rows"]) for sheet in paper
+                    any(
+                        row["text"] == "Balance due" and row.get("right") == "Rs 0.00"
+                        for row in sheet["rows"]
+                    )
+                    for sheet in paper
                 )
                 assert db.execute("SELECT count(*) FROM payments").fetchone()[0] == 1
                 assert db.execute("SELECT count(*) FROM bills").fetchone()[0] == 1
@@ -139,7 +145,7 @@ def exercise():
                 paper = []
                 while worker.drain_one(journal, venue, paper.append):
                     pass
-                assert len(paper) == 4 and all(not page["qr"] for page in paper)
+                assert len(paper) == 2 and all(not page["qr"] for page in paper)
                 assert any("QR expired" in row["text"] for row in paper[0]["rows"])
                 archived = store.one(
                     db, "SELECT body FROM documents WHERE id=?", qr_result["qrDocumentId"]

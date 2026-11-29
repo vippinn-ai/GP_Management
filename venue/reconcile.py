@@ -26,6 +26,7 @@ def check_ledger(db, start, end):
     for row in db.execute(
         """SELECT d.id,c.copy FROM documents d
         CROSS JOIN (SELECT 'customer' AS copy UNION ALL SELECT 'venue') c
+        JOIN json_each(COALESCE(json_extract(d.body,'$.print_copies'),'["customer","venue"]')) expected ON expected.value=c.copy
         LEFT JOIN job_origins o ON o.doc=d.id AND o.copy=c.copy
         LEFT JOIN jobs j ON j.id=o.job AND j.doc=d.id AND j.copy=c.copy
         WHERE j.id IS NULL"""
@@ -36,6 +37,12 @@ def check_ledger(db, start, end):
         WHERE j.reprint=0 AND o.job IS NULL"""
     ):
         errors.append("Unregistered original job: " + row["id"])
+    for row in db.execute(
+        """SELECT o.job FROM job_origins o JOIN documents d ON d.id=o.doc
+           WHERE NOT EXISTS (SELECT 1 FROM json_each(COALESCE(json_extract(d.body,'$.print_copies'),'["customer","venue"]'))
+                             WHERE value=o.copy)"""
+    ):
+        errors.append("Unexpected original copy: " + row["job"])
     return {"report": report, "exceptions": errors}
 
 

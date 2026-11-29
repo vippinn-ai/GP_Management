@@ -32,6 +32,12 @@ python3 venue/gameplay.py --db /secure/test-venue.db --app-data venue/fixtures/g
 
 The gaming workspace uses the existing TypeScript pricing, checkout-line, LTP waiver and inventory multiplier functions. Staff can start, pause, resume, hop and end play, add catalog items/variants and issue once. A pending game bill reserves inventory. Billing deducts the units atomically and links all predecessor sessions. Reusable units do not reduce on-hand quantity. End play before final checkout. Menu prices and statutory invoice timing require accountant-approved configurations. The cashier can apply native game and consumable combos, discount a whole tab or a stable game line, round to the nearest rupee and reject pending game/catalog charges with a reason. Admin can void or replace an issued venue bill. A replacement uses an already-prepared tab belonging to the same customer account and transfers the original allocations without recording another receipt of money. Return stock only after verifying that the corresponding goods should re-enter inventory. The adjustments journal keeps the original invoice, lines, payments and sale movements.
 
+## Bill and receipt copies
+
+A running check, unpaid bill, payment QR request or advance receipt prints one customer copy. The venue retains the original digital document. On final collection of an issued bill the collecting till prints the customer payment receipt, the venue payment receipt and an itemized paid bill for the venue under the original bill number. With multiple allocations, each fully settled bill gets its venue copy. An immediate paid checkout prints the combined bill and receipt once for each party. A later reversal and recollection produces fresh payment receipts; staff can reprint the original settled bill with an audit reason.
+
+The required copies are stored in each new document. Older archived documents use their original two-copy policy. Recovery and reprints stay attached to the original queue entries.
+
 ## Reconciliation, restore and rollback
 
 The database retains individual tender legs, allocations, linked advances, payment reversals, separate sale credits, initial document pairs and reprint attempts. Business days start at 07:00 India time. Each report date range shows gross billed value, sale adjustments, collections, refunds and closing receivables. Credit notes reducing a paid sale must follow any required tender reversal. A payment reversal alone can reopen a balance. Keep the legacy report and the provider batch/fee records for closeout.

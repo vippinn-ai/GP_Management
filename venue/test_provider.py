@@ -63,6 +63,29 @@ class ProviderGate(unittest.TestCase):
         raw = store.js(e).encode()
         return raw, provider.sign(raw, provider.settings()[1])
 
+    def test_provider_settles_issued_bill_and_replayed_notifications_add_no_copies(self):
+        issue = self.cmd("issue", tabId=self.tab, revision=2)
+        intent = self.intent()
+        payload = self.event(intent, billId=issue["billId"])
+        result = provider.receive(self.db, *payload)
+        self.assertEqual(result["status"], "approved")
+        provider.receive(self.db, *payload)
+        provider.receive(self.db, *self.event(intent, billId=issue["billId"]))
+        copies = self.db.execute(
+            """SELECT json_extract(d.body,'$.kind'), j.copy
+            FROM jobs j JOIN documents d ON d.id=j.doc ORDER BY j.seq"""
+        )
+        self.assertEqual(
+            [tuple(row) for row in copies],
+            [
+                ("bill", "customer"),
+                ("payment_receipt", "customer"),
+                ("payment_receipt", "venue"),
+                ("paid_bill", "venue"),
+            ],
+        )
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM payments").fetchone()[0], 1)
+
     def test_duplicate_requests_and_dual_confirmation_produce_one_pair(self):
         intent = self.intent(finalize=True)
         with self.assertRaises(store.Problem):
@@ -128,7 +151,7 @@ class ProviderGate(unittest.TestCase):
         actual = provider.receive(self.db, *self.event(intent))
         self.assertEqual(actual["paymentId"], manual["paymentId"])
         self.assertEqual(actual["documentIds"], [])
-        self.assertEqual(self.db.execute("select count(*) from jobs").fetchone()[0], 2)
+        self.assertEqual(self.db.execute("select count(*) from jobs").fetchone()[0], 1)
 
     def test_provider_timestamp_preserves_collection_day_after_outage(self):
         intent = self.intent()
@@ -218,7 +241,7 @@ class ProviderGate(unittest.TestCase):
         self.cmd("payment_resolve", paymentId=manual["paymentId"], **args)
         self.assertEqual(self.cmd("payment_refresh", intentId=ident)["status"], "approved")
         self.assertEqual(self.db.execute("SELECT COUNT(*) FROM payments").fetchone()[0], 1)
-        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM jobs").fetchone()[0], 2)
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM jobs").fetchone()[0], 1)
 
     def test_late_capture_after_other_tender_goes_to_review(self):
         intent = self.intent()
@@ -245,7 +268,7 @@ class ProviderGate(unittest.TestCase):
         first = provider.receive(self.db, *self.event(intent, **fields))
         second = provider.receive(self.db, *self.event(intent, **fields))
         self.assertEqual(first["qrDocumentId"], second["qrDocumentId"])
-        self.assertEqual(self.db.execute("SELECT count(*) FROM jobs").fetchone()[0], 2)
+        self.assertEqual(self.db.execute("SELECT count(*) FROM jobs").fetchone()[0], 1)
         doc = store.one(self.db, "SELECT body FROM documents WHERE id=?", first["qrDocumentId"])[0]
         self.assertEqual(store.json.loads(doc)["request_paise"], 85000)
         self.assertEqual(store.json.loads(doc)["qr_payload"], uri)

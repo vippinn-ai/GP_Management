@@ -608,7 +608,14 @@ function snapshot(file) {
     "out['tender']=dict(db.execute('select tender,sum(amount) from payments group by tender'))",
     "out['credit']=db.execute('select customer,actor from credits').fetchall()",
     "out['uiReference']=db.execute('select actor,till,count(*) from payments where ref=? group by actor,till',('UI-CARD-450',)).fetchall()",
-    `out['printGroups']=db.execute("select count(*) from (select doc from jobs where reprint=0 group by doc having count(*)!=2 or min(case when copy='customer' then seq end)+1!=max(case when copy='venue' then seq end))").fetchone()[0]`,
+    "out['printGroups']=0",
+    "out['expectedJobs']=0",
+    "for doc,raw in db.execute('select id,body from documents'):",
+    " body=json.loads(raw)",
+    " expected=body['print_copies']",
+    " queued=db.execute('select copy,seq from jobs where doc=? and reprint=0 order by seq',(doc,)).fetchall()",
+    " out['expectedJobs']+=len(expected)",
+    " out['printGroups']+=int(expected!=[c for c,_ in queued] or (len(queued)==2 and queued[1][1]!=queued[0][1]+1))",
     "out['integrity']=db.execute('pragma integrity_check').fetchone()[0]",
     "out['fk']=db.execute('pragma foreign_key_check').fetchall()",
     "print(json.dumps(out))"
@@ -631,7 +638,7 @@ try {
   assert.deepEqual(actual.credit, [["Anita", "admin"]]);
   assert.deepEqual(actual.uiReference, [["admin", tills[0], 1]]);
   assert.equal(actual.printGroups, 0);
-  assert.equal(actual.jobs, 2 * actual.documents);
+  assert.equal(actual.jobs, actual.expectedJobs);
   assert.equal(actual.integrity, "ok");
   assert.deepEqual(actual.fk, []);
   mark(
@@ -641,7 +648,12 @@ try {
   const outcome = (key, id, status) =>
     ok("/api/print/outcome", key, { attempt_id: id, status, detail: "simulated spooler" });
   const [keyA, keyB] = data.deviceKeys;
-  const claimed = await claim(keyB);
+  let claimed = await claim(keyB);
+  while (claimed && claimed.document.print_copies.length === 1) {
+    await outcome(keyB, claimed.attempt_id, "spooled");
+    claimed = await claim(keyB);
+  }
+  assert.ok(claimed, "Expected an immediate combined bill pair on the owning till");
   assert.equal(claimed.document.till, tills[1]);
   assert.equal(claimed.copy, "customer");
   assert.equal(await claim(keyB), null);

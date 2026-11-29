@@ -51,6 +51,73 @@ class LedgerTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 s.parse_timestamp(at)
 
+    def test_customer_only_until_settlement_and_no_second_invoice_number(self):
+        import reconcile
+
+        t = self.tab()
+
+        def docs(result):
+            return [
+                json.loads(s.one(self.db, "SELECT body FROM documents WHERE id=?", d)[0])
+                for d in result["documentIds"]
+            ]
+
+        (check,) = docs(self.cmd("check", tabId=t))
+        self.assertEqual(check["print_copies"], ["customer"])
+        self.cmd("discount", tabId=t, revision=2, type="amount", value=123, roundOff=True, reason="QA")
+        issued = self.cmd("issue", tabId=t, revision=3)
+        (original,) = docs(issued)
+        self.assertEqual(
+            (original["subtotal_paise"], original["discount_paise"], original["round_off_paise"]),
+            (85000, 123, 23),
+        )
+        self.assertEqual(original["print_copies"], ["customer"])
+        bill = issued["billId"]
+        (advance,) = docs(self.cmd("collect", billId=bill, amountPaise=40000, tender="cash", verified=True))
+        self.assertEqual(advance["print_copies"], ["customer"])
+        command = dict(
+            id=s.uid("cmd"), action="collect", billId=bill, amountPaise=44900, tender="cash", verified=True
+        )
+        settled = s.command(self.db, self.admin, command)
+        self.assertEqual(s.command(self.db, self.admin, command), settled)
+        receipt, venue = docs(settled)
+        self.assertEqual(receipt["print_copies"], ["customer", "venue"])
+        self.assertEqual(venue["print_copies"], ["venue"])
+        self.assertEqual(
+            (venue["bill_number"], venue["issued_document_id"], venue["settlement_of"], venue["lines"]),
+            (original["bill_number"], original["id"], bill, original["lines"]),
+        )
+        self.assertEqual((venue["paid_paise"], venue["due_paise"], venue["received_paise"]), (84900, 0, 0))
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM bills").fetchone()[0], 1)
+        self.assertFalse(reconcile.check_ledger(self.db, "2000-01-01", "2099-01-01")["exceptions"])
+        self.cmd(
+            "refund",
+            actor=self.admin,
+            paymentId=settled["paymentId"],
+            billId=bill,
+            amountPaise=1000,
+            reason="QA",
+        )
+        again = docs(self.cmd("collect", billId=bill, amountPaise=1000, tender="cash", verified=True))
+        self.assertEqual([r["kind"] for r in again], ["payment_receipt"])
+
+    def test_old_document_print_plan_survives_schema_initialization(self):
+        import reconcile
+
+        result = self.cmd(
+            "checkout", tabId=self.tab(), revision=2, amountPaise=85000, tender="cash", verified=True
+        )
+        self.db.execute(
+            "UPDATE documents SET body=json_remove(body,'$.print_copies') WHERE id=?",
+            (result["documentIds"][0],),
+        )
+        before = tuple(tuple(r) for r in self.db.execute("SELECT * FROM jobs ORDER BY seq"))
+        s.init(self.db)
+        self.assertEqual(
+            before, tuple(tuple(r) for r in self.db.execute("SELECT * FROM jobs ORDER BY seq"))
+        )
+        self.assertFalse(reconcile.check_ledger(self.db, "2000-01-01", "2099-01-01")["exceptions"])
+
     def test_split_and_old_dues_one_commit(self):
         old = self.bill()
         new = self.tab()

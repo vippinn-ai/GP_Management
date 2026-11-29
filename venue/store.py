@@ -36,6 +36,8 @@ CREATE UNIQUE INDEX IF NOT EXISTS electronic_refs ON payments(tender,ref) WHERE 
 CREATE TABLE IF NOT EXISTS allocations(payment TEXT NOT NULL REFERENCES payments,tab TEXT NOT NULL REFERENCES tabs,amount INTEGER NOT NULL,PRIMARY KEY(payment,tab));
 CREATE TABLE IF NOT EXISTS refunds(id TEXT PRIMARY KEY,payment TEXT NOT NULL REFERENCES payments,tab TEXT NOT NULL REFERENCES tabs,amount INTEGER NOT NULL,at TEXT NOT NULL,actor TEXT NOT NULL,till TEXT NOT NULL,reason TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS documents(seq INTEGER PRIMARY KEY,id TEXT UNIQUE NOT NULL,body TEXT NOT NULL);
+CREATE UNIQUE INDEX IF NOT EXISTS one_settlement_copy ON documents(json_extract(body,'$.settlement_of')) WHERE json_extract(body,'$.settlement_of') IS NOT NULL;
+CREATE INDEX IF NOT EXISTS documents_by_tab_kind ON documents(json_extract(body,'$.tab_id'),json_extract(body,'$.kind'));
 CREATE TABLE IF NOT EXISTS jobs(seq INTEGER PRIMARY KEY,id TEXT NOT NULL UNIQUE,doc TEXT NOT NULL REFERENCES documents(id),till TEXT NOT NULL REFERENCES devices,copy TEXT NOT NULL,state TEXT NOT NULL,reprint INTEGER NOT NULL,attempt TEXT UNIQUE,last_result TEXT);
 CREATE INDEX IF NOT EXISTS queue_order ON jobs(till,seq);
 CREATE TABLE IF NOT EXISTS events(seq INTEGER PRIMARY KEY,id TEXT UNIQUE NOT NULL,at TEXT NOT NULL,body TEXT NOT NULL,prev TEXT NOT NULL,digest TEXT NOT NULL);
@@ -232,6 +234,96 @@ def payuri(db, due, ref):
     )
 
 
+def rupees_to_paise(value):
+    from decimal import Decimal, ROUND_HALF_UP
+
+    return int((Decimal(str(value)) * 100).to_integral_value(rounding=ROUND_HALF_UP))
+
+
+def price_summary(db, tab):
+    lines = json.loads(tab["lines"])
+    subtotal = lines_total(
+        [line for line in lines if not line.get("gameSource") and not line.get("priceAdjustment")]
+    )
+    rounding = lines_total([line for line in lines if line.get("priceAdjustment") == "rounding"])
+    quote = db.execute("SELECT body FROM game_quotes WHERE tab=?", (tab["id"],)).fetchone()
+    if quote:
+        preview = json.loads(quote[0])["preview"]
+
+        subtotal += rupees_to_paise(preview["subtotal"])
+        rounding += rupees_to_paise(preview["roundOffAmount"])
+    # Allocate fractional-paise rounding of native play by the recorded final charge.
+    return {
+        "subtotal_paise": subtotal,
+        "discount_paise": subtotal + rounding - lines_total(lines),
+        "round_off_paise": rounding,
+    }
+
+
+def attach_settlement_snapshot(db, body, bill, t):
+    body["settlement_of"] = bill["id"]
+    body["invoice_issued_at"] = bill["at"]
+    original = db.execute(
+        "SELECT body FROM documents WHERE json_extract(body,'$.tab_id')=? AND json_extract(body,'$.kind')='bill' ORDER BY seq LIMIT 1",
+        (t["id"],),
+    ).fetchone()
+    if original:
+        issued = json.loads(original[0])
+        body["issued_document_id"] = issued["id"]
+        body["lines"] = issued["lines"]
+        body.update(
+            {
+                key: issued[key]
+                for key in ("subtotal_paise", "discount_paise", "round_off_paise")
+                if key in issued
+            }
+        )
+        if "fiscal" in issued:
+            body["fiscal"] = issued["fiscal"]
+    else:
+        # Opening balances predate this writer. Use retained legacy items where available.
+        imported = db.execute("SELECT source FROM opening_balances WHERE tab=?", (t["id"],)).fetchone()
+        legacy = json.loads(imported[0]) if imported else {}
+        if all(key in legacy for key in ("subtotal", "totalDiscountAmount", "roundOffAmount")):
+            for dst, src in (
+                ("subtotal_paise", "subtotal"),
+                ("discount_paise", "totalDiscountAmount"),
+                ("round_off_paise", "roundOffAmount"),
+            ):
+                if legacy[src] is not None:
+                    body[dst] = rupees_to_paise(legacy[src])
+        if legacy.get("lines"):
+            body["lines"] = [
+                {
+                    "description": line["description"],
+                    "quantity": line["quantity"],
+                    "unit_paise": rupees_to_paise(line["unitPrice"]),
+                    "total_paise": rupees_to_paise(line["total"]),
+                }
+                for line in legacy["lines"]
+            ]
+            adjustment = bill["total"] - sum(line["total_paise"] for line in body["lines"])
+            if adjustment:
+                body["lines"].append(
+                    {
+                        "description": "Original bill discount / rounding",
+                        "quantity": 1,
+                        "unit_paise": adjustment,
+                        "total_paise": adjustment,
+                    }
+                )
+    credits = db.execute("SELECT amount,reason FROM sale_credits WHERE tab=? ORDER BY at,id", (t["id"],))
+    for credit in credits:
+        body["lines"].append(
+            {
+                "description": "Sale credit: " + credit["reason"],
+                "quantity": 1,
+                "unit_paise": -credit["amount"],
+                "total_paise": -credit["amount"],
+            }
+        )
+
+
 def document(
     db,
     actor,
@@ -244,6 +336,7 @@ def document(
     *,
     payment_request=None,
     payment_ids=None,
+    settlement=False,
 ):
     total, paid, due = amounts(db, t)
     bill = one(db, "SELECT * FROM bills WHERE id=?", t["bill"]) if t["bill"] else None
@@ -315,12 +408,25 @@ def document(
         body.update(payment_request)
     if kind in ("bill", "running_check") and due > 0:
         body["qr_payload"] = payuri(db, due, ident)
-    if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='fiscal_settings'").fetchone():
-        import fiscal
+    if settlement:
+        attach_settlement_snapshot(db, body, bill, t)
+        copies = ["venue"]
+    else:
+        if db.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='fiscal_settings'"
+        ).fetchone():
+            import fiscal
 
-        fiscal.attach(db, body, t, kind)
+            fiscal.attach(db, body, t, kind)
+        if kind in ("running_check", "bill", "paid_bill"):
+            body.update(price_summary(db, t))
+        customer_only = kind in ("running_check", "bill", "payment_request") or (
+            kind == "payment_receipt" and not any(v["billId"] and v["duePaise"] == 0 for v in docs)
+        )
+        copies = ["customer"] if customer_only else ["customer", "venue"]
+    body["print_copies"] = copies
     db.execute("INSERT INTO documents(id,body) VALUES(?,?)", (ident, js(body)))
-    for copy in ["customer", "venue"]:
+    for copy in copies:
         job = uid("job")
         db.execute(
             "INSERT INTO jobs(id,doc,till,copy,state,reprint) VALUES(?,?,?,?,?,0)",
@@ -328,6 +434,22 @@ def document(
         )
         db.execute("INSERT INTO job_origins VALUES(?,?,?)", (job, ident, copy))
     return ident
+
+
+def queue_settled_bills(db, actor, targets):
+    documents = []
+    for tab, amount in targets:
+        if not tab["bill"] or amount <= 0 or amounts(db, tab)[2] != 0:
+            continue
+        # Includes any original combined paid invoice, or the retained venue copy
+        # from an earlier settlement before a subsequent reversal and recollection.
+        already_paid = db.execute(
+            "SELECT 1 FROM documents WHERE json_extract(body,'$.tab_id')=? AND json_extract(body,'$.kind')='paid_bill' LIMIT 1",
+            (tab["id"],),
+        ).fetchone()
+        if not already_paid:
+            documents.append(document(db, actor, tab, "paid_bill", settlement=True))
+    return documents
 
 
 def can_collect(a, t):
@@ -557,6 +679,7 @@ def run(db, a, p):
                         payment_ids=result.get("paymentIds"),
                     )
                 )
+                docs.extend(queue_settled_bills(db, a, old_targets))
     elif action == "collect":
         if "allocations" in p:
             targets = targets_for(db, p["allocations"])
@@ -586,6 +709,7 @@ def run(db, a, p):
                 payment_ids=ids,
             )
         )
+        docs.extend(queue_settled_bills(db, a, targets))
     elif action == "credit":
         require(admin, "Admin required", 403)
         b = one(db, "SELECT * FROM bills WHERE id=?", p.get("billId"))
