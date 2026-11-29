@@ -31,12 +31,22 @@ create or replace trigger expense_templates_set_updated_at before update on publ
 -- the legacy mapper's defaults for sparse template records.
 create or replace function public.f07_expense_template_value(t public.expense_templates)
 returns jsonb language sql stable set search_path=pg_catalog as $$
- select jsonb_strip_nulls(jsonb_build_object('id',t.id,'title',coalesce(t.raw_data->>'title',t.title),
-   'category',coalesce(t.raw_data->>'category',t.category,'Miscellaneous'),
-   'amount',coalesce(to_jsonb(t.amount),t.raw_data->'amount'),'frequency','monthly',
-   'startMonth',coalesce(t.raw_data->>'startMonth',t.start_month,''),
-   'active',t.active,'notes',coalesce(nullif(t.raw_data->>'notes',''),nullif(t.notes,'')),
-   'createdByUserId',coalesce(t.raw_data->>'createdByUserId',t.created_by_user_id,'')))
+ with strings as (
+   select jsonb_object_agg(key,value) as fields
+   from jsonb_each(case when jsonb_typeof(t.raw_data)='object' then t.raw_data else '{}'::jsonb end)
+   where jsonb_typeof(value)='string' and (value#>>'{}') ~ '[^[:space:]]'
+ ), value as (
+   select fields,trim(t.raw_data->>'amount') as raw_amount from strings
+ )
+ select jsonb_strip_nulls(jsonb_build_object('id',t.id,'title',coalesce(fields->>'title',t.title),
+   'category',coalesce(fields->>'category',t.category,'Miscellaneous'),
+   'amount',case when raw_amount ~ '^[+-]?([0-9]+([.][0-9]*)?|[.][0-9]+)([eE][+-]?[0-9]+)?$'
+     and pg_input_is_valid(raw_amount,'double precision') and pg_input_is_valid(raw_amount,'numeric')
+     then raw_amount::numeric else coalesce(t.amount,0) end,'frequency','monthly',
+   'startMonth',coalesce(fields->>'startMonth',t.start_month,''),
+   'active',case lower(t.raw_data->>'active') when 'true' then true when 'false' then false else t.active end,
+   'notes',coalesce(fields->>'notes',case when t.notes ~ '[^[:space:]]' then t.notes end),
+   'createdByUserId',coalesce(fields->>'createdByUserId',t.created_by_user_id,''))) from value
 $$;
 revoke all on function public.f07_expense_template_value(public.expense_templates) from public, anon, authenticated;
 
@@ -80,7 +90,7 @@ begin
     for patch,position in select value,(ordinality-1)::int from jsonb_array_elements(edits) with ordinality where value->>'id'=tid loop
       if saved.id is null or removed ? tid or (patch->>'remoteRevision')::timestamptz is distinct from saved.updated_at
          or (patch-array['active','remoteRevision','remoteOrganizationId']) is distinct from (public.f07_expense_template_value(saved)-'active')
-         or jsonb_typeof(patch->'active') is distinct from 'boolean' or (patch->>'active')::boolean=saved.active
+         or jsonb_typeof(patch->'active') is distinct from 'boolean' or (patch->>'active')::boolean=(public.f07_expense_template_value(saved)->>'active')::boolean
          or not exists(select 1 from jsonb_array_elements(audits) a where a->>'entityId'=tid and a->>'userId'=actor and
            a->>'action'=case when (patch->>'active')::boolean then 'expense_template_activated' else 'expense_template_deactivated' end) then
         perform public.raise_operational_rpc_error('expense_template_changed','Refresh and use the current recurring expense template.','{}');

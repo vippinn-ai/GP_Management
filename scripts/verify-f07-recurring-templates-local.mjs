@@ -87,6 +87,18 @@ export async function verifyRecurringTemplates({admin, operator, observer, actor
   await old("toggle",toggle(corrected.template,true,"activate-historical"));
   assert.equal((await dbrow("historic")).raw_data.imported,"preserved");
   assert.equal((await dbrow("historic")).created_by_user_id,null);
+  await admin.query(`insert into expense_templates(organization_id,id,title,category,amount,start_month,active,raw_data)
+    values($1,'legacy-divergent','Rent','Venue rental',0,'2025-11',false,$2)`,
+    [org,{category:"  ",amount:"310.50",active:"TRUE",imported:"retained"}]);
+  const divergent=await dbrow("legacy-divergent");
+  const adopted=await run(make("backfillExpenseTemplate","adopt-divergent",{
+    expected_revision:divergent.updated_at,january_month:"2025-01"},actor,divergent.id));
+  assert.equal(adopted.template.amount,310.50);
+  assert.equal(adopted.template.active,true);
+  assert.equal(adopted.template.category,"Venue rental");
+  await old("toggle-divergent",toggle(adopted.template,false,"deactivate-divergent"));
+  assert.equal((await dbrow(divergent.id)).raw_data.imported,"retained");
+  assert.equal((await dbrow(divergent.id)).created_by_user_id,null);
   await mustFail(old("stale-toggle",toggle(edited.template,false,"stale-toggle-audit")),"expense_template_changed");
   await mustFail(old("legacy-stale-edit",{expenseTemplates:[{...extended.template,title:"legacy edit"}]}),"expense_template_changed");
   await operator.query("begin");
