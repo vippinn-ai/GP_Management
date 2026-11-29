@@ -147,6 +147,351 @@
     "result": "passed"
   },
   {
+    "phase": "combo-availability-candidate",
+    "trial": "c1",
+    "run": "f07-combo-avail-1129a",
+    "name": "F07 Combo f07-combo-avail-1129a combo-fixture seed",
+    "stageRef": "tkbdyzxwwbhkpztgjjxh",
+    "startedAt": "2026-11-29T07:44:52.288Z",
+    "entry": "/assets/index-D3-rP86K.js",
+    "sha256": "e2a4a1b05862ef384c0a28063ea58ac76afcad1c9a4abfff067be9fc9197893d",
+    "comboId": "combo-3bfcf45a-8321-4333-860f-aa276ef15c3f",
+    "skuId": "inventory-f9057a7e-7a59-482b-adda-7e9ebdc6c425",
+    "actorId": "61cc2f83-69d1-46ab-9d89-9df7f7b1e497",
+    "observerId": "5dd71047-0259-4add-83f5-acc9a3da0078",
+    "actions": [
+      {
+        "action": "archive",
+        "versionBefore": 808,
+        "revisionBefore": 7,
+        "auditId": "audit-828bc906-121b-4839-9a73-ae7452d818e1",
+        "mutationId": "op-c0199ad8-dcdd-459b-99e6-3433b0db468f",
+        "sends": 1,
+        "httpMs": 288,
+        "eventId": "event-8236c7d7-1e33-46bf-a256-aab4fc0f8601",
+        "serverMs": 84.66,
+        "actorMs": 785,
+        "observerMs": 1287,
+        "revisionAfter": 8,
+        "versionAfter": 808,
+        "result": "passed"
+      },
+      {
+        "action": "restore",
+        "versionBefore": 808,
+        "revisionBefore": 8,
+        "auditId": "audit-1e629d1b-5210-4e01-9f09-1f019da5100b",
+        "mutationId": "op-bce1c545-ec1c-40a5-ae68-f0713b5428f6",
+        "sends": 1,
+        "httpMs": 200,
+        "eventId": "event-532ac154-a215-413a-b1af-ac60010801a0",
+        "serverMs": 18.032,
+        "actorMs": 793,
+        "observerMs": 1295,
+        "revisionAfter": 9,
+        "versionAfter": 808,
+        "result": "passed"
+      }
+    ],
+    "result": "passed"
+  },
+  {
+    "phase": "combo-availability-candidate",
+    "trial": "c2",
+    "run": "f07-combo-avail-1129a",
+    "name": "F07 Combo f07-combo-avail-1129a combo-fixture seed",
+    "stageRef": "tkbdyzxwwbhkpztgjjxh",
+    "startedAt": "2026-11-29T07:45:05.821Z",
+    "entry": "/assets/index-D3-rP86K.js",
+    "sha256": "e2a4a1b05862ef384c0a28063ea58ac76afcad1c9a4abfff067be9fc9197893d",
+    "comboId": "combo-3bfcf45a-8321-4333-860f-aa276ef15c3f",
+    "skuId": "inventory-f9057a7e-7a59-482b-adda-7e9ebdc6c425",
+    "actorId": "61cc2f83-69d1-46ab-9d89-9df7f7b1e497",
+    "observerId": "5dd71047-0259-4add-83f5-acc9a3da0078",
+    "actions": [
+      {
+        "action": "archive",
+        "versionBefore": 808,
+        "revisionBefore": 9,
+        "auditId": "audit-ff724c7d-76a1-4c96-a461-433143290619",
+        "mutationId": "op-cf9da298-947f-46e0-8e78-0561c9c52a78",
+        "sends": 1,
+        "httpMs": 275,
+        "eventId": "event-98dd51e9-8777-4a93-83f0-76a45bf192b1",
+        "serverMs": 90.098,
+        "actorMs": 784,
+        "observerMs": 1287,
+        "revisionAfter": 10,
+        "versionAfter": 808,
+        "result": "passed"
+      },
+      {
+        "action": "restore",
+        "versionBefore": 808,
+        "revisionBefore": 10,
+        "auditId": "audit-f620a904-21ef-428c-bf93-57dbb86c2e3f",
+        "mutationId": "op-0570f590-64a1-4fb5-824e-c284b883ab38",
+        "sends": 1,
+        "httpMs": 253,
+        "eventId": "event-340e3c59-2875-41ad-b3d5-238cd5550f20",
+        "serverMs": 63.422,
+        "actorMs": 829,
+        "observerMs": 1333,
+        "revisionAfter": 11,
+        "versionAfter": 808,
+        "result": "passed"
+      }
+    ],
+    "result": "passed"
+  },
+  {
+    "phase": "combo-availability-candidate",
+    "trial": "c3",
+    "run": "f07-combo-avail-1129a",
+    "name": "F07 Combo f07-combo-avail-1129a combo-fixture seed",
+    "stageRef": "tkbdyzxwwbhkpztgjjxh",
+    "startedAt": "2026-11-29T07:45:18.306Z",
+    "entry": "/assets/index-D3-rP86K.js",
+    "sha256": "e2a4a1b05862ef384c0a28063ea58ac76afcad1c9a4abfff067be9fc9197893d",
+    "comboId": "combo-3bfcf45a-8321-4333-860f-aa276ef15c3f",
+    "skuId": "inventory-f9057a7e-7a59-482b-adda-7e9ebdc6c425",
+    "actorId": "61cc2f83-69d1-46ab-9d89-9df7f7b1e497",
+    "observerId": "5dd71047-0259-4add-83f5-acc9a3da0078",
+    "actions": [
+      {
+        "action": "archive",
+        "versionBefore": 808,
+        "revisionBefore": 11,
+        "auditId": "audit-3bfe8ff6-76db-49d5-9b25-62958fe0ce88",
+        "mutationId": "op-60c7515d-4ac1-47a4-accf-54d563fe8a34",
+        "sends": 1,
+        "httpMs": 356,
+        "eventId": "event-05dff6d9-2bd3-404c-baa1-cb3c11ae3fb8",
+        "serverMs": 155.493,
+        "actorMs": 794,
+        "observerMs": 1293,
+        "revisionAfter": 12,
+        "versionAfter": 808,
+        "result": "passed"
+      },
+      {
+        "action": "restore",
+        "versionBefore": 808,
+        "revisionBefore": 12,
+        "auditId": "audit-d0bec546-123e-4b0e-94a4-c05adcb5f39e",
+        "mutationId": "op-5a5ee204-c5ea-4acf-ba23-16fe5e172ebd",
+        "sends": 1,
+        "httpMs": 325,
+        "eventId": "event-534e62fa-0f8e-4069-90c8-d95989dd5ab5",
+        "serverMs": 97.021,
+        "actorMs": 793,
+        "observerMs": 1295,
+        "revisionAfter": 13,
+        "versionAfter": 808,
+        "result": "passed"
+      }
+    ],
+    "result": "passed"
+  },
+  {
+    "phase": "combo-availability-cleanup",
+    "trial": "k1",
+    "run": "f07-combo-avail-1129a",
+    "name": "F07 Combo f07-combo-avail-1129a combo-fixture seed",
+    "stageRef": "tkbdyzxwwbhkpztgjjxh",
+    "startedAt": "2026-11-29T07:46:36.384Z",
+    "entry": "/assets/index-D3-rP86K.js",
+    "sha256": "e2a4a1b05862ef384c0a28063ea58ac76afcad1c9a4abfff067be9fc9197893d",
+    "comboId": "combo-3bfcf45a-8321-4333-860f-aa276ef15c3f",
+    "skuId": "inventory-f9057a7e-7a59-482b-adda-7e9ebdc6c425",
+    "actorId": "61cc2f83-69d1-46ab-9d89-9df7f7b1e497",
+    "observerId": "5dd71047-0259-4add-83f5-acc9a3da0078",
+    "actions": [
+      {
+        "action": "archive",
+        "versionBefore": 808,
+        "revisionBefore": 17,
+        "auditId": "audit-3d3cd6d5-d580-44da-9f0a-79a09b50cf52",
+        "mutationId": "op-da7435e7-bb29-4dcb-8684-3908714aacbb",
+        "sends": 1,
+        "httpMs": 366,
+        "eventId": "event-2eb638fa-bf97-4dc7-86d5-e80cea547de5",
+        "serverMs": 138.724,
+        "actorMs": 783,
+        "observerMs": 1787,
+        "revisionAfter": 18,
+        "versionAfter": 808,
+        "result": "passed"
+      }
+    ],
+    "closedFailedTabs": [],
+    "versionBefore": 808,
+    "items": [
+      {
+        "id": "inventory-f9057a7e-7a59-482b-adda-7e9ebdc6c425",
+        "suffix": "sku-a",
+        "active": false,
+        "stock": 0,
+        "events": [
+          "event-7ce2b43e-cc3f-4034-9c54-ab00bac46b46",
+          "event-7d137af2-ee4e-48aa-9ba5-8c3dab4561a7"
+        ]
+      }
+    ],
+    "versionAfter": 808,
+    "result": "passed"
+  },
+  {
+    "phase": "combo-availability-history",
+    "trial": "h1",
+    "run": "f07-combo-avail-1129a",
+    "name": "F07 Combo f07-combo-avail-1129a combo-fixture seed",
+    "stageRef": "tkbdyzxwwbhkpztgjjxh",
+    "startedAt": "2026-11-29T07:45:46.890Z",
+    "entry": "/assets/index-D3-rP86K.js",
+    "sha256": "e2a4a1b05862ef384c0a28063ea58ac76afcad1c9a4abfff067be9fc9197893d",
+    "comboId": "combo-3bfcf45a-8321-4333-860f-aa276ef15c3f",
+    "skuId": "inventory-f9057a7e-7a59-482b-adda-7e9ebdc6c425",
+    "actorId": "61cc2f83-69d1-46ab-9d89-9df7f7b1e497",
+    "observerId": "5dd71047-0259-4add-83f5-acc9a3da0078",
+    "actions": [
+      {
+        "action": "archive",
+        "versionBefore": 808,
+        "revisionBefore": 15,
+        "auditId": "audit-660f8a60-f428-4ad0-aa9e-a1252261a877",
+        "mutationId": "op-17481343-46d5-48dd-a232-bada5186ca70",
+        "sends": 1,
+        "httpMs": 237,
+        "eventId": "event-51acd541-81b5-468e-b6fe-03663481e0a5",
+        "serverMs": 17.732,
+        "actorMs": 785,
+        "observerMs": 1289,
+        "revisionAfter": 16,
+        "versionAfter": 808,
+        "result": "passed"
+      },
+      {
+        "action": "restore",
+        "versionBefore": 808,
+        "revisionBefore": 16,
+        "auditId": "audit-f3d72715-1d8f-4227-a1b6-bf1c0dfd287c",
+        "mutationId": "op-20112494-5ab7-43f9-b9e4-3fda7f4854b0",
+        "sends": 1,
+        "httpMs": 331,
+        "eventId": "event-04c5031f-a117-4fc7-b6f4-f1679e4603e4",
+        "serverMs": 110.377,
+        "actorMs": 787,
+        "observerMs": 1289,
+        "revisionAfter": 17,
+        "versionAfter": 808,
+        "result": "passed"
+      }
+    ],
+    "tabSteps": [
+      "exact fixture open",
+      "selected fixture"
+    ],
+    "tabId": "customer-tab-2aae761d-a156-4804-bd2a-44841743098f",
+    "applications": [
+      {
+        "applicationId": "combo-app-dacfce70-b63d-4930-9ef8-b30d841f8d6d",
+        "comboPrice": 25,
+        "revision": 15,
+        "itemId": "inventory-f9057a7e-7a59-482b-adda-7e9ebdc6c425",
+        "includedQuantity": 1,
+        "includedUnitPrice": 0,
+        "lineId": "customer-tab-item-9e732958-b082-407a-97bc-bc91196c0a54"
+      },
+      {
+        "applicationId": "combo-app-4b0fcb68-6f73-48c4-bb8c-c675d145fbc9",
+        "comboPrice": 25,
+        "revision": 17,
+        "itemId": "inventory-f9057a7e-7a59-482b-adda-7e9ebdc6c425",
+        "includedQuantity": 1,
+        "includedUnitPrice": 0,
+        "lineId": "customer-tab-item-080b94b6-aae2-4a26-9d89-27083f16019b"
+      }
+    ],
+    "tabApplyEvents": [
+      "event-47e50670-5423-45e5-8d0f-972722cf11dd",
+      "event-c83873ab-20fa-46e1-bd75-f58d7ddbf7e6"
+    ],
+    "rejectedStaleApply": {
+      "mutationId": "op-8b0ba340-b9ab-4e51-898c-f32f8719f062",
+      "applicationId": "combo-app-2a770b2d-52b1-43ea-ba68-6924013e5b4b",
+      "lineId": "customer-tab-item-29446637-af97-4828-b6fa-2b70c2db3d4e",
+      "revision": 15,
+      "code": "combo_definition_changed"
+    },
+    "closedWithoutBill": true,
+    "historicalRowsVerifiedAfterRejection": true,
+    "result": "passed"
+  },
+  {
+    "phase": "combo-availability-recovery",
+    "trial": "r1",
+    "run": "f07-combo-avail-1129a",
+    "name": "F07 Combo f07-combo-avail-1129a combo-fixture seed",
+    "stageRef": "tkbdyzxwwbhkpztgjjxh",
+    "startedAt": "2026-11-29T07:45:30.292Z",
+    "entry": "/assets/index-D3-rP86K.js",
+    "sha256": "e2a4a1b05862ef384c0a28063ea58ac76afcad1c9a4abfff067be9fc9197893d",
+    "comboId": "combo-3bfcf45a-8321-4333-860f-aa276ef15c3f",
+    "skuId": "inventory-f9057a7e-7a59-482b-adda-7e9ebdc6c425",
+    "actorId": "61cc2f83-69d1-46ab-9d89-9df7f7b1e497",
+    "observerId": "5dd71047-0259-4add-83f5-acc9a3da0078",
+    "actions": [
+      {
+        "action": "archive",
+        "versionBefore": 808,
+        "revisionBefore": 13,
+        "auditId": "audit-61a3d690-68c3-41d3-b00c-e2805085e2c5",
+        "mutationId": "op-f8da6826-7f99-479e-a9ae-2f73bf18e672",
+        "sends": 2,
+        "eventId": "event-8dc34ece-819e-40ba-b6f5-09261a7e7f66",
+        "serverMs": 23.648,
+        "rollbackSha256": "7587cc09a581b9a48372b9be315d40f4dd7430c8438bb6c25d592dde6d444e59",
+        "queueBeforeRetry": [
+          {
+            "id": "op-f8da6826-7f99-479e-a9ae-2f73bf18e672",
+            "status": "failed"
+          }
+        ],
+        "identicalStoredReceipt": true,
+        "replayedEventId": "event-8dc34ece-819e-40ba-b6f5-09261a7e7f66",
+        "queueAfterRetry": [],
+        "revisionAfter": 14,
+        "versionAfter": 808,
+        "result": "passed"
+      },
+      {
+        "action": "restore",
+        "versionBefore": 808,
+        "revisionBefore": 14,
+        "auditId": "audit-fab5eafa-b0f0-46b2-baaa-9ad1cac5a63e",
+        "mutationId": "op-1cc75637-4dde-4959-a7e7-d7519a19c072",
+        "sends": 2,
+        "eventId": "event-9b1c5110-24b5-4f09-ab17-8fecafc96c0a",
+        "serverMs": 21.249,
+        "rollbackSha256": "7587cc09a581b9a48372b9be315d40f4dd7430c8438bb6c25d592dde6d444e59",
+        "queueBeforeRetry": [
+          {
+            "id": "op-1cc75637-4dde-4959-a7e7-d7519a19c072",
+            "status": "failed"
+          }
+        ],
+        "identicalStoredReceipt": true,
+        "replayedEventId": "event-9b1c5110-24b5-4f09-ab17-8fecafc96c0a",
+        "queueAfterRetry": [],
+        "revisionAfter": 15,
+        "versionAfter": 808,
+        "result": "passed"
+      }
+    ],
+    "result": "passed"
+  },
+  {
     "phase": "combo-fixture",
     "trial": "seed",
     "run": "f07-combo-avail-1129a",
