@@ -79,6 +79,25 @@ module.exports = async function verifyTemplate(ctx) {
     await expect.poll(() => totals(p), { timeout: 60000 }).not.toBeNull();
     return totals(p);
   }
+  // Keep the primary timing ranges fixed. Inspect these additional report ranges
+  // before the fixture and after the timed Edit, on the observing terminal.
+  const extraRanges = phase === "template-candidate" ? [
+    { from: (Number(year) - 1) + "-12-31", to: jan + "-15", delta: 300 },
+    { from: year + "-12-01", to: year + "-12-31", delta: 777 }
+  ] : [];
+  const selectExtra = async ({ from, to }) => {
+    const filter = a.locator(".report-filter-inline");
+    await filter.locator("select").selectOption("custom");
+    await filter.getByLabel("From", { exact: true }).fill(from);
+    await filter.getByLabel("To", { exact: true }).fill(to);
+    await expect(a.locator(".report-range-chip")).toContainText(from + " to " + to);
+    await ready(a);
+    await expect.poll(() => totals(a)).not.toBeNull();
+  };
+  for (const period of extraRanges) {
+    await selectExtra(period);
+    period.baseline = await totals(a);
+  }
   const [actorBase, peerBase] = await Promise.all([range(b, true), range(a, false)]);
   Object.assign(report, { actorBase, peerBase });
   flush();
@@ -370,6 +389,15 @@ module.exports = async function verifyTemplate(ctx) {
     s.versionAfter = await version();
     assert.equal(s.versionAfter, s.versionBefore + (baseMode || action === "cleanup" ? 1 : 0));
     if (!baseMode) assert.deepEqual(await overrides(), action === "cleanup" ? [] : originalOverrides);
+    if (action === "edit" && extraRanges.length) {
+      for (const period of extraRanges) {
+        await selectExtra(period);
+        await expect.poll(() => totals(a), { timeout: 60000 }).toEqual(expected(period.baseline, period.delta));
+        period.checked = true;
+      }
+      report.extraRanges = extraRanges;
+      await range(a, false);
+    }
     stage = null;
     flush();
   }
