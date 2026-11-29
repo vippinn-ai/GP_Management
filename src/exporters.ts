@@ -111,22 +111,23 @@ export async function downloadReceiptPdf(business: BusinessProfile, bill: Bill, 
   const pdf = new jsPDF({ unit: "pt", format: [width, 300] });
   pdf.setFont("courier", "normal");
   pdf.setFontSize(8);
-  const rows: Array<{ left: string; right?: string; bold?: boolean }> = [];
-  function addRow(left: string, right?: string, bold = false) {
+  const rows: Array<{ left: string; right?: string; bold?: boolean; centered?: boolean; size: number }> = [];
+  function addRow(left: string, right?: string, bold = false, centered = false, size = 8) {
+    pdf.setFontSize(size);
+    pdf.setFont(centered ? "helvetica" : "courier", bold ? "bold" : "normal");
     const amount = right ? pdfSafeText(right) : undefined;
     const available = printableWidth - (amount ? pdf.getTextWidth(amount) + 6 : 0);
     const lines: string[] = pdf.splitTextToSize(pdfSafeText(left), available);
-    lines.forEach((text, i) => rows.push({ left: text, right: i === lines.length - 1 ? amount : undefined, bold }));
+    lines.forEach((text, i) => rows.push({ left: text, right: i === lines.length - 1 ? amount : undefined, bold, centered, size }));
   }
 
   const balances = receiptBalanceRows(bill);
   const amountPaid = balances.find((row) => row.label === "Amount paid");
   const remaining = balances.find((row) => row.label === "Remaining due");
+  addRow(receipt.brandTitle, undefined, true, true, 12);
+  if (receipt.brandSubtitle) addRow(receipt.brandSubtitle, undefined, false, true);
+  for (const line of receipt.infoLines) addRow(line, undefined, false, true);
   addRow(balances[0].value, undefined, true);
-  addRow([receipt.brandTitle, receipt.brandSubtitle].filter(Boolean).join(" "));
-  if (business.address) addRow(business.address);
-  const phones = [business.primaryPhone, business.secondaryPhone].filter(Boolean).join(" / ");
-  if (phones) addRow(phones);
   addRow("");
   for (const row of receipt.metaRows) {
     if (!balances.some((balance) => balance.label === row.label)) {
@@ -163,15 +164,17 @@ export async function downloadReceiptPdf(business: BusinessProfile, bill: Bill, 
   for (const copy of receiptCopyLabels(bill)) {
     for (let start = 0; start < rows.length; start += rowsPerPage) {
       const pageRows = rows.slice(start, start + rowsPerPage);
-      const height = margin * 2 + lineHeight * (pageRows.length + 1);
+      const height = margin * 2 + lineHeight + pageRows.reduce((sum, row) => sum + row.size + 2, 0);
       pdf.addPage([width, height], height < width ? "landscape" : "portrait");
       let y = margin + 7;
       pdf.setFont("courier", "bold");
+      pdf.setFontSize(8);
       pdf.text(copy + (start ? " COPY (CONTINUED)" : " COPY"), width / 2, y, { align: "center" });
       for (const row of pageRows) {
-        y += lineHeight;
-        pdf.setFont("courier", row.bold ? "bold" : "normal");
-        pdf.text(row.left, margin, y);
+        y += row.size + 2;
+        pdf.setFontSize(row.size);
+        pdf.setFont(row.centered ? "helvetica" : "courier", row.bold ? "bold" : "normal");
+        pdf.text(row.left, row.centered ? width / 2 : margin, y, { align: row.centered ? "center" : "left" });
         if (row.right) pdf.text(row.right, width - margin, y, { align: "right" });
       }
     }
@@ -197,10 +200,12 @@ function receiptSheets(business: BusinessProfile, bill: Bill, allBills?: Bill[],
   const status = balances.find(r => r.label === "Payment status" || r.label === "Bill status");
   const extra = receipt.previousDueSummary;
   const content = `
+    <div class="receipt-brand">
+      <div class="receipt-brand-title">${safe(receipt.brandTitle)}</div>
+      ${receipt.brandSubtitle ? `<div class="receipt-brand-subtitle">${safe(receipt.brandSubtitle)}</div>` : ""}
+      <div class="receipt-info">${receipt.infoLines.map(line => `<div>${safe(line)}</div>`).join("")}</div>
+    </div>
     <div>${safe(status?.value ?? "")}</div>
-    <div>${safe([receipt.brandTitle, receipt.brandSubtitle].filter(Boolean).join(" "))}</div>
-    <div>${safe(business.address || "")}</div>
-    <div>${safe([business.primaryPhone, business.secondaryPhone].filter(Boolean).join(" / "))}</div>
     <div class="meta">${receipt.metaRows.filter(r => !balances.some(b => b.label === r.label)).map(r =>
       `<div>${safe(r.label === "Bill No" ? "Bill" : r.label === "Issued At" ? "Issued" : r.label)}: ${safe(r.value)}</div>`).join("")}</div>
     <hr>${receipt.entries.map(e => `<div>${safe(e.title)}</div>${row(e.detail.replace(" × ", " x "), e.amount)}`).join("")}
@@ -221,6 +226,10 @@ function wrapReceiptSheets(billNumber: string, copies: string): string {
     body {margin:0;color:black;background:white;font:12px/1.25 "Courier New",monospace}
     .receipt-shell {width:72mm;margin:0 auto;padding:2mm 0;overflow-wrap:anywhere}
     header {text-align:center;font-weight:bold}
+    .receipt-brand {text-align:center;font-family:Arial,sans-serif;margin:1mm 0 2mm}
+    .receipt-brand-title {font-size:16px;font-weight:800;letter-spacing:.08em}
+    .receipt-brand-subtitle {font-size:10px;margin-top:1mm}
+    .receipt-info {margin-top:2.5mm;font-size:11px;line-height:1.45;white-space:pre-line}
     .meta {margin-top:1em}
     hr {border:0;border-top:1px dashed black;margin:.45em 0}
     .amount {display:grid;grid-template-columns:minmax(0,1fr) auto;gap:1ch}
