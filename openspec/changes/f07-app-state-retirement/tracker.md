@@ -420,3 +420,5 @@ The [rollback-only production proof](template-production-proof.sql) ran under an
 At 15:19:29 IST production Worker 8c1817e3-2860-4894-83f7-a01d9410356a received 100% of traffic. Public HTML and index-DhNsqJ4i.js matched candidate bytes; JS SHA-256 84b3f4baf0aeebb6eb3034f65ac15d711a4fe44dc5bf76bff580b330814521ae. Compatible writer-off index-wu0Yz4u_.js SHA-256 e73c3dd3a4462f11f8f01676d3b747d509ce43378ff491d090a1003c0dcc49bd.
 
 After cutover, the release frontend's resolveEffectiveAmount and prorateFactor functions independently reproduced the restored production baselines from the live template values: ₹12,096.77 for January 1–15 and ₹1,74,200 for November.
+
+Vipin confirmed that after refresh the lounge laptop and mobile both showed November Monthly Expenses (Pro-rated) of ₹1,74,200 and Live actions showed Synced on each. Production rollout and terminal verification are complete.
