@@ -82,3 +82,56 @@ it("keeps the customer bill identical across unpaid, partial and settled split p
     expect(settled[1].html).toContain(label);
   }
 });
+
+describe("section-priced thermal copies", () => {
+  const venue = { name: "Break Perfect Gaming Lounge", logoText: "", address: "", primaryPhone: "", receiptFooter: "" };
+  const stamp = "2026-11-30T10:00:00Z";
+  const bill: Bill = {
+    id: "mixed", billNumber: "BILL-MIXED", status: "issued", paymentMode: "cash",
+    createdAt: stamp, issuedAt: stamp, issuedByUserId: "cashier", receiptType: "digital",
+    subtotal: 135, totalDiscountAmount: 9, billDiscountAmount: 9, roundOffEnabled: false,
+    roundOffAmount: 0, total: 126, amountPaid: 126, amountDue: 0, lineDiscounts: [],
+    lines: [
+      { id: "time", type: "session_charge", description: "Pool", quantity: 1, unitPrice: 90,
+        subtotal: 90, total: 90, discountAmount: 0 },
+      { id: "snack", type: "inventory_item", description: "Pita <chips>", quantity: 3, unitPrice: 15,
+        subtotal: 45, total: 45, discountAmount: 0 }
+    ],
+    sectionPricing: {
+      version: 1, taxMode: "off",
+      sectionDiscounts: { Gaming: { type: "percentage", value: 10, reason: "Offer" } },
+      sections: [{ section: "Food", subtotal: 45, discount: 0, total: 45, lineDiscount: 0, sectionDiscount: 0, wholeBillShare: 0 },
+        { section: "Gaming", subtotal: 90, discount: 9, total: 81, lineDiscount: 0, sectionDiscount: 9, wholeBillShare: 0 }],
+      lines: [{ lineId: "time", section: "Gaming", billedMinutes: 45, hourlyRate: 120 },
+        { lineId: "snack", section: "Food" }]
+    }
+  };
+  const parse = (html: string) => new DOMParser().parseFromString(html, "text/html");
+  const cells = (element: Element) => Array.from(element.children, child => child.textContent);
+  it("prints saved item prices, billed time and category amounts on both copies", () => {
+    const copies = receiptCopies(venue, bill, [], []);
+    expect(copies.map(copy => copy.copy)).toEqual(["CUSTOMER", "VENUE"]);
+    for (const copy of copies) {
+      const dom = parse(copy.html);
+      const headers = dom.querySelector(".receipt-sections thead tr")!;
+      expect(cells(headers)).toEqual(["Item", "Qty", "Rate", "Amount"]);
+      const groups = Array.from(dom.querySelectorAll(".receipt-sections tbody"));
+      expect(groups.map(g => g.querySelector(".section-name")!.textContent)).toEqual(["Food", "Gaming"]);
+      expect(groups.map(g => cells(g.querySelector(".section-item")!))).toEqual([
+        ["Pita <chips>", "3", "15.00", "45.00"], ["Pool", "45 min", "120.00/hr", "90.00"]
+      ]);
+      expect(cells(groups[1].querySelector("tr:last-child")!)).toEqual(["Section total", "81.00"]);
+      expect(dom.body.textContent).not.toMatch(/GST|CGST|SGST|VAT/);
+    }
+    expect(parse(copies[0].html).body.textContent).not.toMatch(/Payment:|PAID|Balance due/);
+    expect(receiptCopies(venue, bill, [], [], true).map(copy => copy.copy)).toEqual(["VENUE"]);
+  });
+  it("preserves the original item list when no complete snapshot is available", () => {
+    const damaged = {...bill.sectionPricing!, lines: bill.sectionPricing!.lines.slice(0, 1)};
+    for (const sectionPricing of [undefined, damaged]) {
+      const dom = parse(receiptCopies(venue, {...bill, sectionPricing}, [], [])[0].html);
+      expect(dom.querySelector(".receipt-sections")).toBeNull();
+      expect(dom.querySelectorAll(".receipt-items tbody tr")).toHaveLength(2);
+    }
+  });
+});

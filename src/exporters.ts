@@ -1,3 +1,4 @@
+import { readSectionSnapshot } from "./sectionSnapshot";
 import type { ReceiptCopy } from "./receiptPrinter";
 import { jsPDF } from "jspdf";
 import * as XLSX from "xlsx";
@@ -111,6 +112,32 @@ export function receiptCopyLabels(bill: ReceiptBalance): ("CUSTOMER" | "VENUE")[
   return paid ? ["CUSTOMER", "VENUE"] : ["CUSTOMER"];
 }
 
+function sectionItems(bill: Bill): string | undefined {
+  const pricing = readSectionSnapshot(bill.sectionPricing, bill);
+  if (!pricing) return;
+  const amounts = new Intl.NumberFormat("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const byLine = new Map(pricing.lines.map(line => [line.lineId, line]));
+  const groups = pricing.sections.map(group => {
+    const items = bill.lines.filter(line => byLine.get(line.id)?.section === group.section);
+    if (!items.length) return "";
+    const subtotalRow = (label: string, value: number) =>
+      `<tr class="section-summary"><th scope="row" colspan="3">${label}</th><td>${amounts.format(value)}</td></tr>`;
+    return `<tbody><tr class="section-name"><th scope="rowgroup" colspan="4">${escapeHtml(group.section)}</th></tr>
+      ${items.map(line => {
+        const saved = byLine.get(line.id)!;
+        const metered = saved.billedMinutes !== undefined && saved.hourlyRate !== undefined;
+        const qty = metered ? `${saved.billedMinutes} min` : String(line.quantity);
+        const rate = metered ? `${amounts.format(saved.hourlyRate!)}/hr` : amounts.format(line.unitPrice);
+        return `<tr class="section-item"><td>${escapeHtml(line.description)}</td><td>${escapeHtml(qty)}</td><td>${rate}</td><td>${amounts.format(line.subtotal)}</td></tr>`;
+      }).join("")}
+      ${subtotalRow("Subtotal", group.subtotal)}
+      ${subtotalRow("Discount", group.discount)}
+      ${subtotalRow("Section total", group.total)}
+    </tbody>`;
+  });
+  return `<table class="receipt-sections"><caption>Amounts in Rs</caption><thead><tr>${["Item", "Qty", "Rate", "Amount"].map(name => `<th scope="col">${name}</th>`).join("")}</tr></thead>${groups.join("")}</table>`;
+}
+
 function receiptArticles(business: BusinessProfile, bill: Bill, allBills?: Bill[], allPayments?: Payment[], venueOnly = false) {
   const receipt = buildReceiptPreviewModel(business, bill, allBills, allPayments, false);
   const safe = (value: string) => escapeHtml(value.replaceAll("₹", "Rs "));
@@ -119,6 +146,9 @@ function receiptArticles(business: BusinessProfile, bill: Bill, allBills?: Bill[
   const balances = receiptBalanceRows(bill);
   const status = balances.find(r => r.label === "Payment status" || r.label === "Bill status");
   const extra = receipt.previousDueSummary;
+  const items = sectionItems(bill) ?? `<table class="receipt-items"><thead><tr><th scope="col">Item</th><th scope="col">Amount</th></tr></thead>
+      <tbody>${receipt.entries.map(e => `<tr><td>${safe(e.title)}<div class="item-detail">${safe(e.detail.replace(" × ", " x "))}</div></td><td>${safe(e.amount)}</td></tr>`).join("")}</tbody>
+    </table>`;
   const content = (venue: boolean) => `
     <div class="receipt-brand">
       <div class="receipt-brand-title">${safe(receipt.brandTitle)}</div>
@@ -128,9 +158,7 @@ function receiptArticles(business: BusinessProfile, bill: Bill, allBills?: Bill[
     ${status && (venue || status.label === "Bill status") ? `<div>${safe(status.value)}</div>` : ""}
     <div class="meta">${[...receipt.metaRows, ...(venue ? receiptPaymentRows(bill, allPayments) : [])].map(r =>
       `<div>${safe(r.label === "Bill No" ? "Bill" : r.label === "Issued At" ? "Issued" : r.label)}: ${safe(r.value)}</div>`).join("")}</div>
-    <table class="receipt-items"><thead><tr><th scope="col">Item</th><th scope="col">Amount</th></tr></thead>
-      <tbody>${receipt.entries.map(e => `<tr><td>${safe(e.title)}<div class="item-detail">${safe(e.detail.replace(" × ", " x "))}</div></td><td>${safe(e.amount)}</td></tr>`).join("")}</tbody>
-    </table>
+    ${items}
     ${row("Subtotal", receipt.subtotal)}${row("Discount", receipt.discount)}
     ${receipt.roundOff ? row("Round off", receipt.roundOff) : ""}<div class="receipt-total">${row("TOTAL", receipt.total)}</div>
     ${(venue ? balances : []).filter(r => r.label === "Amount paid" || r.label === "Remaining due").map(r =>
@@ -160,6 +188,17 @@ function wrapReceiptSheets(billNumber: string, copies: string): string {
     .receipt-items th {border-bottom:1px dashed black}
     .receipt-items :is(th,td):first-child {padding-right:1ch;overflow-wrap:anywhere}
     .receipt-items :is(th,td):last-child {width:1%;min-width:10ch;text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+    .receipt-sections {width:100%;border-collapse:collapse;margin:.55em 0 .4em;border-block:1px solid black;font-size:11px}
+    .receipt-sections caption {text-align:right;font-size:10px}
+    .receipt-sections th,.receipt-sections td {padding:.22em .15em;text-align:right;vertical-align:top}
+    .receipt-sections thead th {border-bottom:1px dashed black;white-space:nowrap}
+    .receipt-sections :is(th,td) + :is(th,td) {padding-left:.7ch}
+    .receipt-sections thead th:first-child,.receipt-sections .section-item td:first-child {text-align:left}
+    .receipt-sections .section-item td:first-child {width:100%;overflow-wrap:anywhere}
+    .receipt-sections .section-item td:not(:first-child),.section-summary td {white-space:nowrap}
+    .receipt-sections .section-name th {border-top:1px dashed black;text-align:left}
+    .receipt-sections .section-summary th {font-weight:normal}
+    .receipt-sections .section-summary:last-child {font-weight:bold}
     .item-detail {font-size:11px}
     .receipt-total {border-top:1px dashed black;margin-top:.25em;padding-top:.25em;font-weight:bold}
     .amount {display:grid;grid-template-columns:minmax(0,1fr) auto;gap:1ch}
