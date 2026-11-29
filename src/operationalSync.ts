@@ -325,6 +325,13 @@ export function isExpenseCommand(kind: OperationalMutationKind) {
   return kind === "createExpense" || kind === "deleteExpense";
 }
 
+export function getOperationalConflictRefresh(conflicts: OperationalMutation[]) {
+  return {
+    expenses: conflicts.some(mutation => isExpenseCommand(mutation.kind)),
+    snapshot: conflicts.some(mutation => !isExpenseCommand(mutation.kind))
+  };
+}
+
 export type OperationalMutationPayload =
   | ExpenseCreatePayload
   | ExpenseDeletePayload
@@ -849,6 +856,8 @@ export function applyOperationalMutation(
   mutation: OperationalMutation,
   options?: { skipValidation?: boolean }
 ): AppData {
+  // The report and Realtime read the committed row. A receipt may predate a peer delete.
+  if (isExpenseCommand(mutation.kind)) return source;
   const appData = cloneValue(source);
   if (!options?.skipValidation) {
     const validation = validateOperationalMutation(appData, mutation);

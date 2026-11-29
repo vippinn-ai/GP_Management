@@ -229,6 +229,7 @@ import {
   shouldReapplyAcknowledgedOperationalMutation,
   type ComboDefinitionPayload,
   isExpenseCommand,
+  getOperationalConflictRefresh,
   type ExpenseCreatePayload,
   type ExpenseDeletePayload,
   type InventoryItemCreationPayload,
@@ -2568,7 +2569,9 @@ export default function App() {
             }
           }
         }
-        if (conflictMutations.length > 0) {
+        const refresh = getOperationalConflictRefresh(conflictMutations);
+        if (refresh.expenses) setNormalizedReportRefreshSignal(previous => previous + 1);
+        if (refresh.snapshot) {
           const conflictIds = new Set(conflictMutations.map((mutation) => mutation.id));
           const failedIds = new Set(failedMutations.map((mutation) => mutation.id));
           try {
@@ -2633,10 +2636,11 @@ export default function App() {
             );
           }
         } else {
+          const unresolved = new Map([...failedMutations, ...conflictMutations].map(entry => [entry.id, entry]));
           updatePendingOperationalMutations((previous) =>
             previous
               .filter((mutation) => !syncedIds.has(mutation.id))
-              .map((mutation) => failedMutations.find((failed) => failed.id === mutation.id) ?? mutation)
+              .map((mutation) => unresolved.get(mutation.id) ?? mutation)
           );
           const failureMessage = failedMutations.map((mutation) => mutation.failureReason).filter(Boolean).join(" ");
           const remainingConflicts = getOperationalConflictMessages(pendingOperationalMutationsRef.current.filter(entry => canViewPendingMutation(entry, operationalViewer())));

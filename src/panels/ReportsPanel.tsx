@@ -487,7 +487,7 @@ export function ReportsPanel(props: {
                   )}
                   <label>
                     <span>Date</span>
-                    <input type="date" value={expenseForm.spentAt} onChange={(event) => props.onExpenseFormChange({ ...expenseForm, spentAt: event.target.value })} />
+                    <input required type="date" value={expenseForm.spentAt} onChange={(event) => props.onExpenseFormChange({ ...expenseForm, spentAt: event.target.value })} />
                   </label>
                   <label className="field-span-full">
                     <span>Notes</span>

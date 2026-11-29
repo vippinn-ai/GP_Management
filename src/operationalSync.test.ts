@@ -3,6 +3,7 @@ import type { AppData } from "./types";
 import { isHoppedSessionContinuationRecoverable } from "./utils";
 import {
   applyOperationalMutation,
+  getOperationalConflictRefresh,
   canRetryFromSyncPanel,
   createOperationalMutationAcknowledgementRegistry,
   getOperationalMutationForDispatch,
@@ -77,6 +78,17 @@ function mutation(
 }
 
 describe("operational sync", () => {
+  it("preserves app state identity on expense acknowledgements and limits conflict recovery to the report", () => {
+    const data = createAppData();
+    const create: OperationalMutation = { id: "op", userId: "u", kind: "createExpense", label: "expense", entityType: "expense",
+      entityId: "expense", createdAt: "2026-11-29", baseVersion: 1, status: "conflict", payload: { audit_log_id: "audit", expected_revision: "revision" } };
+    const remove: OperationalMutation = { ...create, kind: "deleteExpense" };
+    for (const command of [create, remove]) {
+      expect(applyOperationalMutation(data, command, { skipValidation: true })).toBe(data);
+    }
+    expect(getOperationalConflictRefresh([create, remove])).toEqual({ expenses: true, snapshot: false });
+    expect(getOperationalConflictRefresh([remove, { ...remove, kind: "hopSession" }])).toEqual({ expenses: true, snapshot: true });
+  });
   it("retains the original unknown hop across a reload even when the session has left the open floor", () => {
     const data = createAppData();
     const queued: OperationalMutation = {
