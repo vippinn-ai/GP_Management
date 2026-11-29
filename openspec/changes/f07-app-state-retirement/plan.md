@@ -85,3 +85,5 @@ After Apply Combo acknowledgement reached production, move [one-off expense Add 
 After one-off expenses reached production, qualify [recurring template Create, Edit and January backfill](recurring-template-commands.md), including the separate lifecycle and override writers that must remain compatible.
 
 Recurring template Create, Edit and January backfill completed [staging qualification](template-staging.md). Before any production release, use the existing pre/post laptop and mobile sync checks. Subsequent retirement work can address Activate/Deactivate, Delete and monthly overrides, including deletion racing with an override.
+
+Final staging build 99cd7f8 passed the additional missed-final-event qualification. [Evidence and measured quiet-check cost](template-staging.md).
