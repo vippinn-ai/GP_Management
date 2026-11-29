@@ -1,0 +1,7 @@
+# Recurring template Create, Edit and January backfill
+
+Open from production expense release 5309e60. Move the administrator's monthly template editor and optional January backfill to a venue-scoped database command. Preserve original creator, active state, notes, amount, category, month and overrides. Backfill extends the template's start to January of the year offered. Keep an intentionally earlier start intact. Monthly costs are calculated from the template and applicable overrides across the selected days; none of these commands creates a paid expense.
+
+Record each old writer's shared snapshot lock, JSON patch, UPDATE and elapsed time in staging; measure the submitting and observing terminal separately. For every new command, record the authoritative row, audit, event and identity-bound durable receipt atomically without rewriting the global snapshot. Check the exact revision the operator reviewed for edit and backfill. Recover lost responses after reload without reviving old form values, undoing a peer's edit, or reissuing a resolved prompt.
+
+Qualify full and partial months on two terminals, including January before/after backfill, a range crossing the start month, normalized net profit, actual one-off expense totals, and existing monthly overrides. Preserve the separate legacy Active, Delete and override actions. Test competing edits, role restrictions, and the compatible writer-off client. Independent code and architecture sign-off and staged fixture reconciliation precede any separate production decision.

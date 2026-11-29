@@ -81,3 +81,5 @@ Next staging qualification: [Combo Archive and Restore](combo-availability.md). 
 After Combo Archive and Restore reached production, the [Apply Combo acknowledgement specification](tab-combo-acknowledgement.md) became the active staging task. Measure immediate rejection on the previous build, then verify that the applying operator can use the exact committed revision while a competing operator's unseen changes still require review. [Baseline and staging results](tab-revision-staging.md)
 
 After Apply Combo acknowledgement reached production, move [one-off expense Add and Delete](one-off-expenses.md) off the generic snapshot writer. Compare the same report windows and two signed-in operators in staging.
+
+After one-off expenses reached production, qualify [recurring template Create, Edit and January backfill](recurring-template-commands.md), including the separate lifecycle and override writers that must remain compatible.
