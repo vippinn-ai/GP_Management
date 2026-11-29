@@ -1,4 +1,4 @@
-"""One outbound-only Windows print worker for an enrolled venue till."""
+"""One outbound-only local print worker for an enrolled venue till."""
 
 import argparse
 from contextlib import contextmanager
@@ -16,7 +16,7 @@ import time
 from urllib import request, error
 from urllib.parse import urlsplit
 
-from receipt import receipt
+from receipt import BRAND_LOGO, receipt
 
 
 class NoRedirect(request.HTTPRedirectHandler):
@@ -85,6 +85,8 @@ def windows_spool(printer, paper):
         str(Path(__file__).with_name("spool.ps1").resolve()),
         "-Printer",
         printer,
+        "-LogoFile",
+        str(BRAND_LOGO),
     ]
     # ASCII JSON protects Unicode text across Windows PowerShell codepages.
     subprocess.run(
@@ -117,7 +119,7 @@ def drain_one(db, venue, spool):
         venue.outcome(
             row["attempt"],
             status,
-            "Windows driver accepted copy" if status == "spooled" else "Inspect printer and Windows queue",
+            "Print transport accepted copy" if status == "spooled" else "Inspect printer and local queue",
         )
         db.execute("UPDATE attempts SET status=?,acknowledged=1 WHERE attempt=?", (status, row["attempt"]))
         return True
@@ -171,9 +173,23 @@ def main():
     p.add_argument("--printer", required=True)
     p.add_argument("--journal", type=Path, required=True)
     p.add_argument("--ca", help="Optional venue TLS root certificate in PEM format")
+    from mac_usb import BRIDGE, CUT, QUALIFIED_CUT, mac_spool, validate_uri
+
+    p.add_argument(
+        "--renderer", type=Path, default=BRIDGE / "mac-raster", help="Compiled macOS receipt renderer"
+    )
+    p.add_argument("--cut", choices=CUT, default=QUALIFIED_CUT, help="macOS USB cutter command")
     args = p.parse_args()
-    if sys.platform != "win32":
-        p.error("Windows and the installed local GPOS80 driver are required for live dispatch")
+    if sys.platform == "darwin":
+        validate_uri(args.printer)
+        if not os.access(args.renderer, os.X_OK):
+            p.error("Build the macOS receipt renderer first (see the bridge README)")
+        spool = lambda paper: mac_spool(args.printer, args.renderer.resolve(), args.cut, paper)
+    elif sys.platform == "win32":
+        spool = lambda paper: windows_spool(args.printer, paper)
+    else:
+        p.error("Use an enrolled Windows or macOS till")
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     token = os.environ.get("BP_VENUE_PRINT_TOKEN", "").strip()
     if not token:
         p.error("Set BP_VENUE_PRINT_TOKEN to the enrolled till's device credential")
@@ -182,8 +198,8 @@ def main():
         db = journal(args.journal)
         while True:
             try:
-                if not drain_one(db, venue, lambda paper: windows_spool(args.printer, paper)):
-                    time.sleep(2)
+                if not drain_one(db, venue, spool):
+                    time.sleep(0.25)
             except (OSError, HTTPException, ValueError) as failure:
                 logging.error("Venue communication: %s", type(failure).__name__)
                 time.sleep(5)

@@ -1,8 +1,11 @@
 """Format a canonical venue-service snapshot for a single GPOS80 copy."""
 
 import re
+from pathlib import Path
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
+
+BRAND_LOGO = Path(__file__).resolve().parents[3] / "Branding" / "Logo.png"
 
 IST = timezone(timedelta(hours=5, minutes=30))
 

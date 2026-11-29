@@ -1,5 +1,8 @@
 # Print one immutable receipt copy through the Windows driver's text/graphics path.
-param([Parameter(Mandatory=$true)][string]$Printer)
+param(
+    [Parameter(Mandatory=$true)][string]$Printer,
+    [Parameter(Mandatory=$true)][string]$LogoFile
+)
 $ErrorActionPreference = "Stop"
 Add-Type -AssemblyName System.Drawing
 $paper = [Console]::In.ReadToEnd() | ConvertFrom-Json
@@ -18,6 +21,9 @@ $brush = [Drawing.Brushes]::Black
 $script:row = 0
 $script:remainder = $null
 $script:printedQr = $false
+$script:printedLogo = $false
+# Load before beginning the document so a missing deployment asset cannot produce an unbranded copy.
+$logo = [Drawing.Image]::FromFile($LogoFile)
 $format = [Drawing.StringFormat]::new()
 $format.FormatFlags = [Drawing.StringFormatFlags]::LineLimit
 $doc.add_PrintPage({
@@ -27,6 +33,21 @@ $doc.add_PrintPage({
     $height = $page.PageSettings.PrintableArea.Height
     if ($width -lt 160 -or $height -lt 90) { throw "Driver paper size is too small" }
     $y = [single]0
+    if (-not $script:printedLogo) {
+        # Windows PrintDocument uses hundredths of an inch. The web bill uses a 34 mm logo.
+        $logoWidth = [single][Math]::Min(134.0, $width - 26.0)
+        $logoHeight = [single]($logoWidth * $logo.Height / $logo.Width)
+        $panelWidth = [single]($logoWidth + 24)
+        $panelHeight = [single]($logoHeight + 16)
+        if ($panelHeight + 4 -gt $height) { throw "Receipt logo exceeds driver page height" }
+        $panelX = [single](($width - $panelWidth) / 2)
+        $g.FillRectangle($brush, $panelX, [single]0, $panelWidth, $panelHeight)
+        $g.InterpolationMode = [Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+        $imageRect = [Drawing.RectangleF]::new(($width - $logoWidth) / 2, 8, $logoWidth, $logoHeight)
+        $g.DrawImage($logo, $imageRect)
+        $y = [single]($panelHeight + 4)
+        $script:printedLogo = $true
+    }
     while ($script:row -lt $paper.rows.Count) {
         $item = $paper.rows[$script:row]
         $useFont = switch ($item.style) { "heading" { $title } "emphasis" { $bold } default { $font } }
@@ -72,4 +93,4 @@ $doc.add_PrintPage({
     }
     $page.HasMorePages = $false
 })
-try { $doc.Print() } finally { $format.Dispose(); $title.Dispose(); $bold.Dispose(); $font.Dispose(); $doc.Dispose() }
+try { $doc.Print() } finally { $logo.Dispose(); $format.Dispose(); $title.Dispose(); $bold.Dispose(); $font.Dispose(); $doc.Dispose() }

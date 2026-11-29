@@ -14,3 +14,23 @@ py -3 worker.py --url https://venue.lan --printer GPOS80 --journal C:\VenuePOS\p
 A successful submission means the spooler accepted the copy. Inspect the Windows queue and paper to determine physical completion. After a power loss during dispatch, an uncertain result is recorded for the operator. An interrupted acknowledgement is retried using the same attempt ID without sending another print. If the desk still has an unresolved copy, use the venue's audited print-resolution action after inspecting the spooler. Retain the journal on service restarts.
 
 For local software qualification, run python -B -m unittest discover -s scripts/gpos80/bridge from the repository root. The injected printer verifies the document and durable protocol. Physical cut, driver graphics, paper-out handling and printed QR scanning remain hardware qualification on each till.
+
+The Windows driver draws the original `Branding/Logo.png` once at the top of each copy. Provision that image at its original repository-relative path alongside the helper, and verify both the logo and per-document cutter setting on every delivered Windows unit.
+
+### macOS USB G-POS INDIA 80mm Series
+
+The Mac path uses the original `Branding/Logo.png` from the web receipt. The native renderer prints a 576-dot monochrome receipt, including Unicode text and any current customer payment QR. Compile it once on the Mac or provision the same compiled architecture with the checkout. Keep the original logo and worker files in their repository layout.
+
+~~~sh
+swiftc -O scripts/gpos80/bridge/mac-raster.swift -o /private/tmp/mac-raster
+/usr/sbin/lpinfo -v
+python3 scripts/gpos80/bridge/worker.py --url https://venue.lan \
+  --printer 'usb://G-POS%20INDIA/80mm%20Series?serial=ACTUAL_SERIAL' \
+  --journal /secure/print-journal.sqlite --ca /secure/venue-ca.pem --renderer /private/tmp/mac-raster
+~~~
+
+For permanent provisioning install the compiled renderer in the worker's protected application directory. Set the worker credential as described above. The browser and worker must use the same venue service and till assignment. Run one worker per USB unit. The worker polls every quarter second while idle and journals each individual copy before dispatch.
+
+This G-POS model on the tested Mac fully separated a standalone diagnostic using six line feeds, ESC i, then one line feed. The default `--cut esc-i` emits this sequence once at the end of each copy. GS V full and feed-and-partial both left the full paper width attached on the tested unit. Select alternate commands only when qualifying a different unit. USB acceptance and the logged render/transport durations show when the service submitted the copy. Inspect the paper before resolving any uncertain transmission.
+
+Run `python3 -B -m unittest discover -s scripts/gpos80/bridge` with the requirements installed. The macOS tests compile the renderer, check raster bands, branding, Unicode, QR orientation, cut bytes, two independently journalled dispatches and ambiguous USB failure using an injected sink.
