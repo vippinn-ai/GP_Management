@@ -47,9 +47,15 @@ describe("ReportsPanel normalized reads", () => {
       }
     } as unknown as Parameters<typeof ReportsPanel>[0];
 
-    render(<ReportsPanel {...props} />);
+    const initial = { ...props.normalizedReports!, ready: false, loading: false, error: "" };
+    const { rerender } = render(<ReportsPanel {...props} normalizedReports={initial} />);
+    expect(screen.getByText("Loading report data from the backend...")).toBeInTheDocument();
+    expect(screen.queryByText(/temporarily unavailable/)).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Retry" })).toBeDisabled();
+    expect(screen.queryByText("Gross Revenue")).not.toBeInTheDocument();
 
-    expect(screen.getByText(/Report data is temporarily unavailable/)).toBeInTheDocument();
+    rerender(<ReportsPanel {...props} />);
+    expect(screen.getByText(/Report data is temporarily unavailable. Backend report read failed/)).toBeInTheDocument();
     expect(screen.queryByText("Gross Revenue")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Export CSV" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Export Excel" })).not.toBeInTheDocument();

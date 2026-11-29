@@ -160,15 +160,15 @@ export function ReportsPanel(props: {
         </div>
         <div className={`read-only-banner ${props.normalizedReports.error ? "is-warning" : ""}`}>
           <span>
-            {props.normalizedReports.loading
-              ? "Loading report data from the backend..."
-              : `Report data is temporarily unavailable. ${props.normalizedReports.error || "Please retry."}`}
+            {props.normalizedReports.error
+              ? `Report data is temporarily unavailable. ${props.normalizedReports.error}`
+              : "Loading report data from the backend..."}
           </span>
           <button
             className="secondary-button"
             type="button"
             onClick={props.normalizedReports.onRefresh}
-            disabled={props.normalizedReports.loading}
+            disabled={!props.normalizedReports.error || props.normalizedReports.loading}
           >
             Retry
           </button>

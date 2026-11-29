@@ -1369,6 +1369,7 @@ export default function App() {
   const normalizedReportDataReady =
     normalizedReportReadsEnabled &&
     normalizedReportState.loaded &&
+    !normalizedReportState.loading &&
     !normalizedReportState.error &&
     normalizedReportState.queryKey === normalizedReportQueryKey;
   const analyticsSummaryDataReady =
