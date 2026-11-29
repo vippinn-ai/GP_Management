@@ -2,6 +2,7 @@ import { createClient } from "@supabase/supabase-js";
 import { describe, expect, it, vi } from "vitest";
 import { canRetryFromSyncPanel, hasPinnedOperationalCommand, type OperationalMutation } from "../operationalSync";
 import { DEFAULT_BACKEND_FEATURE_FLAGS } from "./featureFlags";
+import { loadNormalizedComboData, loadNormalizedCombosByIds } from "./normalizedReads";
 import { loadNormalizedRealtimeOverlay } from "./normalizedRealtime";
 import { invokeOperationalMutationRpc } from "./rpcClient";
 
@@ -36,6 +37,39 @@ function scenario(action: "archive" | "restore", options: { revision?: number; a
 }
 
 describe("normalized combo availability", () => {
+  it.each(["bootstrap", "event"] as const)("hydrates a restored sparse combo as one complete revision during %s", async path => {
+    const group = { id: "g", label: "Drinks", requiredQuantity: 1, optionIds: ["tea", "coffee"] };
+    const full = { stationIds: ["t1", "t2"], fixedItems: [{ id: "snack", sellableOptionId: "nuts", quantity: 2 }],
+      choiceGroups: [group, { ...group, id: "g2", label: "Side dish", optionIds: ["fries"] }] };
+    const listed = { organization_id: "org", id: "combo", name: "Old", type: "game", active: false,
+      definition_revision: 4, availability_owned: true, definition_owned: false, price: 8, included_minutes: 15,
+      raw_data: {}, combo_station_targets: [{ combo_id: "combo", station_id: "t1" }], combo_fixed_items: [],
+      combo_choice_groups: [{ combo_id: "combo", id: "g", label: "Drinks", required_quantity: 1, raw_data: {},
+        combo_choice_options: [{ combo_id: "combo", choice_group_id: "g", option_id: "tea" }] }] };
+    const fetch = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+      if (new URL(String(url)).pathname.endsWith("/combos")) return Response.json([listed]);
+      expect(new URL(String(url)).pathname).toMatch(/rpc\/read_combo_availability_recipes$/);
+      expect(JSON.parse(String(init?.body))).toEqual({ p_organization_id: "org", p_ids: ["combo"] });
+      // Definition adoption can occur between the listings query and the atomic recipe read.
+      return Response.json([{ ...listed, definition_owned: path === "event", definition_revision: 5,
+        active: true, name: "Updated", price: 12, raw_data: full }]);
+    });
+    const client = createClient("https://combo.example.test", "test-key", { auth: { persistSession: false, autoRefreshToken: false },
+      global: { fetch } });
+    const combos = path === "bootstrap" ? (await loadNormalizedComboData("org", client)).combos :
+      await loadNormalizedCombosByIds("org", ["combo"], client);
+    expect(combos).toHaveLength(1);
+    expect(combos[0]).toMatchObject({ name: "Updated", active: true, definitionRevision: 5, price: 12, ...full });
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it("fails closed when a marked sparse row has no complete result", async () => {
+    const client = createClient("https://combo.example.test", "test-key", { auth: { persistSession: false, autoRefreshToken: false },
+      global: { fetch: async url => Response.json(new URL(String(url)).pathname.endsWith("/combos") ?
+        [{ id: "combo", definition_revision: 1, availability_owned: true, raw_data: {} }] : []) } });
+    await expect(loadNormalizedCombosByIds("org", ["combo"], client)).rejects.toThrow("recipe is missing");
+  });
+
   it.each(["archive", "restore"] as const)("pins and recovers an explicit %s command with its actor audit", async action => {
     const { mutation, client } = scenario(action);
     expect(hasPinnedOperationalCommand(mutation)).toBe(true);

@@ -98,6 +98,7 @@ interface SaleVariantRow {
 }
 
 interface ComboRow {
+  availability_owned?: boolean;
   definition_owned?: boolean;
   definition_revision?: number;
   id: string;
@@ -618,6 +619,7 @@ function readOwnedComboRecipe(raw: Record<string, unknown>, comboId: string) {
 export function mapNormalizedComboPackage(
   row: ComboRow,
   params: {
+    completeRawRecipe?: boolean;
     stationIds?: string[];
     fixedItems?: ComboFixedItem[];
     choiceGroups?: ComboChoiceGroup[];
@@ -626,7 +628,10 @@ export function mapNormalizedComboPackage(
   const raw = toRecord(row.raw_data);
   const comboType = toComboType(row.type, toComboType(raw.type, "game"));
   // Owned definitions store all recipe arrays with the parent revision. Embedded relationships can be capped by PostgREST.
-  const recipe = row.definition_owned ? readOwnedComboRecipe(raw, row.id) : {
+  if (row.availability_owned && !row.definition_owned && !params.completeRawRecipe) {
+    throw new Error(`A complete recipe read is required for combo ${row.id}.`);
+  }
+  const recipe = row.definition_owned || params.completeRawRecipe ? readOwnedComboRecipe(raw, row.id) : {
     fixedItems: params.fixedItems?.length ? params.fixedItems : mapRawComboFixedItems(raw.fixedItems),
     choiceGroups: params.choiceGroups?.length ? params.choiceGroups : mapRawComboChoiceGroups(raw.choiceGroups),
     stationIds: params.stationIds?.length ? params.stationIds : toStringArray(raw.stationIds)
@@ -1210,18 +1215,38 @@ function comboQuery(organizationId: string, client: SupabaseClient) {
     .order("option_id", { referencedTable: "combo_choice_groups.combo_choice_options" });
 }
 
-function mapJoinedCombos(rows: JoinedComboRow[]): ComboPackage[] {
-  const groups = rows.flatMap(row => row.combo_choice_groups);
-  return buildNormalizedComboData({ combos: rows, stationTargets: rows.flatMap(row => row.combo_station_targets),
-    fixedItems: rows.flatMap(row => row.combo_fixed_items), choiceGroups: groups,
+async function hydrateJoinedCombos(organizationId: string, rows: JoinedComboRow[], client: SupabaseClient): Promise<ComboPackage[]> {
+  const sparse = rows.filter(row => row.availability_owned && !row.definition_owned);
+  const embedded = rows.filter(row => !row.availability_owned || row.definition_owned);
+  const groups = embedded.flatMap(row => row.combo_choice_groups);
+  const combos = buildNormalizedComboData({ combos: embedded, stationTargets: embedded.flatMap(row => row.combo_station_targets),
+    fixedItems: embedded.flatMap(row => row.combo_fixed_items), choiceGroups: groups,
     choiceOptions: groups.flatMap(group => group.combo_choice_options) }).combos;
+  const byId = new Map(combos.map(combo => [combo.id, combo]));
+  // Each result contains the parent and its entire recipe at a single database snapshot.
+  for (let start = 0; start < sparse.length; start += 100) {
+    const batch = sparse.slice(start, start + 100);
+    const expected = new Map(batch.map(row => [row.id, row.definition_revision]));
+    const complete = await readMany<ComboRow & { organization_id: string }>(client.rpc("read_combo_availability_recipes", {
+      p_organization_id: organizationId, p_ids: [...expected.keys()]
+    }), "reading complete combo availability recipes");
+    for (const row of complete) {
+      const revision = expected.get(row.id);
+      if (row.organization_id !== organizationId || revision === undefined || !Number.isSafeInteger(row.definition_revision) ||
+          (row.definition_revision ?? -1) < revision) throw new Error("Unable to verify the complete combo recipe.");
+      expected.delete(row.id);
+      byId.set(row.id, mapNormalizedComboPackage(row, { completeRawRecipe: true }));
+    }
+    if (expected.size) throw new Error("A complete combo recipe is missing.");
+  }
+  return rows.map(row => byId.get(row.id)!);
 }
 
 export async function loadNormalizedCombosByIds(organizationId: string, ids: string[], client: SupabaseClient): Promise<ComboPackage[]> {
   if (!ids.length) return [];
   const rows = await readMany<JoinedComboRow>(comboQuery(organizationId, client).in("id", ids).returns<JoinedComboRow[]>(),
     "reading combo definitions");
-  return mapJoinedCombos(rows);
+  return hydrateJoinedCombos(organizationId, rows, client);
 }
 
 export async function loadMissedComboDefinitions(organizationId: string, previous: ComboPackage[], client: SupabaseClient,
@@ -1252,7 +1277,7 @@ export async function loadNormalizedComboData(
   for (;;) {
     const rows = await readMany<JoinedComboRow>(comboQuery(organizationId, client)
       .gt("id", after).order("id").limit(250).returns<JoinedComboRow[]>(), "loading normalized combo definitions");
-    combos.push(...mapJoinedCombos(rows));
+    combos.push(...await hydrateJoinedCombos(organizationId, rows, client));
     if (rows.length < 250) return { combos: combos.sort((a, b) => a.name.localeCompare(b.name)) };
     after = rows[rows.length - 1].id;
   }
