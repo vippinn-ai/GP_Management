@@ -103,6 +103,25 @@ class MacRasterTests(unittest.TestCase):
             for x in range(3):
                 self.assertEqual(bit(center + 6 * x + 3, 6 * y + 3), int(qr[y][x]))
 
+    def test_centered_brand_and_contacts_on_the_rendered_slip(self):
+        from receipt import receipt
+
+        payload = render(receipt(job()), self.renderer)
+        offset = 2  # ESC @
+        heights = []
+        for _ in range(7):  # copy label, brand, lounge, two address lines and two phones
+            self.assertEqual(payload[offset:offset + 4], b"\x1dv0\x00")
+            stride, height = struct.unpack_from("<HH", payload, offset + 4)
+            offset += 8
+            band = payload[offset:offset + stride * height]
+            offset += len(band)
+            ink = [x for x in range(8 * stride)
+                   if any(b & (128 >> (x % 8)) for b in band[x // 8::stride])]
+            self.assertTrue(ink)
+            self.assertAlmostEqual((min(ink) + max(ink)) / 2, 287.5, delta=3)
+            heights.append(height)
+        self.assertGreater(heights[1], max(heights[2:]))
+
     def test_pair_to_fake_usb_preserves_labels_and_cuts_each(self):
         fake = FakeVenue([job(), job("venue")])
         frames = []

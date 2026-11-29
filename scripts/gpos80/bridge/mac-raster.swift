@@ -36,8 +36,8 @@ func band(_ height: Int, draw: (CGContext) throws -> Void) throws {
     output.write(payload)
 }
 
-func styled(_ text: String, bold: Bool) -> NSAttributedString {
-    let font = CTFontCreateWithName((bold ? "Menlo-Bold" : "Menlo-Regular") as CFString, 20, nil)
+func styled(_ text: String, bold: Bool, size: CGFloat = 20) -> NSAttributedString {
+    let font = CTFontCreateWithName((bold ? "Menlo-Bold" : "Menlo-Regular") as CFString, size, nil)
     return NSAttributedString(string: text, attributes: [
         NSAttributedString.Key(kCTFontAttributeName as String): font,
         NSAttributedString.Key(kCTForegroundColorAttributeName as String): CGColor(gray: 0, alpha: 1)
@@ -56,8 +56,9 @@ func drawRow(_ row: Row) throws {
     }
     if row.style == "space" { try band(12) { _ in }; return }
     guard !row.text.isEmpty else { return }
-    let bold = row.style == "heading" || row.style == "emphasis"
-    let value = styled(row.text, bold: bold)
+    let centered = ["brand", "contact", "heading"].contains(row.style)
+    let bold = ["brand", "heading", "emphasis"].contains(row.style)
+    let value = styled(row.text, bold: bold, size: row.style == "brand" ? 28 : 20)
     let layout = CTTypesetterCreateWithAttributedString(value)
     let amount = row.right.map { CTLineCreateWithAttributedString(styled($0, bold: bold)) }
     let amountWidth = amount.map { CTLineGetTypographicBounds($0, nil, nil, nil) } ?? 0
@@ -73,7 +74,7 @@ func drawRow(_ row: Row) throws {
         let height = Int(ceil(ascent + descent + max(leading, 0))) + 3
         try band(height) { ctx in
             let y = ceil(descent) + 1
-            ctx.textPosition = CGPoint(x: row.style == "heading" ? max(8, (Double(width) - lineWidth) / 2) : 8, y: y)
+            ctx.textPosition = CGPoint(x: centered ? max(8, (Double(width) - lineWidth) / 2) : 8, y: y)
             CTLineDraw(line, ctx)
             if offset == 0, let right = amount {
                 ctx.textPosition = CGPoint(x: Double(width - 8) - amountWidth, y: y)

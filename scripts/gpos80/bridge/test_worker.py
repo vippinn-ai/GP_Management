@@ -95,7 +95,13 @@ class WorkerTests(unittest.TestCase):
         page = receipt(job(subtotal_paise=85000, discount_paise=0, round_off_paise=0))
         rows = page["rows"]
         self.assertEqual(rows[0], {"text": "CUSTOMER COPY", "style": "heading"})
-        self.assertEqual(rows[1], {"text": "BREAK PERFECT Gaming Lounge", "style": "normal"})
+        self.assertEqual(rows[1], {"text": "BREAK PERFECT", "style": "brand"})
+        self.assertEqual(rows[2:7], [
+            {"text": line, "style": "contact"}
+            for line in ("Gaming Lounge", "H2/17, 1st Floor, Rohini, Sec-11",
+                         "Delhi -110085 (ABOVE CRISPY BITES)", "+91 7011287542", "+91 9354898048")
+        ])
+        self.assertEqual(receipt(job("venue"))["rows"][1:7], rows[1:7])
         self.assertTrue(any(row["text"] == "Payment: CASH" for row in rows))
         self.assertIn({"text": "2 x Rs 425.00", "right": "Rs 850.00", "style": "normal"}, rows)
         self.assertEqual(

@@ -15,7 +15,7 @@ A successful submission means the spooler accepted the copy. Inspect the Windows
 
 For local software qualification, run python -B -m unittest discover -s scripts/gpos80/bridge from the repository root. The injected printer verifies the document and durable protocol. Physical cut, driver graphics, paper-out handling and printed QR scanning remain hardware qualification on each till.
 
-Windows and macOS share the same text-only thermal layout. Each copy starts with its centered label, followed by the venue name and contact details, bill information, item quantities and right-aligned rupee amounts. Dashed rules separate sections. Fiscal, allocation and recovery details come from the saved document. The footer follows any customer QR. Verify the Windows paper width and per-document cutter setting on each delivered till.
+Windows and macOS share the same text-only thermal layout. Each copy starts with its centered label, followed by a centered, larger bold BREAK PERFECT, Gaming Lounge, address and separate phone lines. Bill information and item quantities follow, with right-aligned rupee amounts. Dashed rules separate sections. Fiscal, allocation and recovery details come from the saved document. The footer follows any customer QR. Verify the Windows paper width and per-document cutter setting on each delivered till.
 
 ### macOS USB G-POS INDIA 80mm Series
 

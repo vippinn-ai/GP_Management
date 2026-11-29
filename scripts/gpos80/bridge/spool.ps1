@@ -13,7 +13,7 @@ $doc.DocumentName = [string]$paper.name
 $doc.PrintController = New-Object Drawing.Printing.StandardPrintController
 $font = [Drawing.Font]::new("Consolas",8)
 $bold = [Drawing.Font]::new("Consolas",8,[Drawing.FontStyle]::Bold)
-$title = [Drawing.Font]::new("Consolas",8,[Drawing.FontStyle]::Bold)
+$brand = [Drawing.Font]::new("Consolas",11,[Drawing.FontStyle]::Bold)
 $brush = [Drawing.Brushes]::Black
 $script:row = 0
 $script:remainder = $null
@@ -37,7 +37,7 @@ $doc.add_PrintPage({
             if ($item.style -eq "divider") { $g.DrawLine($dash, [single]0, [single]($y + 3), $width, [single]($y + 3)) }
             $y += 6; $script:row++; continue
         }
-        $useFont = switch ($item.style) { "heading" { $title } "emphasis" { $bold } default { $font } }
+        $useFont = switch ($item.style) { "brand" { $brand } "heading" { $bold } "emphasis" { $bold } default { $font } }
         $line = if ($null -eq $script:remainder) { [string]$item.text } else { $script:remainder }
         if ($line.Length -eq 0) { $script:row++; continue }
         $chars = 0
@@ -45,7 +45,7 @@ $doc.add_PrintPage({
         $rightWidth = if ($null -ne $item.right) { [Math]::Ceiling($g.MeasureString([string]$item.right,$useFont).Width) } else { 0 }
         $leftWidth = if ($rightWidth) { $width - $rightWidth - 4 } else { $width }
         if ($leftWidth -lt 10) { throw "Amount exceeds receipt width" }
-        $format.Alignment = if ($item.style -eq "heading") { [Drawing.StringAlignment]::Center } else { [Drawing.StringAlignment]::Near }
+        $format.Alignment = if ($item.style -in @("brand","contact","heading")) { [Drawing.StringAlignment]::Center } else { [Drawing.StringAlignment]::Near }
         $space = [Drawing.SizeF]::new($leftWidth,[Math]::Max(0,$height-$y))
         $size = $g.MeasureString($line,$useFont,$space,$format,[ref]$chars,[ref]$lines)
         if ($chars -eq 0) {
@@ -96,4 +96,4 @@ $doc.add_PrintPage({
     }
     $page.HasMorePages = $false
 })
-try { $doc.Print() } finally { $dash.Dispose(); $format.Dispose(); $title.Dispose(); $bold.Dispose(); $font.Dispose(); $doc.Dispose() }
+try { $doc.Print() } finally { $dash.Dispose(); $format.Dispose(); $brand.Dispose(); $bold.Dispose(); $font.Dispose(); $doc.Dispose() }
