@@ -19,6 +19,7 @@ import {
 } from "./normalizedRealtime";
 import {
   loadMissedCatalogEdits,
+  loadMissedComboDefinitions,
   loadInventoryCategoryNames,
   loadNormalizedAppDataOverlay,
   loadNormalizedAuditLogs,
@@ -119,11 +120,17 @@ function appendUniqueRecordsById<T extends { id: string }>(baseRecords: T[], nex
   return [...baseRecords, ...nextRecords.filter((record) => !existingIds.has(record.id))];
 }
 
-export function mergeNormalizedAppDataOverlay(baseAppData: AppData, overlayAppData: Partial<AppData>, editedCatalogItem?: AppData["inventoryItems"][number]): AppData {
+export function mergeNormalizedAppDataOverlay(baseAppData: AppData, overlayAppData: Partial<AppData>, editedCatalogItem?: AppData["inventoryItems"][number], savedCombo?: AppData["combos"][number]): AppData {
   const merged = {
     ...baseAppData,
     ...overlayAppData
   };
+  if (savedCombo) {
+    const current = merged.combos.find(combo => combo.id === savedCombo.id);
+    if ((savedCombo.definitionRevision ?? 0) >= (current?.definitionRevision ?? 0)) {
+      merged.combos = mergeRecordsById(merged.combos, [savedCombo]);
+    }
+  }
   if (editedCatalogItem) {
     const current = merged.inventoryItems.find(item => item.id === editedCatalogItem.id);
     if ((editedCatalogItem.catalogRowVersion ?? 0) >= (current?.catalogRowVersion ?? 0)) {
@@ -416,15 +423,25 @@ export function createNormalizedRemoteDataGateway(_flags: BackendFeatureFlags): 
   // An unrelated event can publish an older catalog between the RPC receipt
   // and this terminal receiving its own creation event. Keep confirmed rows
   // visible while the independently maintained subscription catches up.
-  const unobservedCreations = new Map<string, OperationalRpcCommitResult>();
-  function withAcknowledgedCreations(snapshot: RemoteAppDataSnapshot): RemoteAppDataSnapshot {
+  const unobservedDefinitions = new Map<string, OperationalRpcCommitResult>();
+  function withAcknowledgedDefinitions(snapshot: RemoteAppDataSnapshot): RemoteAppDataSnapshot {
     let data = snapshot.appData;
-    for (const [id, receipt] of unobservedCreations) {
+    for (const [id, receipt] of unobservedDefinitions) {
       if (receipt.organizationId !== snapshot.organizationId) continue;
+      if (receipt.savedCombo) {
+        const observed = snapshot.appData.combos.find(combo => combo.id === receipt.savedCombo!.id);
+        if (observed && (observed.definitionRevision ?? 0) >= (receipt.savedCombo.definitionRevision ?? 0) &&
+            snapshot.appData.auditLogs.some(audit => audit.id === receipt.canonicalChange?.auditLogs?.[0]?.id)) {
+          unobservedDefinitions.delete(id);
+        } else {
+          data = mergeNormalizedAppDataOverlay(data, receipt.canonicalChange ?? {}, undefined, receipt.savedCombo);
+        }
+        continue;
+      }
       const item = receipt.editedCatalogItem!;
       const observed = snapshot.appData.inventoryItems.find(entry => entry.id === item.id);
       if (observed && (observed.catalogRowVersion ?? 0) >= (item.catalogRowVersion ?? 0)) {
-        unobservedCreations.delete(id);
+        unobservedDefinitions.delete(id);
       } else {
         data = mergeNormalizedAppDataOverlay(data, receipt.canonicalChange ?? {}, item);
       }
@@ -435,7 +452,7 @@ export function createNormalizedRemoteDataGateway(_flags: BackendFeatureFlags): 
     async loadAppDataSnapshot() {
       if (_flags.normalizedBootstrap) {
         lastSnapshot = await loadNormalizedBootstrapSnapshot();
-        return withAcknowledgedCreations(lastSnapshot);
+        return withAcknowledgedDefinitions(lastSnapshot);
       }
       const snapshot = await appStateRemoteDataGateway.loadAppDataSnapshot();
       const overlay = await loadNormalizedAppDataOverlay({
@@ -506,7 +523,7 @@ export function createNormalizedRemoteDataGateway(_flags: BackendFeatureFlags): 
             } else {
               lastSnapshot = {
                 ...lastSnapshot,
-                appData: mergeNormalizedAppDataOverlay(lastSnapshot.appData, overlay.appData, overlay.editedCatalogItem),
+                appData: mergeNormalizedAppDataOverlay(lastSnapshot.appData, overlay.appData, overlay.editedCatalogItem, overlay.savedCombo),
                 version: overlay.appStateVersion ?? lastSnapshot.version,
                 sourceMutationId: overlay.sourceMutationId,
                 refreshedSlices: overlay.refreshedSlices
@@ -523,7 +540,7 @@ export function createNormalizedRemoteDataGateway(_flags: BackendFeatureFlags): 
               status: "success",
               skippedFullSnapshot: !overlay.requiresFullRefresh
             });
-            if (active) onChange(withAcknowledgedCreations(lastSnapshot));
+            if (active) onChange(withAcknowledgedDefinitions(lastSnapshot));
           } catch (error) {
             recordCompactRealtimeTelemetry({
               eventPayload: event,
@@ -548,17 +565,19 @@ export function createNormalizedRemoteDataGateway(_flags: BackendFeatureFlags): 
             let snapshot: RemoteAppDataSnapshot;
             if (!joined && previous && !needsFullRecovery) {
               const org = await resolveNormalizedOrganizationId(client);
-              const [live, catalogEdits, categories] = await Promise.all([
+              const [live, catalogEdits, categories, combos] = await Promise.all([
                 loadNormalizedLiveData(org, client),
                 _flags.normalizedCatalogEdit ? loadMissedCatalogEdits(org, previous.appData.inventoryItems, client) : [],
-                _flags.normalizedCatalogEdit ? loadInventoryCategoryNames(org, client) : undefined
+                _flags.normalizedCatalogEdit ? loadInventoryCategoryNames(org, client) : undefined,
+                _flags.normalizedComboReads ? loadMissedComboDefinitions(org, previous.appData.combos, client,
+                  _flags.normalizedComboDefinition || previous.appData.combos.some(combo => combo.definitionRevision !== undefined)) : []
               ]);
               // Snapshot stock history is read after the catalog. Repair both history
               // slices when the first subscription finds intervening item writes.
               const catalogChanged = catalogEdits.length > 0;
               const [movements, audits] = await Promise.all([
                 catalogChanged && _flags.normalizedStockMovement ? loadNormalizedBootstrapStockMovements(org, client) : undefined,
-                catalogChanged && _flags.normalizedCatalogEdit
+                (catalogChanged && _flags.normalizedCatalogEdit) || combos.length
                   ? loadNormalizedAuditLogs(org, { limit: NORMALIZED_BOOTSTRAP_RECENT_AUDIT_LOGS }, client) : undefined
               ]);
               const present = new Set(live.sessions.map((row) => row.id));
@@ -569,8 +588,9 @@ export function createNormalizedRemoteDataGateway(_flags: BackendFeatureFlags): 
                 customerTabIds: previous.appData.customerTabs.filter((row) => row.status === "open" && !tabs.has(row.id)).map((row) => row.id)
               }, client);
               const appData = mergeNormalizedAppDataOverlay(previous.appData, { ...live, ...(movements ? { stockMovements: movements } : {}), ...(audits ? { auditLogs: audits } : {}), ...(categories ? { inventoryCategories: categories } : {}) });
-              snapshot = { ...previous, refreshedSlices: catalogChanged ? ["catalog", "audit_logs", ...(movements ? ["stock_movements"] : [])] : [], appData: catalogEdits.reduce(
-                (data, item) => mergeNormalizedAppDataOverlay(data, {}, item), mergeNormalizedAppDataOverlay(appData, gone)
+              const withCombos = combos.reduce((data, combo) => mergeNormalizedAppDataOverlay(data, {}, undefined, combo), appData);
+              snapshot = { ...previous, refreshedSlices: combos.length ? ["combos", "audit_logs", ...(catalogChanged ? ["catalog", ...(_flags.normalizedStockMovement ? ["stock_movements"] : [])] : [])] : catalogChanged ? ["catalog", "audit_logs", ...(movements ? ["stock_movements"] : [])] : [], appData: catalogEdits.reduce(
+                (data, item) => mergeNormalizedAppDataOverlay(data, {}, item), mergeNormalizedAppDataOverlay(withCombos, gone)
               ) };
             } else {
               snapshot = await loadNormalizedBootstrapSnapshot();
@@ -580,7 +600,7 @@ export function createNormalizedRemoteDataGateway(_flags: BackendFeatureFlags): 
             if (active) {
               needsFullRecovery = false;
               lastSnapshot = snapshot;
-              onChange(withAcknowledgedCreations(snapshot));
+              onChange(withAcknowledgedDefinitions(snapshot));
             }
           }); } : undefined
         );
@@ -592,8 +612,8 @@ export function createNormalizedRemoteDataGateway(_flags: BackendFeatureFlags): 
   if (_flags.rpcOperationalWrites) {
     gateway.commitOperationalMutation = async (mutation) => {
       const receipt = await invokeOperationalMutationRpc(mutation);
-      if (mutation.kind === "createInventoryItem" && receipt.editedCatalogItem) {
-        unobservedCreations.set(mutation.id, receipt);
+      if ((mutation.kind === "createInventoryItem" && receipt.editedCatalogItem) || receipt.savedCombo) {
+        unobservedDefinitions.set(mutation.id, receipt);
       }
       return receipt;
     };

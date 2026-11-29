@@ -100,6 +100,7 @@ export interface ComboChoiceGroup {
 }
 
 export interface ComboPackage {
+  definitionRevision?: number;
   id: string;
   name: string;
   type?: ComboType;
@@ -121,6 +122,7 @@ export interface ComboAppliedChoice {
 }
 
 export interface SessionComboApplication {
+  definitionRevision?: number;
   id: string;
   comboId: string;
   comboName: string;

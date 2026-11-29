@@ -6,6 +6,7 @@ import { resolveNormalizedOrganizationId } from "./normalizedOrganization";
 import {
   loadNormalizedInventoryItemsByIds,
   loadInventoryCategoryNames,
+  loadNormalizedCombosByIds,
   loadNormalizedAppDataOverlay,
   loadNormalizedAuditLogsByIds,
   loadNormalizedLiveDataByIds,
@@ -27,6 +28,7 @@ export interface OperationalEventRow {
 
 export interface NormalizedRealtimeOverlay {
   appData: Partial<AppData>;
+  savedCombo?: AppData["combos"][number];
   editedCatalogItem?: AppData["inventoryItems"][number];
   refreshedSlices: string[];
   appStateVersion?: number;
@@ -201,6 +203,14 @@ export async function loadNormalizedRealtimeOverlay(
   const refreshedSlices: string[] = [];
   const appData: Partial<AppData> = {};
 
+  if (event.event_type === "combo_definition_saved" && event.entity_type === "combo" && _flags.normalizedComboReads) {
+    const [combos, audits] = await Promise.all([loadNormalizedCombosByIds(event.organization_id, [event.entity_id], client),
+      loadNormalizedAuditLogsByIds(event.organization_id, plan.auditLogIds, client)]);
+    if (combos.length !== 1 || combos[0].id !== event.entity_id || audits.length !== 1 ||
+        audits[0].entityType !== "combo" || audits[0].entityId !== event.entity_id) throw new Error("Unable to refresh the saved combo.");
+    return { appData: { auditLogs: audits }, savedCombo: combos[0], refreshedSlices: ["combos", "audit_logs"],
+      sourceMutationId, requiresFullRefresh: false };
+  }
   const stockEvent = _flags.normalizedStockMovement && event.event_type === "inventory_stock_movement_recorded";
   const availabilityEvent = event.event_type === "inventory_item_availability_changed" && _flags.normalizedCatalogEdit;
   if (event.entity_type === "inventory_item" && (availabilityEvent || stockEvent ||

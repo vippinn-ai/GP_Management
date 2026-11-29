@@ -1,13 +1,14 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { getSupabaseClient } from "../backend";
-import type { CatalogItemEditPayload, InventoryItemCreationPayload, InventoryItemAvailabilityPayload, InventoryStockMovementPayload, OperationalMutation, OperationalMutationKind } from "../operationalSync";
-import { loadNormalizedLiveDataByIds, loadNormalizedAuditLogsByIds, loadNormalizedInventoryItemsByIds, loadNormalizedStockMovementsByIds } from "./normalizedReads";
+import type { ComboDefinitionPayload, CatalogItemEditPayload, InventoryItemCreationPayload, InventoryItemAvailabilityPayload, InventoryStockMovementPayload, OperationalMutation, OperationalMutationKind } from "../operationalSync";
+import { loadNormalizedCombosByIds, loadNormalizedLiveDataByIds, loadNormalizedAuditLogsByIds, loadNormalizedInventoryItemsByIds, loadNormalizedStockMovementsByIds } from "./normalizedReads";
 import { resolveNormalizedOrganizationId } from "./normalizedOrganization";
 import type { OperationalRpcCommitResult } from "./types";
 
 const OPERATIONAL_RPC_TIMEOUT_MS = 15_000;
 
 export const OPERATIONAL_RPC_FUNCTION_NAMES: Record<OperationalMutationKind, string> = Object.freeze({
+  saveComboDefinition: "commit_combo_definition",
   createInventoryItem: "commit_inventory_item_creation",
   setInventoryItemAvailability: "commit_inventory_item_availability",
   recordInventoryStockMovement: "commit_inventory_stock_movement",
@@ -227,8 +228,9 @@ export async function invokeOperationalMutationRpc(
 ): Promise<OperationalRpcCommitResult> {
   const client = options.client ?? getSupabaseClient();
   const organizationId = options.organizationId ?? (await resolveNormalizedOrganizationId(client));
-  if (mutation.kind === "createInventoryItem" && (!mutation.organizationId || mutation.organizationId !== organizationId)) {
-    throw new Error("This creation belongs to a different or unverified venue. Restore the original venue before retrying.");
+  const comboCommand = mutation.kind === "saveComboDefinition";
+  if ((comboCommand || mutation.kind === "createInventoryItem") && (!mutation.organizationId || mutation.organizationId !== organizationId)) {
+    throw new Error("This command belongs to a different or unverified venue. Restore the original venue before retrying.");
   }
   const canonicalHop = mutation.kind === "hopSession" && Boolean(mutation.hopRevision);
   const canonicalRejection = mutation.kind === "rejectSession" && Boolean(mutation.rejectionRevision);
@@ -247,10 +249,11 @@ export async function invokeOperationalMutationRpc(
   const availability = mutation.kind === "setInventoryItemAvailability" ? mutation.payload as InventoryItemAvailabilityPayload : undefined;
   const creation = mutation.kind === "createInventoryItem" ? mutation.payload as InventoryItemCreationPayload : undefined;
   const inventoryCommand = Boolean(creation) || catalogEdit || stockCommand || Boolean(availability);
-  const payload = canonicalHop || rejection || inventoryCommand ? {
+  const payload = canonicalHop || rejection || inventoryCommand || comboCommand ? {
     organization_id: organizationId, mutation_id: mutation.id, mutation_kind: mutation.kind,
+    ...(comboCommand ? { user_id: mutation.userId } : {}),
     entity_type: mutation.entityType, entity_id: mutation.entityId,
-    payload: inventoryCommand ? mutation.payload : rejection
+    payload: inventoryCommand || comboCommand ? mutation.payload : rejection
       ? { reason: rejectedEntity.closeReason, audit_log_id: auditId, expected_revision: mutation.rejectionRevision }
       : { effective_ended_at: session.endedAt, audit_log_id: auditId, expected_revision: mutation.hopRevision }
   } : buildOperationalRpcPayload(mutation, organizationId);
@@ -279,6 +282,28 @@ export async function invokeOperationalMutationRpc(
     organizationId,
     rpcName
   });
+  if (comboCommand) {
+    const row = toRecord(result.data);
+    const command = mutation.payload as ComboDefinitionPayload;
+    const revision = command.action === "create" ? 1 : (command.expected_revision ?? NaN) + 1;
+    if (row.organization_id !== organizationId || row.entity_id !== mutation.entityId || row.entity_type !== "combo" ||
+        row.mutation_id !== mutation.id || row.mutation_kind !== mutation.kind || !mapped.eventId ||
+        row.action !== command.action || row.definition_revision !== revision || row.active !== command.combo.active) {
+      throw new Error("The combo save receipt could not be verified. Recover it in Live actions.");
+    }
+    const [combos, audits] = await Promise.all([loadNormalizedCombosByIds(organizationId, [mutation.entityId], client),
+      loadNormalizedAuditLogsByIds(organizationId, [command.audit_log_id], client)]);
+    const combo = combos[0];
+    if (combos.length !== 1 || combo.id !== mutation.entityId || combo.definitionRevision === undefined ||
+        combo.definitionRevision < revision || (combo.definitionRevision === revision && combo.active !== row.active) ||
+        audits.length !== 1 || audits[0].id !== command.audit_log_id || audits[0].userId !== mutation.userId ||
+        audits[0].entityType !== "combo" || audits[0].entityId !== combo.id ||
+        audits[0].action !== (command.action === "create" ? "combo_created" : "combo_updated")) {
+      throw new Error("The saved combo and audit could not be verified. Recover them in Live actions.");
+    }
+    mapped.savedCombo = combo;
+    mapped.canonicalChange = { auditLogs: audits };
+  }
   if (inventoryCommand) {
     const row = toRecord(result.data);
     const edit = mutation.payload as CatalogItemEditPayload | InventoryItemCreationPayload | InventoryStockMovementPayload | InventoryItemAvailabilityPayload;

@@ -1,6 +1,7 @@
 import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useClock } from "./hooks/useClock";
 import { useAppSync, type RemoteRestoreState } from "./hooks/useAppSync";
+import { RepeatComboAction } from "./components/RepeatComboAction";
 import { Modal } from "./components/Modal";
 import { LoadingOverlay } from "./components/LoadingOverlay";
 import { AppLoadingScreen } from "./components/AppLoadingScreen";
@@ -172,8 +173,7 @@ import {
   getPreviousRange,
   prorateFactor,
   getReportRange,
-  resolveComboChoiceSelections,
-  resolveComboFixedSelections,
+  buildComboApplication,
   getSellableInventoryOptions,
   getStockUnitsPerSale,
   getSessionCheckoutLines,
@@ -225,6 +225,7 @@ import {
   rebasePendingMutations,
   savePendingOperationalMutations,
   shouldReapplyAcknowledgedOperationalMutation,
+  type ComboDefinitionPayload,
   type InventoryItemCreationPayload,
   type OperationalMutation,
   type OperationalMutationKind,
@@ -529,6 +530,10 @@ export default function App() {
   const [activeInventoryPanelView, setActiveInventoryPanelView] = useState<InventoryPanelView>("catalog");
   const [inventoryReportSearch, setInventoryReportSearch] = useState("");
   const [debouncedInventoryReportSearch, setDebouncedInventoryReportSearch] = useState("");
+  const comboSaveInFlightRef = useRef(false);
+  const comboDraftMutationIdRef = useRef<string | null>(null);
+  const [comboSaveError, setComboSaveError] = useState("");
+  const [comboSaving, setComboSaving] = useState(false);
   const [comboDraft, setComboDraft] = useState<ComboPackage>(() => createComboDraft());
   const [selectedCustomerTabId, setSelectedCustomerTabId] = useState<string | null>(null);
   const [selectedCustomerProfileId, setSelectedCustomerProfileId] = useState<string | null>(null);
@@ -2461,7 +2466,7 @@ export default function App() {
             const lineReconciliation = getCustomerTabLineIdReconciliation(mutation, result);
             let reconciledData = reconcileOperationalRpcResult(appDataRef.current, mutation, result);
             if (result.canonicalChange) {
-              reconciledData = mergeNormalizedAppDataOverlay(reconciledData, result.canonicalChange, result.editedCatalogItem);
+              reconciledData = mergeNormalizedAppDataOverlay(reconciledData, result.canonicalChange, result.editedCatalogItem, result.savedCombo);
             } else if (mutation.optimistic === false || shouldReapplyAcknowledgedOperationalMutation(mutation.kind)) {
               reconciledData = applyOperationalMutation(reconciledData, mutation, { skipValidation: true });
             }
@@ -2502,6 +2507,9 @@ export default function App() {
               itemCreationDraftIdRef.current = null;
               setItemCreationError("");
               resetItemForm();
+            }
+            if (mutation.kind === "saveComboDefinition" && comboDraftMutationIdRef.current === mutation.id) {
+              changeComboDraft(createComboDraft());
             }
             syncedIds.add(mutation.id);
           } catch (error) {
@@ -2972,27 +2980,6 @@ export default function App() {
 
   function getAvailableCombosForStation(stationId?: string) {
     return getCombosForStation(appData.combos, stationId);
-  }
-
-  function buildComboApplication(
-    combo: ComboPackage,
-    choices: Record<string, string[]> = {}
-  ): SessionComboApplication | null {
-    const fixedItems = resolveComboFixedSelections(combo, sellableInventoryOptions);
-    const choiceSelections = resolveComboChoiceSelections(combo, sellableInventoryOptions, choices);
-    if (!fixedItems || !choiceSelections) {
-      return null;
-    }
-    return {
-      id: createId("combo-app"),
-      comboId: combo.id,
-      comboName: combo.name,
-      price: combo.price,
-      includedMinutes: combo.type === "consumables" ? 0 : combo.includedMinutes,
-      appliedAt: new Date().toISOString(),
-      fixedItems,
-      choices: choiceSelections
-    };
   }
 
   function getComboSessionItems(application: SessionComboApplication): SessionItem[] {
@@ -3667,7 +3654,11 @@ export default function App() {
     const combo = draftValue.comboId
       ? appData.combos.find((entry) => entry.id === draftValue.comboId && (entry.type ?? "game") === "game" && entry.active && entry.stationIds.includes(station.id))
       : undefined;
-    const comboApplication = combo ? buildComboApplication(combo, draftValue.comboChoices) : null;
+    if (draftValue.comboId && !combo) {
+      showLiveSyncAlert("The selected combo is no longer available on this station. Review the session before starting.");
+      return;
+    }
+    const comboApplication = combo ? buildComboApplication(combo, sellableInventoryOptions, draftValue.comboChoices) : null;
     if (combo && !comboApplication) {
       window.alert("Select all required combo choices before starting this session.");
       return;
@@ -4078,7 +4069,7 @@ export default function App() {
     });
   }
 
-  function repeatSessionCombo(sessionId: string) {
+  function repeatSessionCombo(sessionId: string, choices: Record<string, string[]>) {
     if (!activeUser) {
       return;
     }
@@ -4087,17 +4078,12 @@ export default function App() {
     if (!session || !previousApplication) {
       return;
     }
-    const repeatedApplication: SessionComboApplication = {
-      ...previousApplication,
-      id: createId("combo-app"),
-      appliedAt: new Date().toISOString(),
-      fixedItems: previousApplication.fixedItems.map((item) => ({ ...item })),
-      choices: previousApplication.choices.map((choice) => ({
-        groupId: choice.groupId,
-        groupLabel: choice.groupLabel,
-        selections: (choice.selections ?? (choice.selection ? [choice.selection] : [])).map((selection) => ({ ...selection }))
-      }))
-    };
+    const combo = getAvailableCombosForStation(session.stationId).find(entry => entry.id === previousApplication.comboId);
+    const repeatedApplication = combo && buildComboApplication(combo, sellableInventoryOptions, choices);
+    if (!repeatedApplication) {
+      showLiveSyncAlert("This combo is no longer available with the previous choices. Review the current definition.");
+      return;
+    }
     const selections = getComboInventorySelections(repeatedApplication);
     const unavailable = findUnavailableComboSelection(selections);
     if (unavailable) {
@@ -4122,7 +4108,7 @@ export default function App() {
         userId: activeUser.id
       }];
     });
-    commitOperationalChange(createOperationalMutation(
+    return commitOperationalChange(createOperationalMutation(
       "repeatSessionCombo",
       "Repeating combo",
       "session",
@@ -4744,7 +4730,7 @@ export default function App() {
       window.alert("Open a customer tab and choose an active consumables combo first.");
       return;
     }
-    const comboApplication = buildComboApplication(combo, choices);
+    const comboApplication = buildComboApplication(combo, sellableInventoryOptions, choices);
     if (!comboApplication) {
       window.alert("Select all required combo choices before applying this combo.");
       return;
@@ -6625,9 +6611,15 @@ export default function App() {
     }, () => setInventoryAction({ itemId: "", quantity: 1, reason: "" }));
   }
 
-  function saveComboDraft(event: FormEvent<HTMLFormElement>) {
+  function changeComboDraft(next: ComboPackage) {
+    comboDraftMutationIdRef.current = null;
+    setComboSaveError("");
+    setComboDraft(next);
+  }
+
+  async function saveComboDraft(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!activeUser || !canEditInventory) {
+    if (!activeUser || !canEditInventory || comboSaveInFlightRef.current) {
       return;
     }
     const name = comboDraft.name.trim();
@@ -6644,15 +6636,15 @@ export default function App() {
         optionIds: Array.from(new Set(group.optionIds))
       }));
     if (!name || comboDraft.price < 0) {
-      window.alert("Combo name and price are required.");
+      setComboSaveError("Combo name and price are required.");
       return;
     }
     if (comboType === "game" && (comboDraft.stationIds.length === 0 || comboDraft.includedMinutes <= 0)) {
-      window.alert("Game combos require at least one station and included minutes.");
+      setComboSaveError("Game combos require at least one station and included minutes.");
       return;
     }
     if (comboType === "consumables" && fixedItems.length === 0 && choiceGroups.length === 0) {
-      window.alert("Consumables combos require at least one fixed item or choice group.");
+      setComboSaveError("Consumables combos require at least one fixed item or choice group.");
       return;
     }
     const sanitizedCombo: ComboPackage = {
@@ -6668,22 +6660,75 @@ export default function App() {
       createdAt: comboDraft.createdAt || new Date().toISOString(),
       updatedAt: new Date().toISOString()
     };
-    void commitAppDataChange(comboDraft.id ? "Updating combo..." : "Creating combo...", (draft) => {
-      const existing = draft.combos.find((entry) => entry.id === sanitizedCombo.id);
-      if (existing) {
-        Object.assign(existing, sanitizedCombo);
-      } else {
-        draft.combos.unshift(sanitizedCombo);
+    const action = comboDraft.id ? "edit" : "create";
+    comboSaveInFlightRef.current = true;
+    setComboSaving(true);
+    setComboSaveError("");
+    try {
+      let organizationId: string | undefined;
+      if (backendConfigured && (BACKEND_FEATURE_FLAGS.normalizedComboDefinition ||
+          pendingOperationalMutationsRef.current.some(entry => entry.kind === "saveComboDefinition" && entry.userId === activeUser.id))) {
+        organizationId = await resolveNormalizedOrganizationId();
+        const previous = pendingOperationalMutationsRef.current.find(entry => {
+          if (entry.kind !== "saveComboDefinition" || entry.userId !== activeUser.id || entry.organizationId !== organizationId) return false;
+          const command = entry.payload as ComboDefinitionPayload;
+          return entry.id === comboDraftMutationIdRef.current || (action === "edit" ? entry.entityId === comboDraft.id :
+            command.action === "create" && command.combo.name.toLowerCase() === name.toLowerCase());
+        });
+        if (previous) {
+          setComboSaveError(previous.status === "conflict" ? "Clear the conflict in Live actions and reopen the latest combo."
+            : "The previous save is unconfirmed. Recover that save in Live actions.");
+          return;
+        }
       }
-      addAuditLog(draft, activeUser.id, comboDraft.id ? "combo_updated" : "combo_created", "combo", sanitizedCombo.id, `${comboDraft.id ? "Updated" : "Created"} combo ${sanitizedCombo.name}.`);
-    }, () => setComboDraft(createComboDraft()));
+      if (backendConfigured && BACKEND_FEATURE_FLAGS.normalizedComboDefinition) {
+        if (!organizationId || (action === "edit" && comboDraft.definitionRevision === undefined)) {
+          setComboSaveError("Refresh the venue and reopen the combo before saving.");
+          return;
+        }
+        const command: ComboDefinitionPayload = { action, audit_log_id: createId("audit"),
+          ...(action === "edit" ? { expected_revision: comboDraft.definitionRevision } : {}),
+          combo: { name, type: comboType, price: sanitizedCombo.price, includedMinutes: sanitizedCombo.includedMinutes,
+            active: sanitizedCombo.active, stationIds: sanitizedCombo.stationIds, fixedItems, choiceGroups } };
+        const mutation = createOperationalMutation("saveComboDefinition", "Saving combo", "combo", sanitizedCombo.id, command,
+          { optimistic: false, acknowledgementRequired: true, retryPolicy: "manual" });
+        if (!mutation) return;
+        mutation.organizationId = organizationId;
+        comboDraftMutationIdRef.current = mutation.id;
+        const outcome = await commitCriticalOperationalChange(mutation, "save-combo-definition");
+        if (outcome.status !== "synced" && comboDraftMutationIdRef.current === mutation.id) {
+          setComboSaveError(outcome.status === "conflict" ? `${outcome.failureReason} Review the conflict and reopen the combo.`
+            : `${outcome.failureReason} Recover the same save in Live actions.`);
+        }
+        return;
+      }
+      await commitAppDataChange(action === "edit" ? "Updating combo..." : "Creating combo...", (draft) => {
+        const existing = draft.combos.find((entry) => entry.id === sanitizedCombo.id);
+        if (action === "edit") {
+          if (!existing || existing.definitionRevision !== comboDraft.definitionRevision) {
+            setComboSaveError("The combo changed. Reopen it before editing.");
+            return false;
+          }
+          Object.assign(existing, sanitizedCombo);
+        } else {
+          draft.combos.unshift(sanitizedCombo);
+        }
+        addAuditLog(draft, activeUser.id, action === "edit" ? "combo_updated" : "combo_created", "combo", sanitizedCombo.id,
+          `${action === "edit" ? "Updated" : "Created"} combo ${name}.`);
+      }, () => changeComboDraft(createComboDraft()));
+    } catch (error) {
+      setComboSaveError(getOperationalErrorMessage(error));
+    } finally {
+      comboSaveInFlightRef.current = false;
+      setComboSaving(false);
+    }
   }
 
   function editCombo(combo: ComboPackage) {
     if (!canEditInventory) {
       return;
     }
-    setComboDraft(cloneValue(combo));
+    changeComboDraft(cloneValue(combo));
     setActiveTab("inventory");
   }
 
@@ -7427,6 +7472,10 @@ export default function App() {
     ? buildReceiptPreviewModel(appData.businessProfile, selectedReceiptBill, billRegisterReceiptBills, billRegisterReceiptPayments)
     : null;
   const managedSession = manageSessionId ? getSessionById(manageSessionId) ?? null : null;
+  const previousManagedCombo = managedSession?.comboApplications?.at(-1);
+  const repeatableCombo = managedSession && previousManagedCombo
+    ? getAvailableCombosForStation(managedSession.stationId).find(combo => combo.id === previousManagedCombo.comboId)
+    : undefined;
   const managedSessionCharge = managedSession ? getSessionChargeSummary(managedSession, getFrozenEndAtForSession(managedSession.id)) : null;
   const managedSessionPreviousHops = managedSession
     ? getUnbilledHoppedSessionsForSession(managedSession)
@@ -8174,6 +8223,8 @@ export default function App() {
             }
             combos={appData.combos}
             comboDraft={comboDraft}
+            comboSaving={comboSaving}
+            comboSaveError={comboSaveError}
             stations={appData.stations}
             sellableOptions={sellableInventoryOptions}
             filteredInventoryItems={filteredInventoryItems}
@@ -8195,7 +8246,7 @@ export default function App() {
             onInventoryReportFilterChange={setInventoryReportFilter}
             onInventoryReportSearchChange={setInventoryReportSearch}
             onInventoryPanelViewChange={setActiveInventoryPanelView}
-            onComboDraftChange={setComboDraft}
+            onComboDraftChange={changeComboDraft}
             onSaveCombo={saveComboDraft}
             onEditCombo={editCombo}
             onToggleComboActive={toggleComboActive}
@@ -9070,10 +9121,10 @@ export default function App() {
                 {editSessionDraft?.sessionId === managedSession.id ? "Hide Details" : "Edit Customer Details"}
               </button>
             )}
-            {(managedSession.comboApplications ?? []).length > 0 && managedSession.status !== "closed" && (
-              <button className="secondary-button" type="button" onClick={() => repeatSessionCombo(managedSession.id)}>
-                Repeat Combo
-              </button>
+            {previousManagedCombo && managedSession.status !== "closed" && (
+              <RepeatComboAction key={`${managedSession.id}/${previousManagedCombo.id}/${repeatableCombo?.definitionRevision ?? repeatableCombo?.updatedAt}`}
+                combo={repeatableCombo} previous={previousManagedCombo} options={sellableInventoryOptions}
+                onRepeat={choices => repeatSessionCombo(managedSession.id, choices)} />
             )}
             {managedSession.mode === "timed" && (managedSession.status === "active" ? <button className="secondary-button session-action-button is-pause" type="button" onClick={() => toggleSessionPause(managedSession.id, true)}>|| Pause Session</button> : <button className="secondary-button session-action-button is-resume" type="button" onClick={() => toggleSessionPause(managedSession.id, false)}>&gt; Resume Session</button>)}
             <button className="ghost-button danger" type="button" onClick={() => rejectSession(managedSession.id)} disabled={hasPendingOperationalForSession(managedSession.id)}>Reject Session</button>

@@ -188,6 +188,8 @@ export function InventoryPanel(props: {
   inventoryReportBackend?: InventoryReportBackendStatus;
   combos: ComboPackage[];
   comboDraft: ComboPackage;
+  comboSaving?: boolean;
+  comboSaveError?: string;
   stations: Station[];
   sellableOptions: SellableInventoryOption[];
   filteredInventoryItems: InventoryItem[];
@@ -348,7 +350,9 @@ export function InventoryPanel(props: {
             </div>
             {isManagerReadOnly && <div className="read-only-banner">Manager view: read-only access on this page.</div>}
             {canEditInventory && (
-              <form className="form-grid" onSubmit={props.onSaveCombo}>
+              <form onSubmit={props.onSaveCombo}>
+                {props.comboSaveError && <div className="warning-banner" role="alert">{props.comboSaveError}</div>}
+                <fieldset className="form-grid" disabled={props.comboSaving} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
                 <label>
                   <span>Combo Name</span>
                   <input required value={comboDraft.name} onChange={(event) => updateComboDraft({ name: event.target.value })} placeholder="Pool Pot Combo" />
@@ -483,8 +487,9 @@ export function InventoryPanel(props: {
                 </div>
                 <div className="button-row field-span-full">
                   <button className="secondary-button" type="button" onClick={() => props.onComboDraftChange({ id: "", name: "", type: "game", active: true, stationIds: [], price: 0, includedMinutes: 60, fixedItems: [], choiceGroups: [], createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() })}>Reset</button>
-                  <button className="primary-button" type="submit">{comboDraft.id ? "Update Combo" : "Create Combo"}</button>
+                  <button className="primary-button" type="submit">{props.comboSaving ? "Saving…" : comboDraft.id ? "Update Combo" : "Create Combo"}</button>
                 </div>
+                </fieldset>
               </form>
             )}
           </div>

@@ -1,6 +1,7 @@
 import type {
   AppData,
   AuditLog,
+  ComboPackage,
   Customer,
   CustomerTab,
   CustomerTabItem,
@@ -25,6 +26,7 @@ export const PENDING_OPERATION_STORAGE_KEY = "game-parlour-management-system/pen
 
 export type OperationalMutationKind =
   | "editInventoryItem"
+  | "saveComboDefinition"
   | "createInventoryItem"
   | "setInventoryItemAvailability"
   | "recordInventoryStockMovement"
@@ -267,6 +269,13 @@ interface SaveLiveCustomerTabDetailsPayload {
   auditLog?: AuditLog;
 }
 
+export interface ComboDefinitionPayload {
+  action: "create" | "edit";
+  expected_revision?: number;
+  audit_log_id: string;
+  combo: Omit<ComboPackage, "id" | "definitionRevision" | "createdAt" | "updatedAt">;
+}
+
 export interface InventoryItemCreationPayload {
   item: CatalogItemEditPayload["item"] & Pick<InventoryItem, "stockQty" | "unit">;
   audit_log_id: string;
@@ -297,6 +306,7 @@ export interface CatalogItemEditPayload {
 }
 
 export type OperationalMutationPayload =
+  | ComboDefinitionPayload
   | InventoryItemCreationPayload
   | InventoryItemAvailabilityPayload
   | InventoryStockMovementPayload
@@ -333,7 +343,7 @@ export interface OperationalMutation {
   createdAt: string;
   baseVersion: number;
   status: OperationalSyncStatus;
-  entityType: "session" | "customer_tab" | "inventory_item";
+  entityType: "session" | "customer_tab" | "inventory_item" | "combo";
   entityId: string;
   payload: OperationalMutationPayload;
   failureReason?: string;
@@ -424,7 +434,7 @@ export function findPendingInventoryCreation(
 }
 
 export function hasPinnedOperationalCommand(mutation: OperationalMutation): boolean {
-  return mutation.kind === "createInventoryItem" || mutation.kind === "setInventoryItemAvailability" || mutation.kind === "recordInventoryStockMovement" || mutation.kind === "editInventoryItem" || (mutation.kind === "hopSession" && Boolean(mutation.hopRevision)) ||
+  return mutation.kind === "saveComboDefinition" || mutation.kind === "createInventoryItem" || mutation.kind === "setInventoryItemAvailability" || mutation.kind === "recordInventoryStockMovement" || mutation.kind === "editInventoryItem" || (mutation.kind === "hopSession" && Boolean(mutation.hopRevision)) ||
     ((mutation.kind === "rejectSession" || mutation.kind === "rejectCustomerTab") && Boolean(mutation.rejectionRevision));
 }
 
@@ -619,6 +629,7 @@ function getSessionPayload(mutation: OperationalMutation): StartSessionPayload {
 
 export function validateOperationalMutation(appData: AppData, mutation: OperationalMutation): OperationalValidationResult {
   switch (mutation.kind) {
+    case "saveComboDefinition":
     case "createInventoryItem":
     case "setInventoryItemAvailability":
     case "recordInventoryStockMovement":

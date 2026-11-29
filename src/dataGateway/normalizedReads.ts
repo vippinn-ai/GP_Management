@@ -98,6 +98,7 @@ interface SaleVariantRow {
 }
 
 interface ComboRow {
+  definition_revision?: number;
   id: string;
   name: string;
   type: string;
@@ -611,6 +612,7 @@ export function mapNormalizedComboPackage(
 
   return {
     id: row.id,
+    definitionRevision: row.definition_revision,
     name: toStringValue(row.name, toStringValue(raw.name, "Unnamed combo")),
     type: comboType,
     active: toBooleanValue(row.active, toBooleanValue(raw.active, true)),
@@ -696,6 +698,7 @@ function mapNormalizedComboApplication(row: ComboApplicationRow): SessionComboAp
   return {
     id: row.id,
     comboId: toStringValue(raw.comboId, row.combo_id ?? ""),
+    definitionRevision: toOptionalNumber(raw.definitionRevision),
     comboName: toStringValue(raw.comboName, row.combo_name),
     price: toNumberValue(raw.price, row.price),
     includedMinutes: toNumberValue(raw.includedMinutes, row.included_minutes),
@@ -1169,61 +1172,68 @@ export async function loadMissedCatalogEdits(organizationId: string, previous: I
   }
 }
 
-export async function loadNormalizedComboData(
-  organizationId: string,
-  client: SupabaseClient = getSupabaseClient()
-): Promise<NormalizedComboData> {
-  const [combos, stationTargets, fixedItems, choiceGroups, choiceOptions] = await Promise.all([
-    readMany<ComboRow>(
-      client
-        .from("combos")
-        .select("id, name, type, active, price, included_minutes, raw_data, created_at, updated_at")
-        .eq("organization_id", organizationId)
-        .order("name", { ascending: true }),
-      "loading normalized combos"
-    ),
-    readMany<ComboStationTargetRow>(
-      client
-        .from("combo_station_targets")
-        .select("combo_id, station_id")
-        .eq("organization_id", organizationId)
-        .order("combo_id", { ascending: true })
-        .order("station_id", { ascending: true }),
-      "loading normalized combo station targets"
-    ),
-    readMany<ComboFixedItemRow>(
-      client
-        .from("combo_fixed_items")
-        .select("combo_id, id, sellable_option_id, quantity, raw_data")
-        .eq("organization_id", organizationId)
-        .order("combo_id", { ascending: true })
-        .order("created_at", { ascending: true })
-        .order("id", { ascending: true }),
-      "loading normalized combo fixed items"
-    ),
-    readMany<ComboChoiceGroupRow>(
-      client
-        .from("combo_choice_groups")
-        .select("combo_id, id, label, required_quantity, raw_data")
-        .eq("organization_id", organizationId)
-        .order("combo_id", { ascending: true })
-        .order("created_at", { ascending: true })
-        .order("id", { ascending: true }),
-      "loading normalized combo choice groups"
-    ),
-    readMany<ComboChoiceOptionRow>(
-      client
-        .from("combo_choice_options")
-        .select("combo_id, choice_group_id, option_id")
-        .eq("organization_id", organizationId)
-        .order("combo_id", { ascending: true })
-        .order("choice_group_id", { ascending: true })
-        .order("option_id", { ascending: true }),
-      "loading normalized combo choice options"
-    )
-  ]);
+interface JoinedComboRow extends ComboRow {
+  combo_station_targets: ComboStationTargetRow[];
+  combo_fixed_items: ComboFixedItemRow[];
+  combo_choice_groups: (ComboChoiceGroupRow & { combo_choice_options: ComboChoiceOptionRow[] })[];
+}
 
-  return buildNormalizedComboData({ combos, stationTargets, fixedItems, choiceGroups, choiceOptions });
+function comboQuery(organizationId: string, client: SupabaseClient) {
+  return client.from("combos")
+    .select("*,combo_station_targets(combo_id,station_id),combo_fixed_items(combo_id,id,sellable_option_id,quantity,raw_data),combo_choice_groups(combo_id,id,label,required_quantity,raw_data,combo_choice_options(combo_id,choice_group_id,option_id))")
+    .eq("organization_id", organizationId)
+    .order("station_id", { referencedTable: "combo_station_targets" })
+    .order("created_at", { referencedTable: "combo_fixed_items" }).order("id", { referencedTable: "combo_fixed_items" })
+    .order("created_at", { referencedTable: "combo_choice_groups" }).order("id", { referencedTable: "combo_choice_groups" })
+    .order("option_id", { referencedTable: "combo_choice_groups.combo_choice_options" });
+}
+
+function mapJoinedCombos(rows: JoinedComboRow[]): ComboPackage[] {
+  const groups = rows.flatMap(row => row.combo_choice_groups);
+  return buildNormalizedComboData({ combos: rows, stationTargets: rows.flatMap(row => row.combo_station_targets),
+    fixedItems: rows.flatMap(row => row.combo_fixed_items), choiceGroups: groups,
+    choiceOptions: groups.flatMap(group => group.combo_choice_options) }).combos;
+}
+
+export async function loadNormalizedCombosByIds(organizationId: string, ids: string[], client: SupabaseClient): Promise<ComboPackage[]> {
+  if (!ids.length) return [];
+  const rows = await readMany<JoinedComboRow>(comboQuery(organizationId, client).in("id", ids).returns<JoinedComboRow[]>(),
+    "reading combo definitions");
+  return mapJoinedCombos(rows);
+}
+
+export async function loadMissedComboDefinitions(organizationId: string, previous: ComboPackage[], client: SupabaseClient,
+  revisionAvailable: boolean): Promise<ComboPackage[]> {
+  const known = new Map(previous.map(combo => [combo.id, combo]));
+  const updated: ComboPackage[] = [];
+  let after = "";
+  for (;;) {
+    const query = revisionAvailable
+      ? client.from("combos").select("id,definition_revision").gt("definition_revision", 0)
+      : client.from("combos").select("id,updated_at");
+    const rows = await readMany<{ id: string; definition_revision?: number; updated_at?: string }>(query
+      .eq("organization_id", organizationId).gt("id", after).order("id").limit(100)
+      .returns<{ id: string; definition_revision?: number; updated_at?: string }[]>(), "checking for missed combo definitions");
+    const changed = rows.filter(row => revisionAvailable
+      ? known.get(row.id)?.definitionRevision !== row.definition_revision : known.get(row.id)?.updatedAt !== row.updated_at);
+    updated.push(...await loadNormalizedCombosByIds(organizationId, changed.map(row => row.id), client));
+    if (rows.length < 100) return updated;
+    after = rows[rows.length - 1].id;
+  }
+}
+
+export async function loadNormalizedComboData(
+  organizationId: string, client: SupabaseClient = getSupabaseClient()
+): Promise<NormalizedComboData> {
+  const combos: ComboPackage[] = [];
+  let after = "";
+  for (;;) {
+    const rows = await readMany<JoinedComboRow>(comboQuery(organizationId, client)
+      .gt("id", after).order("id").limit(250).returns<JoinedComboRow[]>(), "loading normalized combo definitions");
+    combos.push(...mapJoinedCombos(rows));
+    if (rows.length < 250) return { combos: combos.sort((a, b) => a.name.localeCompare(b.name)) };
+    after = rows[rows.length - 1].id;
+  }
 }
 
 export async function loadNormalizedExpenseAdminData(

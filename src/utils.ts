@@ -25,6 +25,7 @@ import type {
   SellableInventoryOption,
   Session,
   SessionChargeSummary,
+  SessionComboApplication,
   StockMovement,
   StockMovementType
 } from "./types";
@@ -573,6 +574,23 @@ export function resolveComboChoiceSelections(
     });
   }
   return selections;
+}
+
+export function buildComboApplication(combo: ComboPackage, options: SellableInventoryOption[],
+  choices: Record<string, string[]> = {}): SessionComboApplication | null {
+  const fixedItems = resolveComboFixedSelections(combo, options);
+  const selections = resolveComboChoiceSelections(combo, options, choices);
+  if (!fixedItems || !selections) return null;
+  return { id: createId("combo-app"), comboId: combo.id, comboName: combo.name, definitionRevision: combo.definitionRevision,
+    price: combo.price, includedMinutes: combo.type === "consumables" ? 0 : combo.includedMinutes,
+    appliedAt: new Date().toISOString(), fixedItems, choices: selections };
+}
+
+export function repeatComboChoices(previous: SessionComboApplication): Record<string, string[]> {
+  return Object.fromEntries(previous.choices.map(choice => [choice.groupId,
+    (choice.selections ?? (choice.selection ? [choice.selection] : [])).flatMap(selection =>
+      Array.from({ length: selection.quantity }, () => selection.saleVariantId
+        ? `${selection.inventoryItemId}::variant::${selection.saleVariantId}` : selection.inventoryItemId))]));
 }
 
 export function getComboInventorySelections(combo: { fixedItems: ComboInventorySelection[]; choices: ComboAppliedChoice[] }) {
