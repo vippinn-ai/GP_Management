@@ -79,3 +79,5 @@ The next operation after New Item is [Create and Edit Combo](combo-definition.md
 Next staging qualification: [Combo Archive and Restore](combo-availability.md). A transition must preserve both legacy and normalized recipe read paths. Availability ownership is independent of full-definition ownership, so toggling a pre-migration combo must not promote incomplete compatibility JSON to the authoritative recipe.
 
 After Combo Archive and Restore reached production, the [Apply Combo acknowledgement specification](tab-combo-acknowledgement.md) became the active staging task. Measure immediate rejection on the previous build, then verify that the applying operator can use the exact committed revision while a competing operator's unseen changes still require review. [Baseline and staging results](tab-revision-staging.md)
+
+After Apply Combo acknowledgement reached production, move [one-off expense Add and Delete](one-off-expenses.md) off the generic snapshot writer. Compare the same report windows and two signed-in operators in staging.
