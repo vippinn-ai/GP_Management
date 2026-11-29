@@ -40,3 +40,47 @@ node scripts/gpos80/staging-bill-witness.mjs "/path/to/staging/config" "F14 AUTO
 Wait for ARMED in the terminal, then issue one simple, undiscounted bill and exactly that test customer in the shared staging checkout. The witness reads the committed bill and its lines and submits a customer copy and, when fully paid, a venue copy. Each copy uses the qualified cut command. Inspect the output on paper. An interrupted dispatch requires inspection before any further print. Each labelled run exits after its eligible copies or after 12 minutes. This rehearsal utility is separate from the enrolled venue worker used for ongoing operation.
 
 For the unpaid-to-paid rehearsal, append `--through-settlement`. The witness waits for the named unpaid bill, verifies zero linked payments, then prints its customer copy. Keep the witness running and settle the same bill in Chrome in one payment. The witness checks the original bill identity, original total, zero remaining balance and the exact linked payment before sending the venue copy. It uses the same no-logo template, per-copy journal and cutter command for both steps. Each phase has a twelve-minute observation window.
+
+## Installing the hosted checkout receipt helper
+
+Install one helper per Mac or Windows till. It renders the single-copy HTML received from the hosted checkout, prints a 576-dot raster to the enrolled G-POS USB device, and sends six line feeds, a full cut (ESC i), and a trailing line feed. It keeps the original HTML and the transmission disposition in a private SQLite file. It needs the local Chrome installation and Node.js 24.12 or newer with built-in SQLite support. From the reviewed repository checkout, install the locked dependencies with `npm ci --include=dev`. Keep the installed release at a stable path for the till account.
+
+1. Create a till-specific configuration JSON outside the repository in a private folder owned by the till account. Supply only the exact approved HTTPS application origins. Use a local disk for the database. Protect and back up the directory, including the SQLite WAL files, following the venue’s business-record policy. Keep the same database when updating the software or replacing the printer.
+2. On macOS run `/usr/sbin/lpinfo --include-schemes usb -v` with the printer attached and copy its serial-specific G-POS URI. Unplug and reconnect it to check the identity. A sample staging configuration follows.
+
+~~~json
+{
+  "origins": ["https://gp-management-staging-pages.breakperfectgaminglounge.workers.dev"],
+  "database": "/Users/till/Library/Application Support/BP Game/receipt-helper.sqlite",
+  "usbUri": "usb://G-POS%20INDIA/80mm%20Series?serial=REPLACE_WITH_VERIFIED_SERIAL"
+}
+~~~
+
+3. On Windows install the vendor driver, connect the G-POS USB printer and note the physical queue name and USB port. Identify its present USBPRINT device instance and check that its registry PortName equals the queue’s USB port. These read-only commands can be run in PowerShell. The helper reports unavailable if Windows cannot establish the binding.
+
+~~~powershell
+Get-CimInstance Win32_Printer | Select-Object Name,PortName,WorkOffline,PrinterStatus
+Get-PnpDevice -PresentOnly | Where-Object InstanceId -Like 'USBPRINT\*' | Select-Object FriendlyName,InstanceId,Status
+$id = Read-Host 'Paste the G-POS USBPRINT instance ID'
+Get-ItemProperty -LiteralPath "Registry::HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Enum\$id\Device Parameters" -Name PortName
+~~~
+
+The Windows configuration uses these fields. Replace sample values with the actual names from the till.
+
+~~~json
+{
+  "origins": ["https://gp-management-staging-pages.breakperfectgaminglounge.workers.dev"],
+  "database": "C:\\Users\\till\\AppData\\Local\\BP Game\\receipt-helper.sqlite",
+  "printer": "G-POS 80mm",
+  "deviceId": "USBPRINT\\REPLACE_WITH_DETECTED_DEVICE\\REPLACE_WITH_INSTANCE"
+}
+~~~
+
+4. Start the helper under the till account with `node scripts/gpos80/receipt-helper.mjs "/absolute/path/to/config.json"`. The terminal shows the loopback address once Chrome starts and the initial hardware check completes. For unattended startup, add this same absolute Node, script and config command to a macOS user LaunchAgent (RunAtLoad and KeepAlive) or Windows Task Scheduler (at till-account logon, restart on failure, one running instance). Set the working directory to the installed release. On Windows use the approved script-signing policy for the bundled PowerShell file. Stop the staging-only rehearsal relay before starting the installed helper because they use the same loopback port.
+5. Open the enrolled hosted app in Chrome and allow its local-device access when prompted. A physical USB/spooler check determines readiness. Disconnect the printer, reconnect it, restart Chrome and restart the OS during till qualification. Inspect actual output, consecutive cuts, cuts after long receipts, paper-out, same-bill retries and the saved on-screen receipt when the printer is unavailable at each till. A successful submission means the USB backend or Windows spooler accepted the packet. Paper delivery and automatic separation require physical inspection. Windows RAW ESC/POS output and the vendor's USB port reporting require acceptance with each delivered hardware/driver combination.
+
+Each batch stays together on that helper. Independent tills have separate journals. Ordinary retries on the originating till use the immutable bill ID and copy label. A changed document for an already claimed copy raises a conflict; an interrupted spool operation requires inspection before issuing a replacement. After checking the tray and OS spooler, inspect the local history with `node scripts/gpos80/receipt-helper.mjs "/absolute/path/to/config.json" --inspect BILL-20261129-021`. An accepted timestamp records successful handoff. A row still marked `dispatching` means delivery is uncertain. Preserve the journal and record the actor, reason and physical observation in the venue’s recovery record. Use the supervised reprint workflow if the copy is missing. Changing a bill ID or deleting the journal to retry can print a duplicate.
+
+The loopback API accepts requests from the exact enrolled origin. `GET /status` returns readiness and a per-origin in-memory token to the enrolled app when ready. `POST /receipts` receives an ordered array in `copies`; each entry carries `billId`, `billNumber`, `copy` and its complete `html`. Use the token in the Authorization Bearer header and application/json. The response’s `acceptedCount` is the already-accepted prefix. For the next copy, `unsent` and `unavailable` mean transmission did not start. `uncertain` and `conflict` require inspection. Later copies in a failed batch have not been processed. The helper uses no financial-database credentials.
+
+Run the helper’s regression suite with `node --test scripts/gpos80/verify-receipt-helper.mjs` from the repository root. It exercises local HTTP, offline Chrome receipt rendering and an in-memory printer. It sends no hardware jobs.
