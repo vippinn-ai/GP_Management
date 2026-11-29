@@ -60,16 +60,36 @@ module.exports = async function verifyTemplate(ctx) {
     await ready(p);
   }
   await Promise.all([open(a), open(b)]);
+  if (process.env.F07_TEMPLATE_VERIFY_ABSENT_SOURCE) {
+    const previous = JSON.parse(fs.readFileSync(path.join(dir, process.env.F07_TEMPLATE_VERIFY_ABSENT_SOURCE), "utf8"));
+    assert.equal(previous.run, run);
+    assert.equal(previous.stageRef, ctx.STAGING_PROJECT_REF);
+    assert(previous.name.startsWith("F07 Template " + run + " "));
+    assert(previous.templateId.startsWith("expense-template-"));
+    for (const page of [a, b]) {
+      await expect(
+        page.locator(".expense-template-row").filter({ has: page.getByText(previous.name, { exact: true }) })
+      ).toHaveCount(0);
+    }
+    assert.deepEqual(
+      await read("expense_templates", { organization_id: "eq." + org, id: "eq." + previous.templateId, select: "id" }),
+      []
+    );
+    report.freshSessionsConfirmedAbsent = previous.templateId;
+    flush();
+  }
   const year = await b.evaluate(() => String(new Date().getFullYear()));
   const month = await b.evaluate(() => String(new Date().getMonth() + 1).padStart(2, "0"));
   assert.notEqual(month, "01");
   const start = year + "-" + month,
     jan = year + "-01";
+  const daysInMonth = new Date(Number(year), Number(month), 0).getDate();
+  const monthly = recovery ? 31 * daysInMonth : 310;
   report.startMonth = start;
   report.januaryMonth = jan;
   async function range(p, actor) {
     const filter = p.locator(".report-filter-inline");
-    await filter.locator("select").selectOption(actor ? "this_month" : "custom");
+    await filter.locator("select").selectOption(actor ? (recovery ? "today" : "this_month") : "custom");
     if (!actor) {
       await filter.getByLabel("From", { exact: true }).fill(jan + "-01");
       await filter.getByLabel("To", { exact: true }).fill(jan + "-15");
@@ -81,10 +101,13 @@ module.exports = async function verifyTemplate(ctx) {
   }
   // Keep the primary timing ranges fixed. Inspect these additional report ranges
   // before the fixture and after the timed Edit, on the observing terminal.
-  const extraRanges = phase === "template-candidate" ? [
-    { from: (Number(year) - 1) + "-12-31", to: jan + "-15", delta: 300 },
-    { from: year + "-12-01", to: year + "-12-31", delta: 777 }
-  ] : [];
+  const extraRanges =
+    phase === "template-candidate"
+      ? [
+          { from: Number(year) - 1 + "-12-31", to: jan + "-15", delta: 300 },
+          { from: year + "-12-01", to: year + "-12-31", delta: 777 }
+        ]
+      : [];
   const selectExtra = async ({ from, to }) => {
     const filter = a.locator(".report-filter-inline");
     await filter.locator("select").selectOption("custom");
@@ -182,7 +205,7 @@ module.exports = async function verifyTemplate(ctx) {
         assert.equal(c.organization_id, org);
         assert.equal(c.user_id, second.subject);
         assert(s.sends < (recovery && !legacy ? 2 : 1));
-        const amount = action === "edit" ? 620 : 310,
+        const amount = action === "edit" ? 2 * monthly : monthly,
           ym = action === "create" ? start : jan;
         if (legacy) {
           assert.equal(c.base_app_state_version, s.versionBefore);
@@ -299,20 +322,24 @@ module.exports = async function verifyTemplate(ctx) {
       }
     });
   }
-  const actions = cleanup ? ["cleanup"] : ["create", "backfill", "edit", "cleanup"];
+  const actions = cleanup
+    ? ["cleanup"]
+    : phase === "template-keep"
+      ? ["create", "cleanup"]
+      : ["create", "backfill", "edit", "cleanup"];
   for (const action of actions) {
     if (action === "backfill" && phase === "template-candidate") await seedOverride();
     let trigger;
     if (action === "create") {
       await form.getByLabel("Title").fill(title);
-      await form.getByLabel("Monthly Amount").fill("310");
+      await form.getByLabel("Monthly Amount").fill(String(monthly));
       await form.locator('input[type="month"]').fill(start);
       trigger = form.getByRole("button", { name: "Create Monthly Template" });
     } else if (action === "backfill") {
       trigger = b.getByRole("button", { name: "From January " + year, exact: true });
     } else if (action === "edit") {
       await row(b).getByRole("button", { name: "Edit", exact: true }).click();
-      await form.getByLabel("Monthly Amount").fill("620");
+      await form.getByLabel("Monthly Amount").fill(String(2 * monthly));
       trigger = form.getByRole("button", { name: "Update Monthly Template" });
     } else trigger = row(b).getByRole("button", { name: "Delete", exact: true });
     const s = { action, sends: 0, versionBefore: await version() };
@@ -322,23 +349,17 @@ module.exports = async function verifyTemplate(ctx) {
     const watch = async (p, who) => {
       if (action === "cleanup") await row(p).waitFor({ state: "detached", timeout: 65000 });
       else {
-        await expect(row(p)).toContainText("₹" + (action === "edit" ? "620" : "310"), { timeout: 65000 });
+        await expect(row(p)).toContainText("₹" + ((action === "edit" ? 2 : 1) * monthly).toLocaleString("en-IN"), {
+          timeout: 65000
+        });
         if (action === "backfill") await expect(row(p)).toContainText(new RegExp("from Jan"), { timeout: 65000 });
       }
       s[who + "RowMs"] = Math.round(performance.now() - stage.started);
       if (!cleanup) {
-        const delta =
-          action === "cleanup"
-            ? 0
-            : who === "actor"
-              ? action === "edit"
-                ? 620
-                : 310
-              : action === "create"
-                ? 0
-                : action === "edit"
-                  ? 300
-                  : 150;
+        const amount = (action === "edit" ? 2 : 1) * monthly;
+        const periodAmount =
+          who === "actor" ? (recovery ? amount / daysInMonth : amount) : action === "create" ? 0 : (amount * 15) / 31;
+        const delta = action === "cleanup" ? 0 : periodAmount;
         await expect
           .poll(() => totals(p), { timeout: 60000, intervals: [100, 200, 300] })
           .toEqual(expected(who === "actor" ? actorBase : peerBase, delta));
@@ -368,7 +389,7 @@ module.exports = async function verifyTemplate(ctx) {
       }
       assert.equal(await b.locator("script[type=module][src]").first().getAttribute("src"), ctx.entry);
       await open(b);
-      await range(b, true);
+      await expect(b.locator(".report-filter-inline select")).toHaveValue("today");
       await expect.poll(queue, { timeout: 45000 }).toEqual([]);
       assert(s.originalReceiptReplayed);
       s.pendingAfterRetry = [];
@@ -382,7 +403,7 @@ module.exports = async function verifyTemplate(ctx) {
     else {
       assert.equal(actual.length, 1);
       assert.equal(actual[0].id, id);
-      assert.equal(Number(actual[0].amount), action === "edit" ? 620 : 310);
+      assert.equal(Number(actual[0].amount), action === "edit" ? 2 * monthly : monthly);
       assert.equal(actual[0].start_month, action === "create" ? start : jan);
       revision = actual[0].updated_at;
     }
@@ -397,6 +418,26 @@ module.exports = async function verifyTemplate(ctx) {
       }
       report.extraRanges = extraRanges;
       await range(a, false);
+    }
+    if (phase === "template-keep" && action === "create") {
+      const persisted = await lookup(),
+        versionBefore = await version();
+      const events = () =>
+        read("operational_events", { organization_id: "eq." + org, entity_id: "eq." + id, select: "id,event_type" });
+      assert.deepEqual(await events(), [{ id: s.eventId, event_type: "create_expense_template" }]);
+      const choice = b.locator(".modal-box").getByRole("button", { name: /^From (?!January)/ });
+      await choice.click();
+      await choice.waitFor({ state: "detached" });
+      await b.reload({ waitUntil: "domcontentloaded" });
+      await open(b);
+      await range(b, true);
+      assert.equal(await b.getByRole("button", { name: "From January " + year, exact: true }).count(), 0);
+      assert.deepEqual(await lookup(), persisted);
+      assert.equal(await version(), versionBefore);
+      assert.deepEqual(await events(), [{ id: s.eventId, event_type: "create_expense_template" }]);
+      assert.deepEqual(await totals(a), peerBase);
+      report.keptStartAfterReload = start;
+      flush();
     }
     stage = null;
     flush();

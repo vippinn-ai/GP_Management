@@ -83,3 +83,5 @@ After Combo Archive and Restore reached production, the [Apply Combo acknowledge
 After Apply Combo acknowledgement reached production, move [one-off expense Add and Delete](one-off-expenses.md) off the generic snapshot writer. Compare the same report windows and two signed-in operators in staging.
 
 After one-off expenses reached production, qualify [recurring template Create, Edit and January backfill](recurring-template-commands.md), including the separate lifecycle and override writers that must remain compatible.
+
+Recurring template Create, Edit and January backfill completed [staging qualification](template-staging.md). Before any production release, use the existing pre/post laptop and mobile sync checks. Subsequent retirement work can address Activate/Deactivate, Delete and monthly overrides, including deletion racing with an override.

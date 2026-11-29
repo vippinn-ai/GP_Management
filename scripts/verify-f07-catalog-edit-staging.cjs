@@ -18,9 +18,13 @@ async function main() {
     run = process.env.E2E_RUN_ID,
     [phase, trial] = process.argv.slice(2);
   assert(dir && run && /^[a-z0-9-]{6,48}$/.test(run));
-  const templatePhase = ["template-baseline", "template-candidate", "template-recovery", "template-cleanup"].includes(
-    phase
-  );
+  const templatePhase = [
+    "template-baseline",
+    "template-candidate",
+    "template-recovery",
+    "template-keep",
+    "template-cleanup"
+  ].includes(phase);
   const expensePhase = ["expense-baseline", "expense-candidate", "expense-recovery", "expense-race"].includes(phase);
   const comboPhase = [
     "combo-fixture",
@@ -151,6 +155,59 @@ async function main() {
         });
       }
       const page = await context.newPage();
+      if (templatePhase) {
+        const diagnostic = { realtime: [], reads: [] };
+        report.browserDiagnostics ??= {};
+        report.browserDiagnostics[user === roles.E2E_ADMIN_USER ? "actor" : "observer"] = diagnostic;
+        page.on("websocket", (socket) =>
+          socket.on("framereceived", ({ payload }) => {
+            let packet;
+            try {
+              packet = JSON.parse(String(payload));
+            } catch {
+              return;
+            }
+            const event = Array.isArray(packet) ? packet[3] : packet.event;
+            const message = Array.isArray(packet) ? packet[4] : packet.payload;
+            if (event === "phx_reply" && message?.response?.postgres_changes) {
+              diagnostic.realtime.push({ at: Date.now(), joined: true });
+            } else if (event === "postgres_changes" && message?.data?.table === "operational_events") {
+              const row = message.data.record,
+                meta = row?.metadata;
+              if (
+                row &&
+                (row.entity_type === "expense_template" ||
+                  meta?.changed_rows?.expense_templates?.length ||
+                  meta?.changed_rows?.expense_template_overrides?.length)
+              ) {
+                diagnostic.realtime.push({
+                  at: Date.now(),
+                  id: row.id,
+                  type: row.event_type,
+                  mutation: meta?.mutation_id,
+                  templateIds: meta?.changed_rows?.expense_templates || []
+                });
+              }
+            }
+          })
+        );
+        page.on("response", (response) => {
+          const url = new URL(response.url()),
+            table = url.pathname.replace("/rest/v1/", "");
+          if (
+            url.origin === db &&
+            ["expense_templates", "expense_template_overrides", "app_state"].includes(table) &&
+            response.request().method() === "GET"
+          ) {
+            diagnostic.reads.push({
+              at: Date.now(),
+              table,
+              status: response.status(),
+              idFilter: url.searchParams.get("id") || undefined
+            });
+          }
+        });
+      }
       page.setDefaultTimeout(35000);
       let headers;
       page.on("request", async (r) => {
