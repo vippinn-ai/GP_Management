@@ -4106,5 +4106,4491 @@
     "templateId": "expense-template-62751cef-cc53-4231-94ae-437332087b3c",
     "keptStartAfterReload": "2026-11",
     "result": "passed"
+  },
+  {
+    "phase": "template-gap",
+    "trial": "g1",
+    "run": "f07-tpl-1129a",
+    "name": "F07 Template f07-tpl-1129a template-gap g1",
+    "stageRef": "tkbdyzxwwbhkpztgjjxh",
+    "startedAt": "2026-11-29T09:37:31.499Z",
+    "entry": "/assets/index-BM4MFHT8.js",
+    "sha256": "d3d2a910bfa185759adc1667df73e57ec3f5b27a1d3d0399d8026cb71023653d",
+    "gap": {
+      "suppressed": [
+        {
+          "id": "event-8688315f-b3f9-478a-8f28-61453474d6d3",
+          "at": 1795945081798
+        }
+      ],
+      "otherOperationalEvents": [],
+      "documentOrigin": 1795945053475.6,
+      "convergedWithoutReloadAt": 1795945081215,
+      "quietReads": [
+        {
+          "at": 1795945095947,
+          "table": "expense_template_overrides",
+          "status": 200,
+          "select": "id,updated_at",
+          "contentRange": "*/0",
+          "bodyBytes": 2
+        },
+        {
+          "at": 1795945095947,
+          "table": "expense_templates",
+          "status": 200,
+          "select": "id,updated_at",
+          "contentRange": "0-9/10",
+          "bodyBytes": 1082
+        }
+      ]
+    },
+    "browserDiagnostics": {
+      "actor": {
+        "realtime": [
+          {
+            "at": 1795945060081,
+            "joined": true
+          },
+          {
+            "at": 1795945065989,
+            "id": "event-b144f6b5-dc99-4427-9a90-92e1b3e85080",
+            "type": "create_expense_template",
+            "mutation": "op-7a47c85b-3326-4de2-93ac-7d81a0ed50ca",
+            "templateIds": [
+              "expense-template-54be49fa-482f-4db2-960b-a9fd8759fc8d"
+            ]
+          },
+          {
+            "at": 1795945067999,
+            "id": "event-43d27410-ea78-443e-a950-ca62698717e3",
+            "type": "backfill_expense_template",
+            "mutation": "op-8fd19b55-b4f2-4083-bd64-8d14f5ca1e23",
+            "templateIds": [
+              "expense-template-54be49fa-482f-4db2-960b-a9fd8759fc8d"
+            ]
+          },
+          {
+            "at": 1795945070561,
+            "id": "event-c5a9c16b-1eb4-4436-9315-13ee160fc0be",
+            "type": "edit_expense_template",
+            "mutation": "op-24521e9a-6b6a-41c8-913c-6fbdde053e81",
+            "templateIds": [
+              "expense-template-54be49fa-482f-4db2-960b-a9fd8759fc8d"
+            ]
+          },
+          {
+            "at": 1795945081796,
+            "id": "event-8688315f-b3f9-478a-8f28-61453474d6d3",
+            "type": "admin_data_committed",
+            "mutation": "admin-change-3568247b-04da-4937-a0b7-d1fe2924dd8a",
+            "templateIds": [
+              "expense-template-54be49fa-482f-4db2-960b-a9fd8759fc8d"
+            ]
+          }
+        ],
+        "reads": [
+          {
+            "at": 1795945057662,
+            "table": "app_state",
+            "status": 200,
+            "idFilter": "eq.primary"
+          },
+          {
+            "at": 1795945058483,
+            "table": "expense_templates",
+            "status": 200
+          },
+          {
+            "at": 1795945058488,
+            "table": "audit_logs",
+            "status": 200
+          },
+          {
+            "at": 1795945058489,
+            "table": "expense_template_overrides",
+            "status": 200
+          },
+          {
+            "at": 1795945058607,
+            "table": "expense_templates",
+            "status": 200,
+            "idFilter": "gt.u1-scale-20261113-retained-v2-expense-template-000008"
+          },
+          {
+            "at": 1795945060205,
+            "table": "expense_template_overrides",
+            "status": 200
+          },
+          {
+            "at": 1795945060220,
+            "table": "expense_templates",
+            "status": 200
+          },
+          {
+            "at": 1795945060338,
+            "table": "expense_templates",
+            "status": 200,
+            "idFilter": "gt.u1-scale-20261113-retained-v2-expense-template-000008"
+          },
+          {
+            "at": 1795945060576,
+            "table": "expense_templates",
+            "status": 200,
+            "select": "id,updated_at",
+            "contentRange": "0-9/10",
+            "bodyBytes": 1082
+          },
+          {
+            "at": 1795945060576,
+            "table": "expense_template_overrides",
+            "status": 200,
+            "select": "id,updated_at",
+            "contentRange": "*/0",
+            "bodyBytes": 2
+          },
+          {
+            "at": 1795945065333,
+            "table": "expense_templates",
+            "status": 200,
+            "idFilter": "eq.expense-template-54be49fa-482f-4db2-960b-a9fd8759fc8d"
+          },
+          {
+            "at": 1795945066108,
+            "table": "expense_templates",
+            "status": 200,
+            "idFilter": "eq.expense-template-54be49fa-482f-4db2-960b-a9fd8759fc8d"
+          },
+          {
+            "at": 1795945066138,
+            "table": "audit_logs",
+            "status": 200,
+            "idFilter": "in.(audit-cb72b363-8fbd-4fd4-b811-fc4e13bca2f1)"
+          },
+          {
+            "at": 1795945067901,
+            "table": "expense_templates",
+            "status": 200,
+            "idFilter": "eq.expense-template-54be49fa-482f-4db2-960b-a9fd8759fc8d"
+          },
+          {
+            "at": 1795945068118,
+            "table": "audit_logs",
+            "status": 200,
+            "idFilter": "in.(audit-d83b5034-2154-44c7-8d29-bf9e36d538a7)"
+          },
+          {
+            "at": 1795945068133,
+            "table": "expense_templates",
+            "status": 200,
+            "idFilter": "eq.expense-template-54be49fa-482f-4db2-960b-a9fd8759fc8d"
+          },
+          {
+            "at": 1795945070282,
+            "table": "expense_templates",
+            "status": 200,
+            "idFilter": "eq.expense-template-54be49fa-482f-4db2-960b-a9fd8759fc8d"
+          },
+          {
+            "at": 1795945070681,
+            "table": "audit_logs",
+            "status": 200,
+            "idFilter": "in.(audit-b3790d32-0d66-4638-bebc-e0eab76ee9ce)"
+          },
+          {
+            "at": 1795945070682,
+            "table": "expense_templates",
+            "status": 200,
+            "idFilter": "eq.expense-template-54be49fa-482f-4db2-960b-a9fd8759fc8d"
+          },
+          {
+            "at": 1795945079114,
+            "table": "expense_template_overrides",
+            "status": 200,
+            "select": "id,updated_at",
+            "contentRange": "*/0",
+            "bodyBytes": 2
+          },
+          {
+            "at": 1795945079219,
+            "table": "expense_templates",
+            "status": 200,
+            "select": "id,updated_at",
+            "contentRange": "0-9/10",
+            "bodyBytes": 1082
+          },
+          {
+            "at": 1795945080357,
+            "table": "expense_templates",
+            "status": 200
+          },
+          {
+            "at": 1795945080690,
+            "table": "expense_template_overrides",
+            "status": 200
+          },
+          {
+            "at": 1795945080813,
+            "table": "expense_templates",
+            "status": 200,
+            "select": "id,updated_at",
+            "contentRange": "0-9/10",
+            "bodyBytes": 1082
+          },
+          {
+            "at": 1795945080854,
+            "table": "expense_template_overrides",
+            "status": 200,
+            "select": "id,updated_at",
+            "contentRange": "*/0",
+            "bodyBytes": 2
+          },
+          {
+            "at": 1795945082396,
+            "table": "expense_templates",
+            "status": 200,
+            "idFilter": "in.(expense-template-54be49fa-482f-4db2-960b-a9fd8759fc8d)"
+          },
+          {
+            "at": 1795945082408,
+            "table": "audit_logs",
+            "status": 200,
+            "idFilter": "in.(audit-f3f6b8c5-2391-4d95-9bba-1bde29cf50d4)"
+          },
+          {
+            "at": 1795945095975,
+            "table": "expense_template_overrides",
+            "status": 200,
+            "select": "id,updated_at",
+            "contentRange": "*/0",
+            "bodyBytes": 2
+          },
+          {
+            "at": 1795945095983,
+            "table": "expense_templates",
+            "status": 200,
+            "select": "id,updated_at",
+            "contentRange": "0-9/10",
+            "bodyBytes": 1082
+          }
+        ]
+      },
+      "observer": {
+        "realtime": [
+          {
+            "at": 1795945060154,
+            "joined": true
+          },
+          {
+            "at": 1795945065987,
+            "id": "event-b144f6b5-dc99-4427-9a90-92e1b3e85080",
+            "type": "create_expense_template",
+            "mutation": "op-7a47c85b-3326-4de2-93ac-7d81a0ed50ca",
+            "templateIds": [
+              "expense-template-54be49fa-482f-4db2-960b-a9fd8759fc8d"
+            ]
+          },
+          {
+            "at": 1795945067998,
+            "id": "event-43d27410-ea78-443e-a950-ca62698717e3",
+            "type": "backfill_expense_template",
+            "mutation": "op-8fd19b55-b4f2-4083-bd64-8d14f5ca1e23",
+            "templateIds": [
+              "expense-template-54be49fa-482f-4db2-960b-a9fd8759fc8d"
+            ]
+          },
+          {
+            "at": 1795945070560,
+            "id": "event-c5a9c16b-1eb4-4436-9315-13ee160fc0be",
+            "type": "edit_expense_template",
+            "mutation": "op-24521e9a-6b6a-41c8-913c-6fbdde053e81",
+            "templateIds": [
+              "expense-template-54be49fa-482f-4db2-960b-a9fd8759fc8d"
+            ]
+          },
+          {
+            "at": 1795945081797,
+            "id": "event-8688315f-b3f9-478a-8f28-61453474d6d3",
+            "type": "admin_data_committed",
+            "mutation": "admin-change-3568247b-04da-4937-a0b7-d1fe2924dd8a",
+            "templateIds": [
+              "expense-template-54be49fa-482f-4db2-960b-a9fd8759fc8d"
+            ]
+          }
+        ],
+        "reads": [
+          {
+            "at": 1795945057628,
+            "table": "app_state",
+            "status": 200,
+            "idFilter": "eq.primary"
+          },
+          {
+            "at": 1795945058381,
+            "table": "expense_templates",
+            "status": 200
+          },
+          {
+            "at": 1795945058484,
+            "table": "expense_template_overrides",
+            "status": 200
+          },
+          {
+            "at": 1795945058489,
+            "table": "audit_logs",
+            "status": 200
+          },
+          {
+            "at": 1795945058505,
+            "table": "expense_templates",
+            "status": 200,
+            "idFilter": "gt.u1-scale-20261113-retained-v2-expense-template-000008"
+          },
+          {
+            "at": 1795945060272,
+            "table": "expense_template_overrides",
+            "status": 200
+          },
+          {
+            "at": 1795945060279,
+            "table": "expense_templates",
+            "status": 200
+          },
+          {
+            "at": 1795945060399,
+            "table": "expense_templates",
+            "status": 200,
+            "idFilter": "gt.u1-scale-20261113-retained-v2-expense-template-000008"
+          },
+          {
+            "at": 1795945060619,
+            "table": "expense_template_overrides",
+            "status": 200,
+            "select": "id,updated_at",
+            "contentRange": "*/0",
+            "bodyBytes": 2
+          },
+          {
+            "at": 1795945060619,
+            "table": "expense_templates",
+            "status": 200,
+            "select": "id,updated_at",
+            "contentRange": "0-9/10",
+            "bodyBytes": 1082
+          },
+          {
+            "at": 1795945066108,
+            "table": "audit_logs",
+            "status": 200,
+            "idFilter": "in.(audit-cb72b363-8fbd-4fd4-b811-fc4e13bca2f1)"
+          },
+          {
+            "at": 1795945066138,
+            "table": "expense_templates",
+            "status": 200,
+            "idFilter": "eq.expense-template-54be49fa-482f-4db2-960b-a9fd8759fc8d"
+          },
+          {
+            "at": 1795945068118,
+            "table": "audit_logs",
+            "status": 200,
+            "idFilter": "in.(audit-d83b5034-2154-44c7-8d29-bf9e36d538a7)"
+          },
+          {
+            "at": 1795945068134,
+            "table": "expense_templates",
+            "status": 200,
+            "idFilter": "eq.expense-template-54be49fa-482f-4db2-960b-a9fd8759fc8d"
+          },
+          {
+            "at": 1795945070682,
+            "table": "audit_logs",
+            "status": 200,
+            "idFilter": "in.(audit-b3790d32-0d66-4638-bebc-e0eab76ee9ce)"
+          },
+          {
+            "at": 1795945070682,
+            "table": "expense_templates",
+            "status": 200,
+            "idFilter": "eq.expense-template-54be49fa-482f-4db2-960b-a9fd8759fc8d"
+          },
+          {
+            "at": 1795945079102,
+            "table": "expense_template_overrides",
+            "status": 200,
+            "select": "id,updated_at",
+            "contentRange": "*/0",
+            "bodyBytes": 2
+          },
+          {
+            "at": 1795945079335,
+            "table": "expense_templates",
+            "status": 200,
+            "select": "id,updated_at",
+            "contentRange": "0-9/10",
+            "bodyBytes": 1082
+          },
+          {
+            "at": 1795945080211,
+            "table": "expense_templates",
+            "status": 200
+          },
+          {
+            "at": 1795945080211,
+            "table": "expense_template_overrides",
+            "status": 200
+          },
+          {
+            "at": 1795945080787,
+            "table": "expense_template_overrides",
+            "status": 200,
+            "select": "id,updated_at",
+            "contentRange": "*/0",
+            "bodyBytes": 2
+          },
+          {
+            "at": 1795945080826,
+            "table": "expense_templates",
+            "status": 200,
+            "select": "id,updated_at",
+            "contentRange": "0-9/10",
+            "bodyBytes": 1082
+          },
+          {
+            "at": 1795945095947,
+            "table": "expense_template_overrides",
+            "status": 200,
+            "select": "id,updated_at",
+            "contentRange": "*/0",
+            "bodyBytes": 2
+          },
+          {
+            "at": 1795945095947,
+            "table": "expense_templates",
+            "status": 200,
+            "select": "id,updated_at",
+            "contentRange": "0-9/10",
+            "bodyBytes": 1082
+          }
+        ]
+      }
+    },
+    "actions": [
+      {
+        "action": "create",
+        "sends": 1,
+        "versionBefore": 826,
+        "clickAt": 1795945064881,
+        "auditId": "audit-cb72b363-8fbd-4fd4-b811-fc4e13bca2f1",
+        "id": "expense-template-54be49fa-482f-4db2-960b-a9fd8759fc8d",
+        "mutationId": "op-7a47c85b-3326-4de2-93ac-7d81a0ed50ca",
+        "eventId": "event-b144f6b5-dc99-4427-9a90-92e1b3e85080",
+        "serverMs": 100.728,
+        "httpMs": 311,
+        "actorRowMs": 893,
+        "actorTotalsMs": 895,
+        "actorTotals": {
+          "Gross Revenue": 31600,
+          "Deferred Outstanding": 2100,
+          "Net Earnings": 31600,
+          "Net Profit (Normalized)": -7499400,
+          "Bills": 1000,
+          "One-Time Expenses": 0,
+          "Monthly Expenses (Pro-rated)": 7531000,
+          "Session Revenue": 20585,
+          "Consumable Revenue": 11000,
+          "Discounts": 0,
+          "Outstanding (Pending)": 2100,
+          "expenseCash": 0,
+          "expenseUpi": 0,
+          "expenseUnknown": 0
+        },
+        "observerRowMs": 1897,
+        "observerTotalsMs": 1899,
+        "observerTotals": {
+          "Gross Revenue": 0,
+          "Net Earnings": 0,
+          "Net Profit (Normalized)": 0,
+          "Bills": 0,
+          "One-Time Expenses": 0,
+          "Monthly Expenses (Pro-rated)": 0,
+          "Session Revenue": 0,
+          "Consumable Revenue": 0,
+          "Discounts": 0,
+          "expenseCash": 0,
+          "expenseUpi": 0,
+          "expenseUnknown": 0
+        },
+        "versionAfter": 826
+      },
+      {
+        "action": "backfill",
+        "sends": 1,
+        "versionBefore": 826,
+        "clickAt": 1795945067249,
+        "auditId": "audit-d83b5034-2154-44c7-8d29-bf9e36d538a7",
+        "id": "expense-template-54be49fa-482f-4db2-960b-a9fd8759fc8d",
+        "mutationId": "op-8fd19b55-b4f2-4083-bd64-8d14f5ca1e23",
+        "eventId": "event-43d27410-ea78-443e-a950-ca62698717e3",
+        "serverMs": 26.629,
+        "httpMs": 511,
+        "actorRowMs": 678,
+        "actorTotalsMs": 679,
+        "actorTotals": {
+          "Gross Revenue": 31600,
+          "Deferred Outstanding": 2100,
+          "Net Earnings": 31600,
+          "Net Profit (Normalized)": -7499400,
+          "Bills": 1000,
+          "One-Time Expenses": 0,
+          "Monthly Expenses (Pro-rated)": 7531000,
+          "Session Revenue": 20585,
+          "Consumable Revenue": 11000,
+          "Discounts": 0,
+          "Outstanding (Pending)": 2100,
+          "expenseCash": 0,
+          "expenseUpi": 0,
+          "expenseUnknown": 0
+        },
+        "observerRowMs": 2185,
+        "observerTotalsMs": 2186,
+        "observerTotals": {
+          "Gross Revenue": 0,
+          "Net Earnings": 0,
+          "Net Profit (Normalized)": -15000,
+          "Bills": 0,
+          "One-Time Expenses": 0,
+          "Monthly Expenses (Pro-rated)": 15000,
+          "Session Revenue": 0,
+          "Consumable Revenue": 0,
+          "Discounts": 0,
+          "expenseCash": 0,
+          "expenseUpi": 0,
+          "expenseUnknown": 0
+        },
+        "versionAfter": 826
+      },
+      {
+        "action": "edit",
+        "sends": 1,
+        "versionBefore": 826,
+        "clickAt": 1795945069956,
+        "auditId": "audit-b3790d32-0d66-4638-bebc-e0eab76ee9ce",
+        "id": "expense-template-54be49fa-482f-4db2-960b-a9fd8759fc8d",
+        "mutationId": "op-24521e9a-6b6a-41c8-913c-6fbdde053e81",
+        "eventId": "event-c5a9c16b-1eb4-4436-9315-13ee160fc0be",
+        "serverMs": 26.743,
+        "httpMs": 203,
+        "actorRowMs": 390,
+        "actorTotalsMs": 392,
+        "actorTotals": {
+          "Gross Revenue": 31600,
+          "Deferred Outstanding": 2100,
+          "Net Earnings": 31600,
+          "Net Profit (Normalized)": -7530400,
+          "Bills": 1000,
+          "One-Time Expenses": 0,
+          "Monthly Expenses (Pro-rated)": 7562000,
+          "Session Revenue": 20585,
+          "Consumable Revenue": 11000,
+          "Discounts": 0,
+          "Outstanding (Pending)": 2100,
+          "expenseCash": 0,
+          "expenseUpi": 0,
+          "expenseUnknown": 0
+        },
+        "observerRowMs": 1895,
+        "observerTotalsMs": 1896,
+        "observerTotals": {
+          "Gross Revenue": 0,
+          "Net Earnings": 0,
+          "Net Profit (Normalized)": -30000,
+          "Bills": 0,
+          "One-Time Expenses": 0,
+          "Monthly Expenses (Pro-rated)": 30000,
+          "Session Revenue": 0,
+          "Consumable Revenue": 0,
+          "Discounts": 0,
+          "expenseCash": 0,
+          "expenseUpi": 0,
+          "expenseUnknown": 0
+        },
+        "versionAfter": 826
+      },
+      {
+        "action": "cleanup",
+        "sends": 1,
+        "versionBefore": 826,
+        "clickAt": 1795945072323,
+        "auditId": "audit-f3f6b8c5-2391-4d95-9bba-1bde29cf50d4",
+        "id": "expense-template-54be49fa-482f-4db2-960b-a9fd8759fc8d",
+        "mutationId": "admin-change-3568247b-04da-4937-a0b7-d1fe2924dd8a",
+        "eventId": "event-8688315f-b3f9-478a-8f28-61453474d6d3",
+        "serverMs": 666.268,
+        "httpMs": 927,
+        "actorRowMs": 1316,
+        "observerRowMs": 8890,
+        "observerTotalsMs": 8892,
+        "observerTotals": {
+          "Gross Revenue": 0,
+          "Net Earnings": 0,
+          "Net Profit (Normalized)": 0,
+          "Bills": 0,
+          "One-Time Expenses": 0,
+          "Monthly Expenses (Pro-rated)": 0,
+          "Session Revenue": 0,
+          "Consumable Revenue": 0,
+          "Discounts": 0,
+          "expenseCash": 0,
+          "expenseUpi": 0,
+          "expenseUnknown": 0
+        },
+        "actorTotalsMs": 11420,
+        "actorTotals": {
+          "Gross Revenue": 31600,
+          "Deferred Outstanding": 2100,
+          "Net Earnings": 31600,
+          "Net Profit (Normalized)": -7468400,
+          "Bills": 1000,
+          "One-Time Expenses": 0,
+          "Monthly Expenses (Pro-rated)": 7500000,
+          "Session Revenue": 20585,
+          "Consumable Revenue": 11000,
+          "Discounts": 0,
+          "Outstanding (Pending)": 2100,
+          "expenseCash": 0,
+          "expenseUpi": 0,
+          "expenseUnknown": 0
+        },
+        "versionAfter": 827
+      }
+    ],
+    "actor": "9856b5f5-832c-4dc6-aa2e-f56935952b20",
+    "observer": "61cc2f83-69d1-46ab-9d89-9df7f7b1e497",
+    "startMonth": "2026-11",
+    "januaryMonth": "2026-01",
+    "actorBase": {
+      "Gross Revenue": 31600,
+      "Deferred Outstanding": 2100,
+      "Net Earnings": 31600,
+      "Net Profit (Normalized)": -7468400,
+      "Bills": 1000,
+      "One-Time Expenses": 0,
+      "Monthly Expenses (Pro-rated)": 7500000,
+      "Session Revenue": 20585,
+      "Consumable Revenue": 11000,
+      "Discounts": 0,
+      "Outstanding (Pending)": 2100,
+      "expenseCash": 0,
+      "expenseUpi": 0,
+      "expenseUnknown": 0
+    },
+    "peerBase": {
+      "Gross Revenue": 0,
+      "Net Earnings": 0,
+      "Net Profit (Normalized)": 0,
+      "Bills": 0,
+      "One-Time Expenses": 0,
+      "Monthly Expenses (Pro-rated)": 0,
+      "Session Revenue": 0,
+      "Consumable Revenue": 0,
+      "Discounts": 0,
+      "expenseCash": 0,
+      "expenseUpi": 0,
+      "expenseUnknown": 0
+    },
+    "templateId": "expense-template-54be49fa-482f-4db2-960b-a9fd8759fc8d",
+    "result": "passed"
+  },
+  {
+    "phase": "template-candidate",
+    "trial": "c3",
+    "run": "f07-tpl-1129a",
+    "name": "F07 Template f07-tpl-1129a template-candidate c3",
+    "stageRef": "tkbdyzxwwbhkpztgjjxh",
+    "startedAt": "2026-11-29T09:38:19.560Z",
+    "entry": "/assets/index-BM4MFHT8.js",
+    "sha256": "d3d2a910bfa185759adc1667df73e57ec3f5b27a1d3d0399d8026cb71023653d",
+    "browserDiagnostics": {
+      "observer": {
+        "realtime": [
+          {
+            "at": 1795945106186,
+            "joined": true
+          },
+          {
+            "at": 1795945120965,
+            "id": "event-c4ee8c14-7b08-4743-bcb7-ca30c7868a77",
+            "type": "create_expense_template",
+            "mutation": "op-4189acbf-f545-43ca-a406-227f152daa45",
+            "templateIds": [
+              "expense-template-0f7823a9-ece6-4aef-affc-9844c6bcba57"
+            ]
+          },
+          {
+            "at": 1795945129591,
+            "id": "event-228067ba-78e3-4ecb-8760-647ae6b55a77",
+            "type": "admin_data_committed",
+            "mutation": "admin-change-e46156c7-06e0-4819-9107-6ff6f04df1c4",
+            "templateIds": []
+          },
+          {
+            "at": 1795945129648,
+            "id": "event-476ead60-7bd1-4aba-8e26-ef11f127afda",
+            "type": "backfill_expense_template",
+            "mutation": "op-ed2bc8cb-7d8a-43b4-ac12-1d326fdbe9a7",
+            "templateIds": [
+              "expense-template-0f7823a9-ece6-4aef-affc-9844c6bcba57"
+            ]
+          },
+          {
+            "at": 1795945132736,
+            "id": "event-0961cd71-5c53-4a04-a84a-1c5187d0bf5d",
+            "type": "edit_expense_template",
+            "mutation": "op-5b33596c-249f-46fb-934e-720e18fe9d67",
+            "templateIds": [
+              "expense-template-0f7823a9-ece6-4aef-affc-9844c6bcba57"
+            ]
+          },
+          {
+            "at": 1795945152222,
+            "id": "event-2110e2bf-103d-4c77-8f08-73b3ebb7cfb6",
+            "type": "admin_data_committed",
+            "mutation": "admin-change-be0468e5-91fa-43b2-a868-7a7a0e29a50c",
+            "templateIds": [
+              "expense-template-0f7823a9-ece6-4aef-affc-9844c6bcba57"
+            ]
+          }
+        ],
+        "reads": [
+          {
+            "at": 1795945103831,
+            "table": "app_state",
+            "status": 200,
+            "idFilter": "eq.primary"
+          },
+          {
+            "at": 1795945104526,
+            "table": "expense_template_overrides",
+            "status": 200
+          },
+          {
+            "at": 1795945104545,
+            "table": "expense_templates",
+            "status": 200
+          },
+          {
+            "at": 1795945104584,
+            "table": "audit_logs",
+            "status": 200
+          },
+          {
+            "at": 1795945104676,
+            "table": "expense_templates",
+            "status": 200,
+            "idFilter": "gt.u1-scale-20261113-retained-v2-expense-template-000008"
+          },
+          {
+            "at": 1795945106134,
+            "table": "expense_template_overrides",
+            "status": 200,
+            "select": "id,updated_at",
+            "contentRange": "*/0",
+            "bodyBytes": 2
+          },
+          {
+            "at": 1795945106146,
+            "table": "expense_templates",
+            "status": 200,
+            "select": "id,updated_at",
+            "contentRange": "0-9/10",
+            "bodyBytes": 1082
+          },
+          {
+            "at": 1795945106323,
+            "table": "expense_template_overrides",
+            "status": 200
+          },
+          {
+            "at": 1795945106357,
+            "table": "expense_templates",
+            "status": 200
+          },
+          {
+            "at": 1795945106475,
+            "table": "expense_templates",
+            "status": 200,
+            "idFilter": "gt.u1-scale-20261113-retained-v2-expense-template-000008"
+          },
+          {
+            "at": 1795945121084,
+            "table": "expense_templates",
+            "status": 200,
+            "idFilter": "eq.expense-template-0f7823a9-ece6-4aef-affc-9844c6bcba57"
+          },
+          {
+            "at": 1795945121101,
+            "table": "audit_logs",
+            "status": 200,
+            "idFilter": "in.(audit-75a7d402-ec5c-42f0-a5dc-bef9cadc2eb9)"
+          },
+          {
+            "at": 1795945121343,
+            "table": "expense_templates",
+            "status": 200,
+            "select": "id,updated_at",
+            "contentRange": "0-10/11",
+            "bodyBytes": 1196
+          },
+          {
+            "at": 1795945121353,
+            "table": "expense_template_overrides",
+            "status": 200,
+            "select": "id,updated_at",
+            "contentRange": "*/0",
+            "bodyBytes": 2
+          },
+          {
+            "at": 1795945129770,
+            "table": "expense_template_overrides",
+            "status": 200,
+            "idFilter": "in.(expense-override-8d2aa26b-577d-4d8e-bee0-06f7fa762de5)"
+          },
+          {
+            "at": 1795945129779,
+            "table": "audit_logs",
+            "status": 200,
+            "idFilter": "in.(audit-abee945c-0b3a-4882-bf52-27d6c1cbc142)"
+          },
+          {
+            "at": 1795945130039,
+            "table": "expense_templates",
+            "status": 200,
+            "idFilter": "eq.expense-template-0f7823a9-ece6-4aef-affc-9844c6bcba57"
+          },
+          {
+            "at": 1795945130042,
+            "table": "audit_logs",
+            "status": 200,
+            "idFilter": "in.(audit-7dd6df7b-748b-4f1b-8819-271b7ec70c3a)"
+          },
+          {
+            "at": 1795945132850,
+            "table": "audit_logs",
+            "status": 200,
+            "idFilter": "in.(audit-bd59e1f8-056f-4ed1-a2c9-100cefefa32d)"
+          },
+          {
+            "at": 1795945132871,
+            "table": "expense_templates",
+            "status": 200,
+            "idFilter": "eq.expense-template-0f7823a9-ece6-4aef-affc-9844c6bcba57"
+          },
+          {
+            "at": 1795945136487,
+            "table": "expense_templates",
+            "status": 200,
+            "select": "id,updated_at",
+            "contentRange": "0-10/11",
+            "bodyBytes": 1195
+          },
+          {
+            "at": 1795945136502,
+            "table": "expense_template_overrides",
+            "status": 200,
+            "select": "id,updated_at",
+            "contentRange": "0-0/1",
+            "bodyBytes": 112
+          },
+          {
+            "at": 1795945151696,
+            "table": "expense_template_overrides",
+            "status": 200,
+            "select": "id,updated_at",
+            "contentRange": "*/0",
+            "bodyBytes": 2
+          },
+          {
+            "at": 1795945151706,
+            "table": "expense_templates",
+            "status": 200,
+            "select": "id,updated_at",
+            "contentRange": "0-9/10",
+            "bodyBytes": 1082
+          },
+          {
+            "at": 1795945151878,
+            "table": "expense_template_overrides",
+            "status": 200
+          },
+          {
+            "at": 1795945151884,
+            "table": "expense_templates",
+            "status": 200
+          },
+          {
+            "at": 1795945152016,
+            "table": "expense_templates",
+            "status": 200,
+            "select": "id,updated_at",
+            "contentRange": "0-9/10",
+            "bodyBytes": 1082
+          },
+          {
+            "at": 1795945152052,
+            "table": "expense_template_overrides",
+            "status": 200,
+            "select": "id,updated_at",
+            "contentRange": "*/0",
+            "bodyBytes": 2
+          },
+          {
+            "at": 1795945152338,
+            "table": "audit_logs",
+            "status": 200,
+            "idFilter": "in.(audit-09a79864-566d-4c54-80b2-ae73749fefc6)"
+          },
+          {
+            "at": 1795945152343,
+            "table": "expense_template_overrides",
+            "status": 200,
+            "idFilter": "in.(expense-override-8d2aa26b-577d-4d8e-bee0-06f7fa762de5)"
+          },
+          {
+            "at": 1795945152350,
+            "table": "expense_templates",
+            "status": 200,
+            "idFilter": "in.(expense-template-0f7823a9-ece6-4aef-affc-9844c6bcba57)"
+          }
+        ]
+      },
+      "actor": {
+        "realtime": [
+          {
+            "at": 1795945106179,
+            "joined": true
+          },
+          {
+            "at": 1795945120965,
+            "id": "event-c4ee8c14-7b08-4743-bcb7-ca30c7868a77",
+            "type": "create_expense_template",
+            "mutation": "op-4189acbf-f545-43ca-a406-227f152daa45",
+            "templateIds": [
+              "expense-template-0f7823a9-ece6-4aef-affc-9844c6bcba57"
+            ]
+          },
+          {
+            "at": 1795945129590,
+            "id": "event-228067ba-78e3-4ecb-8760-647ae6b55a77",
+            "type": "admin_data_committed",
+            "mutation": "admin-change-e46156c7-06e0-4819-9107-6ff6f04df1c4",
+            "templateIds": []
+          },
+          {
+            "at": 1795945129648,
+            "id": "event-476ead60-7bd1-4aba-8e26-ef11f127afda",
+            "type": "backfill_expense_template",
+            "mutation": "op-ed2bc8cb-7d8a-43b4-ac12-1d326fdbe9a7",
+            "templateIds": [
+              "expense-template-0f7823a9-ece6-4aef-affc-9844c6bcba57"
+            ]
+          },
+          {
+            "at": 1795945132736,
+            "id": "event-0961cd71-5c53-4a04-a84a-1c5187d0bf5d",
+            "type": "edit_expense_template",
+            "mutation": "op-5b33596c-249f-46fb-934e-720e18fe9d67",
+            "templateIds": [
+              "expense-template-0f7823a9-ece6-4aef-affc-9844c6bcba57"
+            ]
+          },
+          {
+            "at": 1795945152221,
+            "id": "event-2110e2bf-103d-4c77-8f08-73b3ebb7cfb6",
+            "type": "admin_data_committed",
+            "mutation": "admin-change-be0468e5-91fa-43b2-a868-7a7a0e29a50c",
+            "templateIds": [
+              "expense-template-0f7823a9-ece6-4aef-affc-9844c6bcba57"
+            ]
+          }
+        ],
+        "reads": [
+          {
+            "at": 1795945103852,
+            "table": "app_state",
+            "status": 200,
+            "idFilter": "eq.primary"
+          },
+          {
+            "at": 1795945104497,
+            "table": "expense_templates",
+            "status": 200
+          },
+          {
+            "at": 1795945104498,
+            "table": "expense_template_overrides",
+            "status": 200
+          },
+          {
+            "at": 1795945104510,
+            "table": "audit_logs",
+            "status": 200
+          },
+          {
+            "at": 1795945104619,
+            "table": "expense_templates",
+            "status": 200,
+            "idFilter": "gt.u1-scale-20261113-retained-v2-expense-template-000008"
+          },
+          {
+            "at": 1795945106114,
+            "table": "expense_templates",
+            "status": 200,
+            "select": "id,updated_at",
+            "contentRange": "0-9/10",
+            "bodyBytes": 1082
+          },
+          {
+            "at": 1795945106119,
+            "table": "expense_template_overrides",
+            "status": 200,
+            "select": "id,updated_at",
+            "contentRange": "*/0",
+            "bodyBytes": 2
+          },
+          {
+            "at": 1795945106323,
+            "table": "expense_templates",
+            "status": 200
+          },
+          {
+            "at": 1795945106354,
+            "table": "expense_template_overrides",
+            "status": 200
+          },
+          {
+            "at": 1795945106463,
+            "table": "expense_templates",
+            "status": 200,
+            "idFilter": "gt.u1-scale-20261113-retained-v2-expense-template-000008"
+          },
+          {
+            "at": 1795945120582,
+            "table": "expense_templates",
+            "status": 200,
+            "idFilter": "eq.expense-template-0f7823a9-ece6-4aef-affc-9844c6bcba57"
+          },
+          {
+            "at": 1795945121084,
+            "table": "audit_logs",
+            "status": 200,
+            "idFilter": "in.(audit-75a7d402-ec5c-42f0-a5dc-bef9cadc2eb9)"
+          },
+          {
+            "at": 1795945121100,
+            "table": "expense_templates",
+            "status": 200,
+            "idFilter": "eq.expense-template-0f7823a9-ece6-4aef-affc-9844c6bcba57"
+          },
+          {
+            "at": 1795945121342,
+            "table": "expense_templates",
+            "status": 200,
+            "select": "id,updated_at",
+            "contentRange": "0-10/11",
+            "bodyBytes": 1196
+          },
+          {
+            "at": 1795945121368,
+            "table": "expense_template_overrides",
+            "status": 200,
+            "select": "id,updated_at",
+            "contentRange": "*/0",
+            "bodyBytes": 2
+          },
+          {
+            "at": 1795945129598,
+            "table": "expense_templates",
+            "status": 200,
+            "idFilter": "eq.expense-template-0f7823a9-ece6-4aef-affc-9844c6bcba57"
+          },
+          {
+            "at": 1795945129775,
+            "table": "expense_template_overrides",
+            "status": 200,
+            "idFilter": "in.(expense-override-8d2aa26b-577d-4d8e-bee0-06f7fa762de5)"
+          },
+          {
+            "at": 1795945129835,
+            "table": "audit_logs",
+            "status": 200,
+            "idFilter": "in.(audit-abee945c-0b3a-4882-bf52-27d6c1cbc142)"
+          },
+          {
+            "at": 1795945130045,
+            "table": "expense_templates",
+            "status": 200,
+            "idFilter": "eq.expense-template-0f7823a9-ece6-4aef-affc-9844c6bcba57"
+          },
+          {
+            "at": 1795945130054,
+            "table": "audit_logs",
+            "status": 200,
+            "idFilter": "in.(audit-7dd6df7b-748b-4f1b-8819-271b7ec70c3a)"
+          },
+          {
+            "at": 1795945132381,
+            "table": "expense_templates",
+            "status": 200,
+            "idFilter": "eq.expense-template-0f7823a9-ece6-4aef-affc-9844c6bcba57"
+          },
+          {
+            "at": 1795945132850,
+            "table": "expense_templates",
+            "status": 200,
+            "idFilter": "eq.expense-template-0f7823a9-ece6-4aef-affc-9844c6bcba57"
+          },
+          {
+            "at": 1795945132871,
+            "table": "audit_logs",
+            "status": 200,
+            "idFilter": "in.(audit-bd59e1f8-056f-4ed1-a2c9-100cefefa32d)"
+          },
+          {
+            "at": 1795945136501,
+            "table": "expense_templates",
+            "status": 200,
+            "select": "id,updated_at",
+            "contentRange": "0-10/11",
+            "bodyBytes": 1195
+          },
+          {
+            "at": 1795945136501,
+            "table": "expense_template_overrides",
+            "status": 200,
+            "select": "id,updated_at",
+            "contentRange": "0-0/1",
+            "bodyBytes": 112
+          },
+          {
+            "at": 1795945151695,
+            "table": "expense_template_overrides",
+            "status": 200,
+            "select": "id,updated_at",
+            "contentRange": "*/0",
+            "bodyBytes": 2
+          },
+          {
+            "at": 1795945151735,
+            "table": "expense_templates",
+            "status": 200,
+            "select": "id,updated_at",
+            "contentRange": "0-9/10",
+            "bodyBytes": 1082
+          },
+          {
+            "at": 1795945151903,
+            "table": "expense_template_overrides",
+            "status": 200
+          },
+          {
+            "at": 1795945151989,
+            "table": "expense_templates",
+            "status": 200
+          },
+          {
+            "at": 1795945152096,
+            "table": "expense_templates",
+            "status": 200,
+            "select": "id,updated_at",
+            "contentRange": "0-9/10",
+            "bodyBytes": 1082
+          },
+          {
+            "at": 1795945152103,
+            "table": "expense_template_overrides",
+            "status": 200,
+            "select": "id,updated_at",
+            "contentRange": "*/0",
+            "bodyBytes": 2
+          },
+          {
+            "at": 1795945152338,
+            "table": "expense_template_overrides",
+            "status": 200,
+            "idFilter": "in.(expense-override-8d2aa26b-577d-4d8e-bee0-06f7fa762de5)"
+          },
+          {
+            "at": 1795945152341,
+            "table": "audit_logs",
+            "status": 200,
+            "idFilter": "in.(audit-09a79864-566d-4c54-80b2-ae73749fefc6)"
+          },
+          {
+            "at": 1795945152350,
+            "table": "expense_templates",
+            "status": 200,
+            "idFilter": "in.(expense-template-0f7823a9-ece6-4aef-affc-9844c6bcba57)"
+          }
+        ]
+      }
+    },
+    "actions": [
+      {
+        "action": "create",
+        "sends": 1,
+        "versionBefore": 827,
+        "clickAt": 1795945119950,
+        "auditId": "audit-75a7d402-ec5c-42f0-a5dc-bef9cadc2eb9",
+        "id": "expense-template-0f7823a9-ece6-4aef-affc-9844c6bcba57",
+        "mutationId": "op-4189acbf-f545-43ca-a406-227f152daa45",
+        "eventId": "event-c4ee8c14-7b08-4743-bcb7-ca30c7868a77",
+        "serverMs": 265.071,
+        "httpMs": 505,
+        "actorRowMs": 903,
+        "actorTotalsMs": 905,
+        "actorTotals": {
+          "Gross Revenue": 31600,
+          "Deferred Outstanding": 2100,
+          "Net Earnings": 31600,
+          "Net Profit (Normalized)": -7499400,
+          "Bills": 1000,
+          "One-Time Expenses": 0,
+          "Monthly Expenses (Pro-rated)": 7531000,
+          "Session Revenue": 20585,
+          "Consumable Revenue": 11000,
+          "Discounts": 0,
+          "Outstanding (Pending)": 2100,
+          "expenseCash": 0,
+          "expenseUpi": 0,
+          "expenseUnknown": 0
+        },
+        "observerRowMs": 1907,
+        "observerTotalsMs": 1908,
+        "observerTotals": {
+          "Gross Revenue": 0,
+          "Net Earnings": 0,
+          "Net Profit (Normalized)": 0,
+          "Bills": 0,
+          "One-Time Expenses": 0,
+          "Monthly Expenses (Pro-rated)": 0,
+          "Session Revenue": 0,
+          "Consumable Revenue": 0,
+          "Discounts": 0,
+          "expenseCash": 0,
+          "expenseUpi": 0,
+          "expenseUnknown": 0
+        },
+        "versionAfter": 827
+      },
+      {
+        "action": "backfill",
+        "sends": 1,
+        "versionBefore": 828,
+        "clickAt": 1795945128527,
+        "auditId": "audit-7dd6df7b-748b-4f1b-8819-271b7ec70c3a",
+        "id": "expense-template-0f7823a9-ece6-4aef-affc-9844c6bcba57",
+        "mutationId": "op-ed2bc8cb-7d8a-43b4-ac12-1d326fdbe9a7",
+        "eventId": "event-476ead60-7bd1-4aba-8e26-ef11f127afda",
+        "serverMs": 533.05,
+        "httpMs": 937,
+        "observerRowMs": 1902,
+        "observerTotalsMs": 1902,
+        "observerTotals": {
+          "Gross Revenue": 0,
+          "Net Earnings": 0,
+          "Net Profit (Normalized)": -15000,
+          "Bills": 0,
+          "One-Time Expenses": 0,
+          "Monthly Expenses (Pro-rated)": 15000,
+          "Session Revenue": 0,
+          "Consumable Revenue": 0,
+          "Discounts": 0,
+          "expenseCash": 0,
+          "expenseUpi": 0,
+          "expenseUnknown": 0
+        },
+        "actorRowMs": 2907,
+        "actorTotalsMs": 2910,
+        "actorTotals": {
+          "Gross Revenue": 31600,
+          "Deferred Outstanding": 2100,
+          "Net Earnings": 31600,
+          "Net Profit (Normalized)": -7499400,
+          "Bills": 1000,
+          "One-Time Expenses": 0,
+          "Monthly Expenses (Pro-rated)": 7531000,
+          "Session Revenue": 20585,
+          "Consumable Revenue": 11000,
+          "Discounts": 0,
+          "Outstanding (Pending)": 2100,
+          "expenseCash": 0,
+          "expenseUpi": 0,
+          "expenseUnknown": 0
+        },
+        "versionAfter": 828
+      },
+      {
+        "action": "edit",
+        "sends": 1,
+        "versionBefore": 828,
+        "clickAt": 1795945131920,
+        "auditId": "audit-bd59e1f8-056f-4ed1-a2c9-100cefefa32d",
+        "id": "expense-template-0f7823a9-ece6-4aef-affc-9844c6bcba57",
+        "mutationId": "op-5b33596c-249f-46fb-934e-720e18fe9d67",
+        "eventId": "event-0961cd71-5c53-4a04-a84a-1c5187d0bf5d",
+        "serverMs": 146.165,
+        "httpMs": 337,
+        "actorRowMs": 882,
+        "actorTotalsMs": 883,
+        "actorTotals": {
+          "Gross Revenue": 31600,
+          "Deferred Outstanding": 2100,
+          "Net Earnings": 31600,
+          "Net Profit (Normalized)": -7530400,
+          "Bills": 1000,
+          "One-Time Expenses": 0,
+          "Monthly Expenses (Pro-rated)": 7562000,
+          "Session Revenue": 20585,
+          "Consumable Revenue": 11000,
+          "Discounts": 0,
+          "Outstanding (Pending)": 2100,
+          "expenseCash": 0,
+          "expenseUpi": 0,
+          "expenseUnknown": 0
+        },
+        "observerRowMs": 1888,
+        "observerTotalsMs": 1890,
+        "observerTotals": {
+          "Gross Revenue": 0,
+          "Net Earnings": 0,
+          "Net Profit (Normalized)": -30000,
+          "Bills": 0,
+          "One-Time Expenses": 0,
+          "Monthly Expenses (Pro-rated)": 30000,
+          "Session Revenue": 0,
+          "Consumable Revenue": 0,
+          "Discounts": 0,
+          "expenseCash": 0,
+          "expenseUpi": 0,
+          "expenseUnknown": 0
+        },
+        "versionAfter": 828
+      },
+      {
+        "action": "cleanup",
+        "sends": 1,
+        "versionBefore": 828,
+        "clickAt": 1795945142405,
+        "auditId": "audit-09a79864-566d-4c54-80b2-ae73749fefc6",
+        "id": "expense-template-0f7823a9-ece6-4aef-affc-9844c6bcba57",
+        "mutationId": "admin-change-be0468e5-91fa-43b2-a868-7a7a0e29a50c",
+        "eventId": "event-2110e2bf-103d-4c77-8f08-73b3ebb7cfb6",
+        "serverMs": 893.29,
+        "httpMs": 1187,
+        "actorRowMs": 1318,
+        "actorTotalsMs": 8301,
+        "actorTotals": {
+          "Gross Revenue": 31600,
+          "Deferred Outstanding": 2100,
+          "Net Earnings": 31600,
+          "Net Profit (Normalized)": -7468400,
+          "Bills": 1000,
+          "One-Time Expenses": 0,
+          "Monthly Expenses (Pro-rated)": 7500000,
+          "Session Revenue": 20585,
+          "Consumable Revenue": 11000,
+          "Discounts": 0,
+          "Outstanding (Pending)": 2100,
+          "expenseCash": 0,
+          "expenseUpi": 0,
+          "expenseUnknown": 0
+        },
+        "observerRowMs": 9902,
+        "observerTotalsMs": 9903,
+        "observerTotals": {
+          "Gross Revenue": 0,
+          "Net Earnings": 0,
+          "Net Profit (Normalized)": 0,
+          "Bills": 0,
+          "One-Time Expenses": 0,
+          "Monthly Expenses (Pro-rated)": 0,
+          "Session Revenue": 0,
+          "Consumable Revenue": 0,
+          "Discounts": 0,
+          "expenseCash": 0,
+          "expenseUpi": 0,
+          "expenseUnknown": 0
+        },
+        "versionAfter": 829
+      }
+    ],
+    "actor": "9856b5f5-832c-4dc6-aa2e-f56935952b20",
+    "observer": "61cc2f83-69d1-46ab-9d89-9df7f7b1e497",
+    "startMonth": "2026-11",
+    "januaryMonth": "2026-01",
+    "actorBase": {
+      "Gross Revenue": 31600,
+      "Deferred Outstanding": 2100,
+      "Net Earnings": 31600,
+      "Net Profit (Normalized)": -7468400,
+      "Bills": 1000,
+      "One-Time Expenses": 0,
+      "Monthly Expenses (Pro-rated)": 7500000,
+      "Session Revenue": 20585,
+      "Consumable Revenue": 11000,
+      "Discounts": 0,
+      "Outstanding (Pending)": 2100,
+      "expenseCash": 0,
+      "expenseUpi": 0,
+      "expenseUnknown": 0
+    },
+    "peerBase": {
+      "Gross Revenue": 0,
+      "Net Earnings": 0,
+      "Net Profit (Normalized)": 0,
+      "Bills": 0,
+      "One-Time Expenses": 0,
+      "Monthly Expenses (Pro-rated)": 0,
+      "Session Revenue": 0,
+      "Consumable Revenue": 0,
+      "Discounts": 0,
+      "expenseCash": 0,
+      "expenseUpi": 0,
+      "expenseUnknown": 0
+    },
+    "templateId": "expense-template-0f7823a9-ece6-4aef-affc-9844c6bcba57",
+    "overrideFixture": {
+      "id": "expense-override-8d2aa26b-577d-4d8e-bee0-06f7fa762de5",
+      "versionBefore": 827,
+      "versionAfter": 828
+    },
+    "originalOverrides": [
+      {
+        "organization_id": "org-primary",
+        "id": "expense-override-8d2aa26b-577d-4d8e-bee0-06f7fa762de5",
+        "template_id": "expense-template-0f7823a9-ece6-4aef-affc-9844c6bcba57",
+        "month_key": "2026-12",
+        "amount": 777,
+        "skip_reason": null,
+        "notes": null,
+        "created_by_user_id": "61cc2f83-69d1-46ab-9d89-9df7f7b1e497",
+        "updated_at_source": "2026-11-29T09:38:42.577+00:00",
+        "raw_data": {
+          "id": "expense-override-8d2aa26b-577d-4d8e-bee0-06f7fa762de5",
+          "amount": 777,
+          "monthKey": "2026-12",
+          "updatedAt": "2026-11-29T09:38:42.577Z",
+          "templateId": "expense-template-0f7823a9-ece6-4aef-affc-9844c6bcba57",
+          "createdByUserId": "61cc2f83-69d1-46ab-9d89-9df7f7b1e497"
+        },
+        "created_at": "2026-11-29T09:38:42.683152+00:00",
+        "updated_at": "2026-11-29T09:38:42.683152+00:00"
+      }
+    ],
+    "extraRanges": [
+      {
+        "from": "2025-12-31",
+        "to": "2026-01-15",
+        "delta": 300,
+        "baseline": {
+          "Gross Revenue": 0,
+          "Net Earnings": 0,
+          "Net Profit (Normalized)": 0,
+          "Bills": 0,
+          "One-Time Expenses": 0,
+          "Monthly Expenses (Pro-rated)": 0,
+          "Session Revenue": 0,
+          "Consumable Revenue": 0,
+          "Discounts": 0,
+          "expenseCash": 0,
+          "expenseUpi": 0,
+          "expenseUnknown": 0
+        },
+        "checked": true
+      },
+      {
+        "from": "2026-12-01",
+        "to": "2026-12-31",
+        "delta": 777,
+        "baseline": {
+          "Gross Revenue": 0,
+          "Net Earnings": 0,
+          "Net Profit (Normalized)": -7500000,
+          "Bills": 0,
+          "One-Time Expenses": 0,
+          "Monthly Expenses (Pro-rated)": 7500000,
+          "Session Revenue": 0,
+          "Consumable Revenue": 0,
+          "Discounts": 0,
+          "expenseCash": 0,
+          "expenseUpi": 0,
+          "expenseUnknown": 0
+        },
+        "checked": true
+      }
+    ],
+    "result": "passed"
+  },
+  {
+    "phase": "template-recovery",
+    "trial": "r3",
+    "run": "f07-tpl-1129a",
+    "name": "F07 Template f07-tpl-1129a template-recovery r3",
+    "stageRef": "tkbdyzxwwbhkpztgjjxh",
+    "startedAt": "2026-11-29T09:39:12.915Z",
+    "entry": "/assets/index-BM4MFHT8.js",
+    "sha256": "d3d2a910bfa185759adc1667df73e57ec3f5b27a1d3d0399d8026cb71023653d",
+    "browserDiagnostics": {
+      "observer": {
+        "realtime": [
+          {
+            "at": 1795945163116,
+            "joined": true
+          },
+          {
+            "at": 1795945169960,
+            "id": "event-8b6f5910-9a32-41c5-b243-d8d8ebc7f7df",
+            "type": "create_expense_template",
+            "mutation": "op-b5614ed0-ad53-4f56-ab2c-21d15f1c5d64",
+            "templateIds": [
+              "expense-template-1239da27-8673-4c84-9451-6fa8ba8165f8"
+            ]
+          },
+          {
+            "at": 1795945175215,
+            "id": "event-e1aa3237-08c2-4a74-a9a7-b891e02ffa9c",
+            "type": "backfill_expense_template",
+            "mutation": "op-5b06d928-e058-4a39-a871-eaf42efd15d6",
+            "templateIds": [
+              "expense-template-1239da27-8673-4c84-9451-6fa8ba8165f8"
+            ]
+          },
+          {
+            "at": 1795945179354,
+            "id": "event-5e625f09-3a0d-4bab-a44c-5e3fff51da9f",
+            "type": "edit_expense_template",
+            "mutation": "op-0a8fc2be-dcfb-49cb-b5a9-19491b43527e",
+            "templateIds": [
+              "expense-template-1239da27-8673-4c84-9451-6fa8ba8165f8"
+            ]
+          },
+          {
+            "at": 1795945185958,
+            "id": "event-3d4c8846-b63c-4561-ba1c-64852c8d40cb",
+            "type": "admin_data_committed",
+            "mutation": "admin-change-0af41614-a43a-4b35-bb3c-67f8ea53ce97",
+            "templateIds": [
+              "expense-template-1239da27-8673-4c84-9451-6fa8ba8165f8"
+            ]
+          }
+        ],
+        "reads": [
+          {
+            "at": 1795945159784,
+            "table": "app_state",
+            "status": 200,
+            "idFilter": "eq.primary"
+          },
+          {
+            "at": 1795945160964,
+            "table": "expense_templates",
+            "status": 200
+          },
+          {
+            "at": 1795945160991,
+            "table": "expense_template_overrides",
+            "status": 200
+          },
+          {
+            "at": 1795945161004,
+            "table": "audit_logs",
+            "status": 200
+          },
+          {
+            "at": 1795945161303,
+            "table": "expense_templates",
+            "status": 200,
+            "idFilter": "gt.u1-scale-20261113-retained-v2-expense-template-000008"
+          },
+          {
+            "at": 1795945163157,
+            "table": "expense_template_overrides",
+            "status": 200,
+            "select": "id,updated_at",
+            "contentRange": "*/0",
+            "bodyBytes": 2
+          },
+          {
+            "at": 1795945163174,
+            "table": "expense_templates",
+            "status": 200,
+            "select": "id,updated_at",
+            "contentRange": "0-9/10",
+            "bodyBytes": 1082
+          },
+          {
+            "at": 1795945163464,
+            "table": "expense_template_overrides",
+            "status": 200
+          },
+          {
+            "at": 1795945163504,
+            "table": "expense_templates",
+            "status": 200
+          },
+          {
+            "at": 1795945163650,
+            "table": "expense_templates",
+            "status": 200,
+            "idFilter": "gt.u1-scale-20261113-retained-v2-expense-template-000008"
+          },
+          {
+            "at": 1795945170085,
+            "table": "expense_templates",
+            "status": 200,
+            "idFilter": "eq.expense-template-1239da27-8673-4c84-9451-6fa8ba8165f8"
+          },
+          {
+            "at": 1795945170100,
+            "table": "audit_logs",
+            "status": 200,
+            "idFilter": "in.(audit-94a38af6-a812-460e-99cb-32d583e43fb0)"
+          },
+          {
+            "at": 1795945175373,
+            "table": "audit_logs",
+            "status": 200,
+            "idFilter": "in.(audit-5fe76819-7d23-4d3c-80c7-9a8034ee15ba)"
+          },
+          {
+            "at": 1795945175406,
+            "table": "expense_templates",
+            "status": 200,
+            "idFilter": "eq.expense-template-1239da27-8673-4c84-9451-6fa8ba8165f8"
+          },
+          {
+            "at": 1795945178302,
+            "table": "expense_templates",
+            "status": 200,
+            "select": "id,updated_at",
+            "contentRange": "0-10/11",
+            "bodyBytes": 1196
+          },
+          {
+            "at": 1795945178303,
+            "table": "expense_template_overrides",
+            "status": 200,
+            "select": "id,updated_at",
+            "contentRange": "*/0",
+            "bodyBytes": 2
+          },
+          {
+            "at": 1795945179478,
+            "table": "audit_logs",
+            "status": 200,
+            "idFilter": "in.(audit-cad64ffb-e20a-455d-935a-7387da0eaf6d)"
+          },
+          {
+            "at": 1795945179478,
+            "table": "expense_templates",
+            "status": 200,
+            "idFilter": "eq.expense-template-1239da27-8673-4c84-9451-6fa8ba8165f8"
+          },
+          {
+            "at": 1795945186101,
+            "table": "audit_logs",
+            "status": 200,
+            "idFilter": "in.(audit-0136191d-5f6b-4829-98a9-9bc6e29f2a58)"
+          },
+          {
+            "at": 1795945186112,
+            "table": "expense_templates",
+            "status": 200,
+            "idFilter": "in.(expense-template-1239da27-8673-4c84-9451-6fa8ba8165f8)"
+          }
+        ]
+      },
+      "actor": {
+        "realtime": [
+          {
+            "at": 1795945163149,
+            "joined": true
+          },
+          {
+            "at": 1795945169960,
+            "id": "event-8b6f5910-9a32-41c5-b243-d8d8ebc7f7df",
+            "type": "create_expense_template",
+            "mutation": "op-b5614ed0-ad53-4f56-ab2c-21d15f1c5d64",
+            "templateIds": [
+              "expense-template-1239da27-8673-4c84-9451-6fa8ba8165f8"
+            ]
+          },
+          {
+            "at": 1795945172651,
+            "joined": true
+          },
+          {
+            "at": 1795945175215,
+            "id": "event-e1aa3237-08c2-4a74-a9a7-b891e02ffa9c",
+            "type": "backfill_expense_template",
+            "mutation": "op-5b06d928-e058-4a39-a871-eaf42efd15d6",
+            "templateIds": [
+              "expense-template-1239da27-8673-4c84-9451-6fa8ba8165f8"
+            ]
+          },
+          {
+            "at": 1795945177777,
+            "joined": true
+          },
+          {
+            "at": 1795945179354,
+            "id": "event-5e625f09-3a0d-4bab-a44c-5e3fff51da9f",
+            "type": "edit_expense_template",
+            "mutation": "op-0a8fc2be-dcfb-49cb-b5a9-19491b43527e",
+            "templateIds": [
+              "expense-template-1239da27-8673-4c84-9451-6fa8ba8165f8"
+            ]
+          },
+          {
+            "at": 1795945182044,
+            "joined": true
+          },
+          {
+            "at": 1795945185783,
+            "id": "event-3d4c8846-b63c-4561-ba1c-64852c8d40cb",
+            "type": "admin_data_committed",
+            "mutation": "admin-change-0af41614-a43a-4b35-bb3c-67f8ea53ce97",
+            "templateIds": [
+              "expense-template-1239da27-8673-4c84-9451-6fa8ba8165f8"
+            ]
+          }
+        ],
+        "reads": [
+          {
+            "at": 1795945159888,
+            "table": "app_state",
+            "status": 200,
+            "idFilter": "eq.primary"
+          },
+          {
+            "at": 1795945161067,
+            "table": "audit_logs",
+            "status": 200
+          },
+          {
+            "at": 1795945161084,
+            "table": "expense_templates",
+            "status": 200
+          },
+          {
+            "at": 1795945161220,
+            "table": "expense_templates",
+            "status": 200,
+            "idFilter": "gt.u1-scale-20261113-retained-v2-expense-template-000008"
+          },
+          {
+            "at": 1795945161303,
+            "table": "expense_template_overrides",
+            "status": 200
+          },
+          {
+            "at": 1795945163173,
+            "table": "expense_templates",
+            "status": 200,
+            "select": "id,updated_at",
+            "contentRange": "0-9/10",
+            "bodyBytes": 1082
+          },
+          {
+            "at": 1795945163173,
+            "table": "expense_template_overrides",
+            "status": 200,
+            "select": "id,updated_at",
+            "contentRange": "*/0",
+            "bodyBytes": 2
+          },
+          {
+            "at": 1795945163325,
+            "table": "expense_templates",
+            "status": 200
+          },
+          {
+            "at": 1795945163439,
+            "table": "expense_templates",
+            "status": 200,
+            "idFilter": "gt.u1-scale-20261113-retained-v2-expense-template-000008"
+          },
+          {
+            "at": 1795945163519,
+            "table": "expense_template_overrides",
+            "status": 200
+          },
+          {
+            "at": 1795945170085,
+            "table": "audit_logs",
+            "status": 200,
+            "idFilter": "in.(audit-94a38af6-a812-460e-99cb-32d583e43fb0)"
+          },
+          {
+            "at": 1795945170085,
+            "table": "expense_templates",
+            "status": 200,
+            "idFilter": "eq.expense-template-1239da27-8673-4c84-9451-6fa8ba8165f8"
+          },
+          {
+            "at": 1795945170680,
+            "table": "app_state",
+            "status": 200,
+            "idFilter": "eq.primary"
+          },
+          {
+            "at": 1795945171129,
+            "table": "audit_logs",
+            "status": 200
+          },
+          {
+            "at": 1795945171150,
+            "table": "expense_templates",
+            "status": 200
+          },
+          {
+            "at": 1795945171172,
+            "table": "expense_template_overrides",
+            "status": 200
+          },
+          {
+            "at": 1795945171263,
+            "table": "expense_templates",
+            "status": 200,
+            "idFilter": "gt.u1-scale-20261113-retained-v2-expense-template-000008"
+          },
+          {
+            "at": 1795945172412,
+            "table": "expense_template_overrides",
+            "status": 200,
+            "select": "id,updated_at",
+            "contentRange": "*/0",
+            "bodyBytes": 2
+          },
+          {
+            "at": 1795945172413,
+            "table": "expense_templates",
+            "status": 200,
+            "select": "id,updated_at",
+            "contentRange": "0-10/11",
+            "bodyBytes": 1196
+          },
+          {
+            "at": 1795945172583,
+            "table": "expense_templates",
+            "status": 200,
+            "idFilter": "eq.expense-template-1239da27-8673-4c84-9451-6fa8ba8165f8"
+          },
+          {
+            "at": 1795945172774,
+            "table": "expense_templates",
+            "status": 200
+          },
+          {
+            "at": 1795945172789,
+            "table": "expense_template_overrides",
+            "status": 200
+          },
+          {
+            "at": 1795945172898,
+            "table": "expense_templates",
+            "status": 200,
+            "idFilter": "gt.u1-scale-20261113-retained-v2-expense-template-000008"
+          },
+          {
+            "at": 1795945175896,
+            "table": "app_state",
+            "status": 200,
+            "idFilter": "eq.primary"
+          },
+          {
+            "at": 1795945176394,
+            "table": "expense_template_overrides",
+            "status": 200
+          },
+          {
+            "at": 1795945176394,
+            "table": "expense_templates",
+            "status": 200
+          },
+          {
+            "at": 1795945176415,
+            "table": "audit_logs",
+            "status": 200
+          },
+          {
+            "at": 1795945176539,
+            "table": "expense_templates",
+            "status": 200,
+            "idFilter": "gt.u1-scale-20261113-retained-v2-expense-template-000008"
+          },
+          {
+            "at": 1795945177465,
+            "table": "expense_template_overrides",
+            "status": 200,
+            "select": "id,updated_at",
+            "contentRange": "*/0",
+            "bodyBytes": 2
+          },
+          {
+            "at": 1795945177476,
+            "table": "expense_templates",
+            "status": 200,
+            "select": "id,updated_at",
+            "contentRange": "0-10/11",
+            "bodyBytes": 1196
+          },
+          {
+            "at": 1795945177594,
+            "table": "expense_templates",
+            "status": 200,
+            "idFilter": "eq.expense-template-1239da27-8673-4c84-9451-6fa8ba8165f8"
+          },
+          {
+            "at": 1795945177901,
+            "table": "expense_templates",
+            "status": 200
+          },
+          {
+            "at": 1795945177908,
+            "table": "expense_template_overrides",
+            "status": 200
+          },
+          {
+            "at": 1795945178051,
+            "table": "expense_templates",
+            "status": 200,
+            "idFilter": "gt.u1-scale-20261113-retained-v2-expense-template-000008"
+          },
+          {
+            "at": 1795945179479,
+            "table": "expense_templates",
+            "status": 200,
+            "idFilter": "eq.expense-template-1239da27-8673-4c84-9451-6fa8ba8165f8"
+          },
+          {
+            "at": 1795945179488,
+            "table": "audit_logs",
+            "status": 200,
+            "idFilter": "in.(audit-cad64ffb-e20a-455d-935a-7387da0eaf6d)"
+          },
+          {
+            "at": 1795945180090,
+            "table": "app_state",
+            "status": 200,
+            "idFilter": "eq.primary"
+          },
+          {
+            "at": 1795945180647,
+            "table": "expense_templates",
+            "status": 200
+          },
+          {
+            "at": 1795945180648,
+            "table": "expense_template_overrides",
+            "status": 200
+          },
+          {
+            "at": 1795945180670,
+            "table": "audit_logs",
+            "status": 200
+          },
+          {
+            "at": 1795945180766,
+            "table": "expense_templates",
+            "status": 200,
+            "idFilter": "gt.u1-scale-20261113-retained-v2-expense-template-000008"
+          },
+          {
+            "at": 1795945181808,
+            "table": "expense_template_overrides",
+            "status": 200,
+            "select": "id,updated_at",
+            "contentRange": "*/0",
+            "bodyBytes": 2
+          },
+          {
+            "at": 1795945181816,
+            "table": "expense_templates",
+            "status": 200,
+            "select": "id,updated_at",
+            "contentRange": "0-10/11",
+            "bodyBytes": 1196
+          },
+          {
+            "at": 1795945181945,
+            "table": "expense_templates",
+            "status": 200,
+            "idFilter": "eq.expense-template-1239da27-8673-4c84-9451-6fa8ba8165f8"
+          },
+          {
+            "at": 1795945182169,
+            "table": "expense_templates",
+            "status": 200
+          },
+          {
+            "at": 1795945182178,
+            "table": "expense_template_overrides",
+            "status": 200
+          },
+          {
+            "at": 1795945182299,
+            "table": "expense_templates",
+            "status": 200,
+            "idFilter": "gt.u1-scale-20261113-retained-v2-expense-template-000008"
+          },
+          {
+            "at": 1795945185988,
+            "table": "audit_logs",
+            "status": 200,
+            "idFilter": "in.(audit-0136191d-5f6b-4829-98a9-9bc6e29f2a58)"
+          },
+          {
+            "at": 1795945186050,
+            "table": "expense_templates",
+            "status": 200,
+            "idFilter": "in.(expense-template-1239da27-8673-4c84-9451-6fa8ba8165f8)"
+          }
+        ]
+      }
+    },
+    "actions": [
+      {
+        "action": "create",
+        "sends": 2,
+        "versionBefore": 829,
+        "clickAt": 1795945169112,
+        "auditId": "audit-94a38af6-a812-460e-99cb-32d583e43fb0",
+        "id": "expense-template-1239da27-8673-4c84-9451-6fa8ba8165f8",
+        "mutationId": "op-b5614ed0-ad53-4f56-ab2c-21d15f1c5d64",
+        "eventId": "event-8b6f5910-9a32-41c5-b243-d8d8ebc7f7df",
+        "serverMs": 192.977,
+        "httpMs": 425,
+        "lostAfterCommit": true,
+        "pendingBeforeRetry": [
+          {
+            "id": "op-b5614ed0-ad53-4f56-ab2c-21d15f1c5d64",
+            "status": "failed"
+          }
+        ],
+        "observerRowMs": 1894,
+        "observerTotalsMs": 1897,
+        "observerTotals": {
+          "Gross Revenue": 0,
+          "Net Earnings": 0,
+          "Net Profit (Normalized)": 0,
+          "Bills": 0,
+          "One-Time Expenses": 0,
+          "Monthly Expenses (Pro-rated)": 0,
+          "Session Revenue": 0,
+          "Consumable Revenue": 0,
+          "Discounts": 0,
+          "expenseCash": 0,
+          "expenseUpi": 0,
+          "expenseUnknown": 0
+        },
+        "originalReceiptReplayed": true,
+        "pendingAfterRetry": [],
+        "actorRowMs": 4463,
+        "actorTotalsMs": 4464,
+        "actorTotals": {
+          "Gross Revenue": 0,
+          "Net Earnings": 0,
+          "Net Profit (Normalized)": -253100,
+          "Bills": 0,
+          "One-Time Expenses": 0,
+          "Monthly Expenses (Pro-rated)": 253100,
+          "Session Revenue": 0,
+          "Consumable Revenue": 0,
+          "Discounts": 0,
+          "expenseCash": 0,
+          "expenseUpi": 0,
+          "expenseUnknown": 0
+        },
+        "versionAfter": 829
+      },
+      {
+        "action": "backfill",
+        "sends": 2,
+        "versionBefore": 829,
+        "clickAt": 1795945174268,
+        "auditId": "audit-5fe76819-7d23-4d3c-80c7-9a8034ee15ba",
+        "id": "expense-template-1239da27-8673-4c84-9451-6fa8ba8165f8",
+        "mutationId": "op-5b06d928-e058-4a39-a871-eaf42efd15d6",
+        "eventId": "event-e1aa3237-08c2-4a74-a9a7-b891e02ffa9c",
+        "serverMs": 96.554,
+        "httpMs": 412,
+        "lostAfterCommit": true,
+        "pendingBeforeRetry": [
+          {
+            "id": "op-5b06d928-e058-4a39-a871-eaf42efd15d6",
+            "status": "failed"
+          }
+        ],
+        "observerRowMs": 1900,
+        "observerTotalsMs": 1902,
+        "observerTotals": {
+          "Gross Revenue": 0,
+          "Net Earnings": 0,
+          "Net Profit (Normalized)": -45000,
+          "Bills": 0,
+          "One-Time Expenses": 0,
+          "Monthly Expenses (Pro-rated)": 45000,
+          "Session Revenue": 0,
+          "Consumable Revenue": 0,
+          "Discounts": 0,
+          "expenseCash": 0,
+          "expenseUpi": 0,
+          "expenseUnknown": 0
+        },
+        "originalReceiptReplayed": true,
+        "pendingAfterRetry": [],
+        "actorRowMs": 3359,
+        "actorTotalsMs": 3360,
+        "actorTotals": {
+          "Gross Revenue": 0,
+          "Net Earnings": 0,
+          "Net Profit (Normalized)": -253100,
+          "Bills": 0,
+          "One-Time Expenses": 0,
+          "Monthly Expenses (Pro-rated)": 253100,
+          "Session Revenue": 0,
+          "Consumable Revenue": 0,
+          "Discounts": 0,
+          "expenseCash": 0,
+          "expenseUpi": 0,
+          "expenseUnknown": 0
+        },
+        "versionAfter": 829
+      },
+      {
+        "action": "edit",
+        "sends": 2,
+        "versionBefore": 829,
+        "clickAt": 1795945178156,
+        "auditId": "audit-cad64ffb-e20a-455d-935a-7387da0eaf6d",
+        "id": "expense-template-1239da27-8673-4c84-9451-6fa8ba8165f8",
+        "mutationId": "op-0a8fc2be-dcfb-49cb-b5a9-19491b43527e",
+        "eventId": "event-5e625f09-3a0d-4bab-a44c-5e3fff51da9f",
+        "serverMs": 247.81,
+        "httpMs": 804,
+        "lostAfterCommit": true,
+        "pendingBeforeRetry": [
+          {
+            "id": "op-0a8fc2be-dcfb-49cb-b5a9-19491b43527e",
+            "status": "failed"
+          }
+        ],
+        "observerRowMs": 2243,
+        "observerTotalsMs": 2245,
+        "observerTotals": {
+          "Gross Revenue": 0,
+          "Net Earnings": 0,
+          "Net Profit (Normalized)": -90000,
+          "Bills": 0,
+          "One-Time Expenses": 0,
+          "Monthly Expenses (Pro-rated)": 90000,
+          "Session Revenue": 0,
+          "Consumable Revenue": 0,
+          "Discounts": 0,
+          "expenseCash": 0,
+          "expenseUpi": 0,
+          "expenseUnknown": 0
+        },
+        "originalReceiptReplayed": true,
+        "pendingAfterRetry": [],
+        "actorRowMs": 3814,
+        "actorTotalsMs": 3815,
+        "actorTotals": {
+          "Gross Revenue": 0,
+          "Net Earnings": 0,
+          "Net Profit (Normalized)": -256200,
+          "Bills": 0,
+          "One-Time Expenses": 0,
+          "Monthly Expenses (Pro-rated)": 256200,
+          "Session Revenue": 0,
+          "Consumable Revenue": 0,
+          "Discounts": 0,
+          "expenseCash": 0,
+          "expenseUpi": 0,
+          "expenseUnknown": 0
+        },
+        "versionAfter": 829
+      },
+      {
+        "action": "cleanup",
+        "sends": 1,
+        "versionBefore": 829,
+        "clickAt": 1795945182480,
+        "auditId": "audit-0136191d-5f6b-4829-98a9-9bc6e29f2a58",
+        "id": "expense-template-1239da27-8673-4c84-9451-6fa8ba8165f8",
+        "mutationId": "admin-change-0af41614-a43a-4b35-bb3c-67f8ea53ce97",
+        "eventId": "event-3d4c8846-b63c-4561-ba1c-64852c8d40cb",
+        "serverMs": 989.036,
+        "httpMs": 1611,
+        "actorRowMs": 2099,
+        "actorTotalsMs": 2101,
+        "actorTotals": {
+          "Gross Revenue": 0,
+          "Net Earnings": 0,
+          "Net Profit (Normalized)": -250000,
+          "Bills": 0,
+          "One-Time Expenses": 0,
+          "Monthly Expenses (Pro-rated)": 250000,
+          "Session Revenue": 0,
+          "Consumable Revenue": 0,
+          "Discounts": 0,
+          "expenseCash": 0,
+          "expenseUpi": 0,
+          "expenseUnknown": 0
+        },
+        "observerRowMs": 4116,
+        "observerTotalsMs": 4221,
+        "observerTotals": {
+          "Gross Revenue": 0,
+          "Net Earnings": 0,
+          "Net Profit (Normalized)": 0,
+          "Bills": 0,
+          "One-Time Expenses": 0,
+          "Monthly Expenses (Pro-rated)": 0,
+          "Session Revenue": 0,
+          "Consumable Revenue": 0,
+          "Discounts": 0,
+          "expenseCash": 0,
+          "expenseUpi": 0,
+          "expenseUnknown": 0
+        },
+        "versionAfter": 830
+      }
+    ],
+    "actor": "9856b5f5-832c-4dc6-aa2e-f56935952b20",
+    "observer": "61cc2f83-69d1-46ab-9d89-9df7f7b1e497",
+    "startMonth": "2026-11",
+    "januaryMonth": "2026-01",
+    "actorBase": {
+      "Gross Revenue": 0,
+      "Net Earnings": 0,
+      "Net Profit (Normalized)": -250000,
+      "Bills": 0,
+      "One-Time Expenses": 0,
+      "Monthly Expenses (Pro-rated)": 250000,
+      "Session Revenue": 0,
+      "Consumable Revenue": 0,
+      "Discounts": 0,
+      "expenseCash": 0,
+      "expenseUpi": 0,
+      "expenseUnknown": 0
+    },
+    "peerBase": {
+      "Gross Revenue": 0,
+      "Net Earnings": 0,
+      "Net Profit (Normalized)": 0,
+      "Bills": 0,
+      "One-Time Expenses": 0,
+      "Monthly Expenses (Pro-rated)": 0,
+      "Session Revenue": 0,
+      "Consumable Revenue": 0,
+      "Discounts": 0,
+      "expenseCash": 0,
+      "expenseUpi": 0,
+      "expenseUnknown": 0
+    },
+    "templateId": "expense-template-1239da27-8673-4c84-9451-6fa8ba8165f8",
+    "result": "passed"
+  },
+  {
+    "phase": "template-recovery",
+    "trial": "rollback3",
+    "run": "f07-tpl-1129a",
+    "name": "F07 Template f07-tpl-1129a template-recovery rollback3",
+    "stageRef": "tkbdyzxwwbhkpztgjjxh",
+    "startedAt": "2026-11-29T09:40:02.358Z",
+    "entry": "/assets/index-BM4MFHT8.js",
+    "sha256": "d3d2a910bfa185759adc1667df73e57ec3f5b27a1d3d0399d8026cb71023653d",
+    "browserDiagnostics": {
+      "observer": {
+        "realtime": [
+          {
+            "at": 1795945208869,
+            "joined": true
+          },
+          {
+            "at": 1795945214900,
+            "id": "event-48aa72dd-8820-4827-b571-18c2e16893cc",
+            "type": "create_expense_template",
+            "mutation": "op-e4d8281b-c448-4a62-893c-8417da019693",
+            "templateIds": [
+              "expense-template-56858c63-ce7b-4573-8a3b-8df40ecbad6c"
+            ]
+          },
+          {
+            "at": 1795945223283,
+            "id": "event-9d5b1fe6-1d7e-40fc-83fd-581d51c19128",
+            "type": "backfill_expense_template",
+            "mutation": "op-6a2c3ce6-2db5-40db-a31e-2599f1976d53",
+            "templateIds": [
+              "expense-template-56858c63-ce7b-4573-8a3b-8df40ecbad6c"
+            ]
+          },
+          {
+            "at": 1795945231274,
+            "id": "event-d1d8f20b-3dc0-464c-9e3c-30abb7138ff3",
+            "type": "edit_expense_template",
+            "mutation": "op-3700e715-d6b7-4a10-b561-1a3524e81373",
+            "templateIds": [
+              "expense-template-56858c63-ce7b-4573-8a3b-8df40ecbad6c"
+            ]
+          }
+        ],
+        "reads": [
+          {
+            "at": 1795945206404,
+            "table": "app_state",
+            "status": 200,
+            "idFilter": "eq.primary"
+          },
+          {
+            "at": 1795945206991,
+            "table": "expense_template_overrides",
+            "status": 200
+          },
+          {
+            "at": 1795945207017,
+            "table": "expense_templates",
+            "status": 200
+          },
+          {
+            "at": 1795945207087,
+            "table": "audit_logs",
+            "status": 200
+          },
+          {
+            "at": 1795945207145,
+            "table": "expense_templates",
+            "status": 200,
+            "idFilter": "gt.u1-scale-20261113-retained-v2-expense-template-000008"
+          },
+          {
+            "at": 1795945209013,
+            "table": "expense_templates",
+            "status": 200
+          },
+          {
+            "at": 1795945209013,
+            "table": "expense_template_overrides",
+            "status": 200
+          },
+          {
+            "at": 1795945209167,
+            "table": "expense_templates",
+            "status": 200,
+            "idFilter": "gt.u1-scale-20261113-retained-v2-expense-template-000008"
+          },
+          {
+            "at": 1795945209382,
+            "table": "expense_template_overrides",
+            "status": 200,
+            "select": "id,updated_at",
+            "contentRange": "*/0",
+            "bodyBytes": 2
+          },
+          {
+            "at": 1795945209408,
+            "table": "expense_templates",
+            "status": 200,
+            "select": "id,updated_at",
+            "contentRange": "0-9/10",
+            "bodyBytes": 1082
+          },
+          {
+            "at": 1795945215023,
+            "table": "expense_templates",
+            "status": 200,
+            "idFilter": "eq.expense-template-56858c63-ce7b-4573-8a3b-8df40ecbad6c"
+          },
+          {
+            "at": 1795945215036,
+            "table": "audit_logs",
+            "status": 200,
+            "idFilter": "in.(audit-d9629e5c-d958-440c-8d84-ab7704060bc1)"
+          },
+          {
+            "at": 1795945223421,
+            "table": "audit_logs",
+            "status": 200,
+            "idFilter": "in.(audit-3b33a9c4-dbb3-4a6d-91c7-d74dcc93b099)"
+          },
+          {
+            "at": 1795945223431,
+            "table": "expense_templates",
+            "status": 200,
+            "idFilter": "eq.expense-template-56858c63-ce7b-4573-8a3b-8df40ecbad6c"
+          },
+          {
+            "at": 1795945224537,
+            "table": "expense_template_overrides",
+            "status": 200,
+            "select": "id,updated_at",
+            "contentRange": "*/0",
+            "bodyBytes": 2
+          },
+          {
+            "at": 1795945224538,
+            "table": "expense_templates",
+            "status": 200,
+            "select": "id,updated_at",
+            "contentRange": "0-10/11",
+            "bodyBytes": 1196
+          },
+          {
+            "at": 1795945231636,
+            "table": "audit_logs",
+            "status": 200,
+            "idFilter": "in.(audit-3f453838-2e5d-49ee-8cf5-ed09612f7a53)"
+          },
+          {
+            "at": 1795945231840,
+            "table": "expense_templates",
+            "status": 200,
+            "idFilter": "eq.expense-template-56858c63-ce7b-4573-8a3b-8df40ecbad6c"
+          },
+          {
+            "at": 1795945239811,
+            "table": "expense_template_overrides",
+            "status": 200,
+            "select": "id,updated_at",
+            "contentRange": "*/0",
+            "bodyBytes": 2
+          },
+          {
+            "at": 1795945239936,
+            "table": "expense_templates",
+            "status": 200,
+            "select": "id,updated_at",
+            "contentRange": "0-10/11",
+            "bodyBytes": 1196
+          },
+          {
+            "at": 1795945261396,
+            "table": "expense_template_overrides",
+            "status": 200,
+            "select": "id,updated_at",
+            "contentRange": "*/0",
+            "bodyBytes": 2
+          },
+          {
+            "at": 1795945261434,
+            "table": "expense_templates",
+            "status": 200,
+            "select": "id,updated_at",
+            "contentRange": "0-9/10",
+            "bodyBytes": 1082
+          },
+          {
+            "at": 1795945262481,
+            "table": "expense_templates",
+            "status": 200
+          },
+          {
+            "at": 1795945262482,
+            "table": "expense_template_overrides",
+            "status": 200
+          },
+          {
+            "at": 1795945263110,
+            "table": "expense_template_overrides",
+            "status": 200,
+            "select": "id,updated_at",
+            "contentRange": "*/0",
+            "bodyBytes": 2
+          },
+          {
+            "at": 1795945263504,
+            "table": "expense_templates",
+            "status": 200,
+            "select": "id,updated_at",
+            "contentRange": "0-9/10",
+            "bodyBytes": 1082
+          }
+        ]
+      },
+      "actor": {
+        "realtime": [
+          {
+            "at": 1795945208823,
+            "joined": true
+          },
+          {
+            "at": 1795945214886,
+            "id": "event-48aa72dd-8820-4827-b571-18c2e16893cc",
+            "type": "create_expense_template",
+            "mutation": "op-e4d8281b-c448-4a62-893c-8417da019693",
+            "templateIds": [
+              "expense-template-56858c63-ce7b-4573-8a3b-8df40ecbad6c"
+            ]
+          },
+          {
+            "at": 1795945217293,
+            "joined": true
+          },
+          {
+            "at": 1795945220423,
+            "joined": true
+          },
+          {
+            "at": 1795945225044,
+            "joined": true
+          },
+          {
+            "at": 1795945227729,
+            "joined": true
+          },
+          {
+            "at": 1795945234606,
+            "joined": true
+          },
+          {
+            "at": 1795945241278,
+            "joined": true
+          }
+        ],
+        "reads": [
+          {
+            "at": 1795945206413,
+            "table": "app_state",
+            "status": 200,
+            "idFilter": "eq.primary"
+          },
+          {
+            "at": 1795945207091,
+            "table": "expense_templates",
+            "status": 200
+          },
+          {
+            "at": 1795945207095,
+            "table": "audit_logs",
+            "status": 200
+          },
+          {
+            "at": 1795945207167,
+            "table": "expense_template_overrides",
+            "status": 200
+          },
+          {
+            "at": 1795945207210,
+            "table": "expense_templates",
+            "status": 200,
+            "idFilter": "gt.u1-scale-20261113-retained-v2-expense-template-000008"
+          },
+          {
+            "at": 1795945208965,
+            "table": "expense_template_overrides",
+            "status": 200
+          },
+          {
+            "at": 1795945208965,
+            "table": "expense_templates",
+            "status": 200
+          },
+          {
+            "at": 1795945209079,
+            "table": "expense_templates",
+            "status": 200,
+            "idFilter": "gt.u1-scale-20261113-retained-v2-expense-template-000008"
+          },
+          {
+            "at": 1795945209321,
+            "table": "expense_template_overrides",
+            "status": 200,
+            "select": "id,updated_at",
+            "contentRange": "*/0",
+            "bodyBytes": 2
+          },
+          {
+            "at": 1795945209323,
+            "table": "expense_templates",
+            "status": 200,
+            "select": "id,updated_at",
+            "contentRange": "0-9/10",
+            "bodyBytes": 1082
+          },
+          {
+            "at": 1795945215361,
+            "table": "app_state",
+            "status": 200,
+            "idFilter": "eq.primary"
+          },
+          {
+            "at": 1795945215942,
+            "table": "expense_template_overrides",
+            "status": 200
+          },
+          {
+            "at": 1795945215955,
+            "table": "audit_logs",
+            "status": 200
+          },
+          {
+            "at": 1795945215968,
+            "table": "expense_templates",
+            "status": 200
+          },
+          {
+            "at": 1795945216101,
+            "table": "expense_templates",
+            "status": 200,
+            "idFilter": "gt.u1-scale-20261113-retained-v2-expense-template-000008"
+          },
+          {
+            "at": 1795945217335,
+            "table": "expense_templates",
+            "status": 200,
+            "idFilter": "eq.expense-template-56858c63-ce7b-4573-8a3b-8df40ecbad6c"
+          },
+          {
+            "at": 1795945217509,
+            "table": "expense_templates",
+            "status": 200
+          },
+          {
+            "at": 1795945217509,
+            "table": "expense_template_overrides",
+            "status": 200
+          },
+          {
+            "at": 1795945218114,
+            "table": "app_state",
+            "status": 200,
+            "idFilter": "eq.primary"
+          },
+          {
+            "at": 1795945218867,
+            "table": "expense_template_overrides",
+            "status": 200
+          },
+          {
+            "at": 1795945218868,
+            "table": "audit_logs",
+            "status": 200
+          },
+          {
+            "at": 1795945218868,
+            "table": "expense_templates",
+            "status": 200
+          },
+          {
+            "at": 1795945219028,
+            "table": "expense_templates",
+            "status": 200,
+            "idFilter": "gt.u1-scale-20261113-retained-v2-expense-template-000008"
+          },
+          {
+            "at": 1795945220357,
+            "table": "expense_template_overrides",
+            "status": 200,
+            "select": "id,updated_at",
+            "contentRange": "*/0",
+            "bodyBytes": 2
+          },
+          {
+            "at": 1795945220370,
+            "table": "expense_templates",
+            "status": 200,
+            "select": "id,updated_at",
+            "contentRange": "0-10/11",
+            "bodyBytes": 1196
+          },
+          {
+            "at": 1795945220549,
+            "table": "expense_templates",
+            "status": 200
+          },
+          {
+            "at": 1795945220562,
+            "table": "expense_template_overrides",
+            "status": 200
+          },
+          {
+            "at": 1795945220667,
+            "table": "expense_templates",
+            "status": 200,
+            "idFilter": "gt.u1-scale-20261113-retained-v2-expense-template-000008"
+          },
+          {
+            "at": 1795945223153,
+            "table": "app_state",
+            "status": 200,
+            "idFilter": "eq.primary"
+          },
+          {
+            "at": 1795945223638,
+            "table": "audit_logs",
+            "status": 200
+          },
+          {
+            "at": 1795945223638,
+            "table": "expense_templates",
+            "status": 200
+          },
+          {
+            "at": 1795945223652,
+            "table": "expense_template_overrides",
+            "status": 200
+          },
+          {
+            "at": 1795945223758,
+            "table": "expense_templates",
+            "status": 200,
+            "idFilter": "gt.u1-scale-20261113-retained-v2-expense-template-000008"
+          },
+          {
+            "at": 1795945225110,
+            "table": "expense_templates",
+            "status": 200,
+            "idFilter": "eq.expense-template-56858c63-ce7b-4573-8a3b-8df40ecbad6c"
+          },
+          {
+            "at": 1795945225264,
+            "table": "expense_templates",
+            "status": 200
+          },
+          {
+            "at": 1795945225278,
+            "table": "expense_template_overrides",
+            "status": 200
+          },
+          {
+            "at": 1795945225814,
+            "table": "app_state",
+            "status": 200,
+            "idFilter": "eq.primary"
+          },
+          {
+            "at": 1795945226330,
+            "table": "expense_template_overrides",
+            "status": 200
+          },
+          {
+            "at": 1795945226346,
+            "table": "audit_logs",
+            "status": 200
+          },
+          {
+            "at": 1795945226364,
+            "table": "expense_templates",
+            "status": 200
+          },
+          {
+            "at": 1795945226478,
+            "table": "expense_templates",
+            "status": 200,
+            "idFilter": "gt.u1-scale-20261113-retained-v2-expense-template-000008"
+          },
+          {
+            "at": 1795945227518,
+            "table": "expense_templates",
+            "status": 200,
+            "select": "id,updated_at",
+            "contentRange": "0-10/11",
+            "bodyBytes": 1196
+          },
+          {
+            "at": 1795945227518,
+            "table": "expense_template_overrides",
+            "status": 200,
+            "select": "id,updated_at",
+            "contentRange": "*/0",
+            "bodyBytes": 2
+          },
+          {
+            "at": 1795945227859,
+            "table": "expense_template_overrides",
+            "status": 200
+          },
+          {
+            "at": 1795945227880,
+            "table": "expense_templates",
+            "status": 200
+          },
+          {
+            "at": 1795945228008,
+            "table": "expense_templates",
+            "status": 200,
+            "idFilter": "gt.u1-scale-20261113-retained-v2-expense-template-000008"
+          },
+          {
+            "at": 1795945231305,
+            "table": "app_state",
+            "status": 200,
+            "idFilter": "eq.primary"
+          },
+          {
+            "at": 1795945232645,
+            "table": "expense_templates",
+            "status": 200
+          },
+          {
+            "at": 1795945232656,
+            "table": "expense_template_overrides",
+            "status": 200
+          },
+          {
+            "at": 1795945232736,
+            "table": "audit_logs",
+            "status": 200
+          },
+          {
+            "at": 1795945232814,
+            "table": "expense_templates",
+            "status": 200,
+            "idFilter": "gt.u1-scale-20261113-retained-v2-expense-template-000008"
+          },
+          {
+            "at": 1795945235314,
+            "table": "expense_templates",
+            "status": 200,
+            "idFilter": "eq.expense-template-56858c63-ce7b-4573-8a3b-8df40ecbad6c"
+          },
+          {
+            "at": 1795945236516,
+            "table": "app_state",
+            "status": 200,
+            "idFilter": "eq.primary"
+          },
+          {
+            "at": 1795945238200,
+            "table": "audit_logs",
+            "status": 200
+          },
+          {
+            "at": 1795945238257,
+            "table": "expense_templates",
+            "status": 200
+          },
+          {
+            "at": 1795945238283,
+            "table": "expense_template_overrides",
+            "status": 200
+          },
+          {
+            "at": 1795945238463,
+            "table": "expense_templates",
+            "status": 200,
+            "idFilter": "gt.u1-scale-20261113-retained-v2-expense-template-000008"
+          },
+          {
+            "at": 1795945241384,
+            "table": "expense_template_overrides",
+            "status": 200,
+            "select": "id,updated_at",
+            "contentRange": "*/0",
+            "bodyBytes": 2
+          },
+          {
+            "at": 1795945241484,
+            "table": "expense_templates",
+            "status": 200,
+            "select": "id,updated_at",
+            "contentRange": "0-10/11",
+            "bodyBytes": 1196
+          },
+          {
+            "at": 1795945241702,
+            "table": "expense_template_overrides",
+            "status": 200
+          },
+          {
+            "at": 1795945241883,
+            "table": "expense_templates",
+            "status": 200
+          },
+          {
+            "at": 1795945242072,
+            "table": "expense_templates",
+            "status": 200,
+            "idFilter": "gt.u1-scale-20261113-retained-v2-expense-template-000008"
+          },
+          {
+            "at": 1795945261397,
+            "table": "expense_template_overrides",
+            "status": 200,
+            "select": "id,updated_at",
+            "contentRange": "*/0",
+            "bodyBytes": 2
+          },
+          {
+            "at": 1795945261503,
+            "table": "expense_templates",
+            "status": 200,
+            "select": "id,updated_at",
+            "contentRange": "0-9/10",
+            "bodyBytes": 1082
+          },
+          {
+            "at": 1795945262702,
+            "table": "expense_templates",
+            "status": 200
+          },
+          {
+            "at": 1795945262724,
+            "table": "expense_template_overrides",
+            "status": 200
+          },
+          {
+            "at": 1795945263095,
+            "table": "expense_template_overrides",
+            "status": 200,
+            "select": "id,updated_at",
+            "contentRange": "*/0",
+            "bodyBytes": 2
+          },
+          {
+            "at": 1795945263142,
+            "table": "expense_templates",
+            "status": 200,
+            "select": "id,updated_at",
+            "contentRange": "0-9/10",
+            "bodyBytes": 1082
+          }
+        ]
+      }
+    },
+    "actions": [
+      {
+        "action": "create",
+        "sends": 2,
+        "versionBefore": 830,
+        "clickAt": 1795945214164,
+        "auditId": "audit-d9629e5c-d958-440c-8d84-ab7704060bc1",
+        "id": "expense-template-56858c63-ce7b-4573-8a3b-8df40ecbad6c",
+        "mutationId": "op-e4d8281b-c448-4a62-893c-8417da019693",
+        "eventId": "event-48aa72dd-8820-4827-b571-18c2e16893cc",
+        "serverMs": 141.245,
+        "httpMs": 375,
+        "lostAfterCommit": true,
+        "pendingBeforeRetry": [
+          {
+            "id": "op-e4d8281b-c448-4a62-893c-8417da019693",
+            "status": "failed"
+          }
+        ],
+        "rollbackSha256": "6348eea958aa1390d7b8238dac0ab0c236be8755a3a60412fd4c67ac220c416e",
+        "observerRowMs": 1982,
+        "observerTotalsMs": 1984,
+        "observerTotals": {
+          "Gross Revenue": 0,
+          "Net Earnings": 0,
+          "Net Profit (Normalized)": 0,
+          "Bills": 0,
+          "One-Time Expenses": 0,
+          "Monthly Expenses (Pro-rated)": 0,
+          "Session Revenue": 0,
+          "Consumable Revenue": 0,
+          "Discounts": 0,
+          "expenseCash": 0,
+          "expenseUpi": 0,
+          "expenseUnknown": 0
+        },
+        "queueBeforeRetry": [
+          {
+            "id": "op-e4d8281b-c448-4a62-893c-8417da019693",
+            "status": "failed"
+          }
+        ],
+        "originalReceiptReplayed": true,
+        "identicalStoredReceipt": true,
+        "replayedEventId": "event-48aa72dd-8820-4827-b571-18c2e16893cc",
+        "queueAfterRetry": [],
+        "pendingAfterRetry": [],
+        "actorRowMs": 7354,
+        "actorTotalsMs": 7355,
+        "actorTotals": {
+          "Gross Revenue": 0,
+          "Net Earnings": 0,
+          "Net Profit (Normalized)": -253100,
+          "Bills": 0,
+          "One-Time Expenses": 0,
+          "Monthly Expenses (Pro-rated)": 253100,
+          "Session Revenue": 0,
+          "Consumable Revenue": 0,
+          "Discounts": 0,
+          "expenseCash": 0,
+          "expenseUpi": 0,
+          "expenseUnknown": 0
+        },
+        "versionAfter": 830
+      },
+      {
+        "action": "backfill",
+        "sends": 2,
+        "versionBefore": 830,
+        "clickAt": 1795945222059,
+        "auditId": "audit-3b33a9c4-dbb3-4a6d-91c7-d74dcc93b099",
+        "id": "expense-template-56858c63-ce7b-4573-8a3b-8df40ecbad6c",
+        "mutationId": "op-6a2c3ce6-2db5-40db-a31e-2599f1976d53",
+        "eventId": "event-9d5b1fe6-1d7e-40fc-83fd-581d51c19128",
+        "serverMs": 218.365,
+        "httpMs": 482,
+        "lostAfterCommit": true,
+        "pendingBeforeRetry": [
+          {
+            "id": "op-6a2c3ce6-2db5-40db-a31e-2599f1976d53",
+            "status": "failed"
+          }
+        ],
+        "rollbackSha256": "6348eea958aa1390d7b8238dac0ab0c236be8755a3a60412fd4c67ac220c416e",
+        "observerRowMs": 1888,
+        "observerTotalsMs": 1889,
+        "observerTotals": {
+          "Gross Revenue": 0,
+          "Net Earnings": 0,
+          "Net Profit (Normalized)": -45000,
+          "Bills": 0,
+          "One-Time Expenses": 0,
+          "Monthly Expenses (Pro-rated)": 45000,
+          "Session Revenue": 0,
+          "Consumable Revenue": 0,
+          "Discounts": 0,
+          "expenseCash": 0,
+          "expenseUpi": 0,
+          "expenseUnknown": 0
+        },
+        "queueBeforeRetry": [
+          {
+            "id": "op-6a2c3ce6-2db5-40db-a31e-2599f1976d53",
+            "status": "failed"
+          }
+        ],
+        "originalReceiptReplayed": true,
+        "identicalStoredReceipt": true,
+        "replayedEventId": "event-9d5b1fe6-1d7e-40fc-83fd-581d51c19128",
+        "queueAfterRetry": [],
+        "pendingAfterRetry": [],
+        "actorRowMs": 6626,
+        "actorTotalsMs": 6627,
+        "actorTotals": {
+          "Gross Revenue": 0,
+          "Net Earnings": 0,
+          "Net Profit (Normalized)": -253100,
+          "Bills": 0,
+          "One-Time Expenses": 0,
+          "Monthly Expenses (Pro-rated)": 253100,
+          "Session Revenue": 0,
+          "Consumable Revenue": 0,
+          "Discounts": 0,
+          "expenseCash": 0,
+          "expenseUpi": 0,
+          "expenseUnknown": 0
+        },
+        "versionAfter": 830
+      },
+      {
+        "action": "edit",
+        "sends": 2,
+        "versionBefore": 830,
+        "clickAt": 1795945229270,
+        "auditId": "audit-3f453838-2e5d-49ee-8cf5-ed09612f7a53",
+        "id": "expense-template-56858c63-ce7b-4573-8a3b-8df40ecbad6c",
+        "mutationId": "op-3700e715-d6b7-4a10-b561-1a3524e81373",
+        "eventId": "event-d1d8f20b-3dc0-464c-9e3c-30abb7138ff3",
+        "serverMs": 615.212,
+        "httpMs": 1057,
+        "lostAfterCommit": true,
+        "pendingBeforeRetry": [
+          {
+            "id": "op-3700e715-d6b7-4a10-b561-1a3524e81373",
+            "status": "failed"
+          }
+        ],
+        "rollbackSha256": "6348eea958aa1390d7b8238dac0ab0c236be8755a3a60412fd4c67ac220c416e",
+        "observerRowMs": 3910,
+        "observerTotalsMs": 3912,
+        "observerTotals": {
+          "Gross Revenue": 0,
+          "Net Earnings": 0,
+          "Net Profit (Normalized)": -90000,
+          "Bills": 0,
+          "One-Time Expenses": 0,
+          "Monthly Expenses (Pro-rated)": 90000,
+          "Session Revenue": 0,
+          "Consumable Revenue": 0,
+          "Discounts": 0,
+          "expenseCash": 0,
+          "expenseUpi": 0,
+          "expenseUnknown": 0
+        },
+        "queueBeforeRetry": [
+          {
+            "id": "op-3700e715-d6b7-4a10-b561-1a3524e81373",
+            "status": "failed"
+          }
+        ],
+        "originalReceiptReplayed": true,
+        "identicalStoredReceipt": true,
+        "replayedEventId": "event-d1d8f20b-3dc0-464c-9e3c-30abb7138ff3",
+        "queueAfterRetry": [],
+        "pendingAfterRetry": [],
+        "actorRowMs": 13667,
+        "actorTotalsMs": 13669,
+        "actorTotals": {
+          "Gross Revenue": 0,
+          "Net Earnings": 0,
+          "Net Profit (Normalized)": -256200,
+          "Bills": 0,
+          "One-Time Expenses": 0,
+          "Monthly Expenses (Pro-rated)": 256200,
+          "Session Revenue": 0,
+          "Consumable Revenue": 0,
+          "Discounts": 0,
+          "expenseCash": 0,
+          "expenseUpi": 0,
+          "expenseUnknown": 0
+        },
+        "versionAfter": 830
+      },
+      {
+        "action": "cleanup",
+        "sends": 1,
+        "versionBefore": 830,
+        "clickAt": 1795945243929,
+        "auditId": "audit-70cc431c-beb2-46c2-9c1d-d815b0bd604b",
+        "id": "expense-template-56858c63-ce7b-4573-8a3b-8df40ecbad6c",
+        "mutationId": "admin-change-cb2ce8d9-15d2-4536-af16-a15723298e15",
+        "eventId": "event-2dbe3a06-4b1b-40fe-b3aa-4648a162eccb",
+        "serverMs": 943.263,
+        "httpMs": 1463,
+        "actorRowMs": 1833,
+        "actorTotalsMs": 4875,
+        "actorTotals": {
+          "Gross Revenue": 0,
+          "Net Earnings": 0,
+          "Net Profit (Normalized)": -250000,
+          "Bills": 0,
+          "One-Time Expenses": 0,
+          "Monthly Expenses (Pro-rated)": 250000,
+          "Session Revenue": 0,
+          "Consumable Revenue": 0,
+          "Discounts": 0,
+          "expenseCash": 0,
+          "expenseUpi": 0,
+          "expenseUnknown": 0
+        },
+        "observerRowMs": 20018,
+        "observerTotalsMs": 20020,
+        "observerTotals": {
+          "Gross Revenue": 0,
+          "Net Earnings": 0,
+          "Net Profit (Normalized)": 0,
+          "Bills": 0,
+          "One-Time Expenses": 0,
+          "Monthly Expenses (Pro-rated)": 0,
+          "Session Revenue": 0,
+          "Consumable Revenue": 0,
+          "Discounts": 0,
+          "expenseCash": 0,
+          "expenseUpi": 0,
+          "expenseUnknown": 0
+        },
+        "versionAfter": 831
+      }
+    ],
+    "actor": "9856b5f5-832c-4dc6-aa2e-f56935952b20",
+    "observer": "61cc2f83-69d1-46ab-9d89-9df7f7b1e497",
+    "startMonth": "2026-11",
+    "januaryMonth": "2026-01",
+    "actorBase": {
+      "Gross Revenue": 0,
+      "Net Earnings": 0,
+      "Net Profit (Normalized)": -250000,
+      "Bills": 0,
+      "One-Time Expenses": 0,
+      "Monthly Expenses (Pro-rated)": 250000,
+      "Session Revenue": 0,
+      "Consumable Revenue": 0,
+      "Discounts": 0,
+      "expenseCash": 0,
+      "expenseUpi": 0,
+      "expenseUnknown": 0
+    },
+    "peerBase": {
+      "Gross Revenue": 0,
+      "Net Earnings": 0,
+      "Net Profit (Normalized)": 0,
+      "Bills": 0,
+      "One-Time Expenses": 0,
+      "Monthly Expenses (Pro-rated)": 0,
+      "Session Revenue": 0,
+      "Consumable Revenue": 0,
+      "Discounts": 0,
+      "expenseCash": 0,
+      "expenseUpi": 0,
+      "expenseUnknown": 0
+    },
+    "templateId": "expense-template-56858c63-ce7b-4573-8a3b-8df40ecbad6c",
+    "result": "passed"
+  },
+  {
+    "phase": "template-keep",
+    "trial": "k5",
+    "run": "f07-tpl-1129a",
+    "name": "F07 Template f07-tpl-1129a template-keep k5",
+    "stageRef": "tkbdyzxwwbhkpztgjjxh",
+    "startedAt": "2026-11-29T09:41:04.799Z",
+    "entry": "/assets/index-BM4MFHT8.js",
+    "sha256": "d3d2a910bfa185759adc1667df73e57ec3f5b27a1d3d0399d8026cb71023653d",
+    "browserDiagnostics": {
+      "observer": {
+        "realtime": [
+          {
+            "at": 1795945283603,
+            "joined": true
+          },
+          {
+            "at": 1795945295240,
+            "id": "event-0714d396-3edd-4c66-9148-19a66abeb237",
+            "type": "create_expense_template",
+            "mutation": "op-14486984-ef93-4ae3-85a1-b7444a7e0fcc",
+            "templateIds": [
+              "expense-template-2e68945e-91e4-4395-8a62-fc330b0359bf"
+            ]
+          }
+        ],
+        "reads": [
+          {
+            "at": 1795945273533,
+            "table": "app_state",
+            "status": 200,
+            "idFilter": "eq.primary"
+          },
+          {
+            "at": 1795945280226,
+            "table": "expense_template_overrides",
+            "status": 200
+          },
+          {
+            "at": 1795945280463,
+            "table": "expense_templates",
+            "status": 200
+          },
+          {
+            "at": 1795945280711,
+            "table": "audit_logs",
+            "status": 200
+          },
+          {
+            "at": 1795945280717,
+            "table": "expense_templates",
+            "status": 200,
+            "idFilter": "gt.u1-scale-20261113-retained-v2-expense-template-000008"
+          },
+          {
+            "at": 1795945284091,
+            "table": "expense_template_overrides",
+            "status": 200
+          },
+          {
+            "at": 1795945284164,
+            "table": "expense_templates",
+            "status": 200
+          },
+          {
+            "at": 1795945284502,
+            "table": "expense_templates",
+            "status": 200,
+            "idFilter": "gt.u1-scale-20261113-retained-v2-expense-template-000008"
+          },
+          {
+            "at": 1795945284761,
+            "table": "expense_template_overrides",
+            "status": 200,
+            "select": "id,updated_at",
+            "contentRange": "*/0",
+            "bodyBytes": 2
+          },
+          {
+            "at": 1795945284905,
+            "table": "expense_templates",
+            "status": 200,
+            "select": "id,updated_at",
+            "contentRange": "0-9/10",
+            "bodyBytes": 1082
+          },
+          {
+            "at": 1795945295865,
+            "table": "audit_logs",
+            "status": 200,
+            "idFilter": "in.(audit-2c0410f2-e7b2-42b0-a6b5-ad2e5e6cc264)"
+          },
+          {
+            "at": 1795945296446,
+            "table": "expense_templates",
+            "status": 200,
+            "idFilter": "eq.expense-template-2e68945e-91e4-4395-8a62-fc330b0359bf"
+          },
+          {
+            "at": 1795945300097,
+            "table": "expense_template_overrides",
+            "status": 200,
+            "select": "id,updated_at",
+            "contentRange": "*/0",
+            "bodyBytes": 2
+          },
+          {
+            "at": 1795945300135,
+            "table": "expense_templates",
+            "status": 200,
+            "select": "id,updated_at",
+            "contentRange": "0-10/11",
+            "bodyBytes": 1196
+          },
+          {
+            "at": 1795945315300,
+            "table": "expense_template_overrides",
+            "status": 200,
+            "select": "id,updated_at",
+            "contentRange": "*/0",
+            "bodyBytes": 2
+          },
+          {
+            "at": 1795945315318,
+            "table": "expense_templates",
+            "status": 200,
+            "select": "id,updated_at",
+            "contentRange": "0-10/11",
+            "bodyBytes": 1196
+          },
+          {
+            "at": 1795945331687,
+            "table": "expense_template_overrides",
+            "status": 200,
+            "select": "id,updated_at",
+            "contentRange": "*/0",
+            "bodyBytes": 2
+          },
+          {
+            "at": 1795945331693,
+            "table": "expense_templates",
+            "status": 200,
+            "select": "id,updated_at",
+            "contentRange": "0-10/11",
+            "bodyBytes": 1196
+          },
+          {
+            "at": 1795945348916,
+            "table": "expense_templates",
+            "status": 200,
+            "select": "id,updated_at",
+            "contentRange": "0-10/11",
+            "bodyBytes": 1196
+          },
+          {
+            "at": 1795945348918,
+            "table": "expense_template_overrides",
+            "status": 200,
+            "select": "id,updated_at",
+            "contentRange": "*/0",
+            "bodyBytes": 2
+          },
+          {
+            "at": 1795945364115,
+            "table": "expense_template_overrides",
+            "status": 200,
+            "select": "id,updated_at",
+            "contentRange": "*/0",
+            "bodyBytes": 2
+          },
+          {
+            "at": 1795945364189,
+            "table": "expense_templates",
+            "status": 200,
+            "select": "id,updated_at",
+            "contentRange": "0-10/11",
+            "bodyBytes": 1196
+          },
+          {
+            "at": 1795945379329,
+            "table": "expense_template_overrides",
+            "status": 200,
+            "select": "id,updated_at",
+            "contentRange": "*/0",
+            "bodyBytes": 2
+          },
+          {
+            "at": 1795945379330,
+            "table": "expense_templates",
+            "status": 200,
+            "select": "id,updated_at",
+            "contentRange": "0-10/11",
+            "bodyBytes": 1196
+          }
+        ]
+      },
+      "actor": {
+        "realtime": [
+          {
+            "at": 1795945283616,
+            "joined": true
+          },
+          {
+            "at": 1795945295228,
+            "id": "event-0714d396-3edd-4c66-9148-19a66abeb237",
+            "type": "create_expense_template",
+            "mutation": "op-14486984-ef93-4ae3-85a1-b7444a7e0fcc",
+            "templateIds": [
+              "expense-template-2e68945e-91e4-4395-8a62-fc330b0359bf"
+            ]
+          },
+          {
+            "at": 1795945311826,
+            "joined": true
+          }
+        ],
+        "reads": [
+          {
+            "at": 1795945273474,
+            "table": "app_state",
+            "status": 200,
+            "idFilter": "eq.primary"
+          },
+          {
+            "at": 1795945280187,
+            "table": "expense_templates",
+            "status": 200
+          },
+          {
+            "at": 1795945280188,
+            "table": "expense_template_overrides",
+            "status": 200
+          },
+          {
+            "at": 1795945280710,
+            "table": "expense_templates",
+            "status": 200,
+            "idFilter": "gt.u1-scale-20261113-retained-v2-expense-template-000008"
+          },
+          {
+            "at": 1795945280710,
+            "table": "audit_logs",
+            "status": 200
+          },
+          {
+            "at": 1795945284413,
+            "table": "expense_template_overrides",
+            "status": 200
+          },
+          {
+            "at": 1795945284416,
+            "table": "expense_templates",
+            "status": 200
+          },
+          {
+            "at": 1795945284571,
+            "table": "expense_templates",
+            "status": 200,
+            "idFilter": "gt.u1-scale-20261113-retained-v2-expense-template-000008"
+          },
+          {
+            "at": 1795945284922,
+            "table": "expense_template_overrides",
+            "status": 200,
+            "select": "id,updated_at",
+            "contentRange": "*/0",
+            "bodyBytes": 2
+          },
+          {
+            "at": 1795945285013,
+            "table": "expense_templates",
+            "status": 200,
+            "select": "id,updated_at",
+            "contentRange": "0-9/10",
+            "bodyBytes": 1082
+          },
+          {
+            "at": 1795945294331,
+            "table": "expense_templates",
+            "status": 200,
+            "idFilter": "eq.expense-template-2e68945e-91e4-4395-8a62-fc330b0359bf"
+          },
+          {
+            "at": 1795945296276,
+            "table": "audit_logs",
+            "status": 200,
+            "idFilter": "in.(audit-2c0410f2-e7b2-42b0-a6b5-ad2e5e6cc264)"
+          },
+          {
+            "at": 1795945296446,
+            "table": "expense_templates",
+            "status": 200,
+            "idFilter": "eq.expense-template-2e68945e-91e4-4395-8a62-fc330b0359bf"
+          },
+          {
+            "at": 1795945300178,
+            "table": "expense_template_overrides",
+            "status": 200,
+            "select": "id,updated_at",
+            "contentRange": "*/0",
+            "bodyBytes": 2
+          },
+          {
+            "at": 1795945300183,
+            "table": "expense_templates",
+            "status": 200,
+            "select": "id,updated_at",
+            "contentRange": "0-10/11",
+            "bodyBytes": 1196
+          },
+          {
+            "at": 1795945302800,
+            "table": "app_state",
+            "status": 200,
+            "idFilter": "eq.primary"
+          },
+          {
+            "at": 1795945306096,
+            "table": "expense_templates",
+            "status": 200
+          },
+          {
+            "at": 1795945306162,
+            "table": "expense_template_overrides",
+            "status": 200
+          },
+          {
+            "at": 1795945306591,
+            "table": "expense_templates",
+            "status": 200,
+            "idFilter": "gt.u1-scale-20261113-retained-v2-expense-template-000008"
+          },
+          {
+            "at": 1795945306634,
+            "table": "audit_logs",
+            "status": 200
+          },
+          {
+            "at": 1795945311434,
+            "table": "expense_template_overrides",
+            "status": 200,
+            "select": "id,updated_at",
+            "contentRange": "*/0",
+            "bodyBytes": 2
+          },
+          {
+            "at": 1795945311468,
+            "table": "expense_templates",
+            "status": 200,
+            "select": "id,updated_at",
+            "contentRange": "0-10/11",
+            "bodyBytes": 1196
+          },
+          {
+            "at": 1795945312021,
+            "table": "expense_template_overrides",
+            "status": 200
+          },
+          {
+            "at": 1795945312124,
+            "table": "expense_templates",
+            "status": 200
+          },
+          {
+            "at": 1795945312243,
+            "table": "expense_templates",
+            "status": 200,
+            "idFilter": "gt.u1-scale-20261113-retained-v2-expense-template-000008"
+          },
+          {
+            "at": 1795945328847,
+            "table": "expense_template_overrides",
+            "status": 200,
+            "select": "id,updated_at",
+            "contentRange": "*/0",
+            "bodyBytes": 2
+          },
+          {
+            "at": 1795945328977,
+            "table": "expense_templates",
+            "status": 200,
+            "select": "id,updated_at",
+            "contentRange": "0-10/11",
+            "bodyBytes": 1196
+          },
+          {
+            "at": 1795945345081,
+            "table": "expense_template_overrides",
+            "status": 200,
+            "select": "id,updated_at",
+            "contentRange": "*/0",
+            "bodyBytes": 2
+          },
+          {
+            "at": 1795945345151,
+            "table": "expense_templates",
+            "status": 200,
+            "select": "id,updated_at",
+            "contentRange": "0-10/11",
+            "bodyBytes": 1196
+          },
+          {
+            "at": 1795945360519,
+            "table": "expense_template_overrides",
+            "status": 200,
+            "select": "id,updated_at",
+            "contentRange": "*/0",
+            "bodyBytes": 2
+          },
+          {
+            "at": 1795945360535,
+            "table": "expense_templates",
+            "status": 200,
+            "select": "id,updated_at",
+            "contentRange": "0-10/11",
+            "bodyBytes": 1196
+          },
+          {
+            "at": 1795945375774,
+            "table": "expense_templates",
+            "status": 200,
+            "select": "id,updated_at",
+            "contentRange": "0-10/11",
+            "bodyBytes": 1196
+          },
+          {
+            "at": 1795945375788,
+            "table": "expense_template_overrides",
+            "status": 200,
+            "select": "id,updated_at",
+            "contentRange": "*/0",
+            "bodyBytes": 2
+          }
+        ]
+      }
+    },
+    "actions": [
+      {
+        "action": "create",
+        "sends": 1,
+        "versionBefore": 831,
+        "clickAt": 1795945292546,
+        "auditId": "audit-2c0410f2-e7b2-42b0-a6b5-ad2e5e6cc264",
+        "id": "expense-template-2e68945e-91e4-4395-8a62-fc330b0359bf",
+        "mutationId": "op-14486984-ef93-4ae3-85a1-b7444a7e0fcc",
+        "eventId": "event-0714d396-3edd-4c66-9148-19a66abeb237",
+        "serverMs": 1186.121,
+        "httpMs": 1597,
+        "actorRowMs": 1919,
+        "actorTotalsMs": 1921,
+        "actorTotals": {
+          "Gross Revenue": 31600,
+          "Deferred Outstanding": 2100,
+          "Net Earnings": 31600,
+          "Net Profit (Normalized)": -7499400,
+          "Bills": 1000,
+          "One-Time Expenses": 0,
+          "Monthly Expenses (Pro-rated)": 7531000,
+          "Session Revenue": 20585,
+          "Consumable Revenue": 11000,
+          "Discounts": 0,
+          "Outstanding (Pending)": 2100,
+          "expenseCash": 0,
+          "expenseUpi": 0,
+          "expenseUnknown": 0
+        },
+        "observerRowMs": 7038,
+        "observerTotalsMs": 7040,
+        "observerTotals": {
+          "Gross Revenue": 0,
+          "Net Earnings": 0,
+          "Net Profit (Normalized)": 0,
+          "Bills": 0,
+          "One-Time Expenses": 0,
+          "Monthly Expenses (Pro-rated)": 0,
+          "Session Revenue": 0,
+          "Consumable Revenue": 0,
+          "Discounts": 0,
+          "expenseCash": 0,
+          "expenseUpi": 0,
+          "expenseUnknown": 0
+        },
+        "versionAfter": 831
+      },
+      {
+        "action": "cleanup",
+        "sends": 1,
+        "versionBefore": 831,
+        "clickAt": 1795945317781,
+        "auditId": "audit-7b4a1d36-0824-4557-b3a8-ad6771a6740f",
+        "id": "expense-template-2e68945e-91e4-4395-8a62-fc330b0359bf",
+        "mutationId": "admin-change-d9c838b8-8f10-4018-91c9-c7e540549ada",
+        "guardError": "{\"code\":\"57014\",\"details\":null,\"hint\":null,\"message\":\"canceling statement due to statement timeout\"}"
+      }
+    ],
+    "actor": "9856b5f5-832c-4dc6-aa2e-f56935952b20",
+    "observer": "61cc2f83-69d1-46ab-9d89-9df7f7b1e497",
+    "startMonth": "2026-11",
+    "januaryMonth": "2026-01",
+    "actorBase": {
+      "Gross Revenue": 31600,
+      "Deferred Outstanding": 2100,
+      "Net Earnings": 31600,
+      "Net Profit (Normalized)": -7468400,
+      "Bills": 1000,
+      "One-Time Expenses": 0,
+      "Monthly Expenses (Pro-rated)": 7500000,
+      "Session Revenue": 20585,
+      "Consumable Revenue": 11000,
+      "Discounts": 0,
+      "Outstanding (Pending)": 2100,
+      "expenseCash": 0,
+      "expenseUpi": 0,
+      "expenseUnknown": 0
+    },
+    "peerBase": {
+      "Gross Revenue": 0,
+      "Net Earnings": 0,
+      "Net Profit (Normalized)": 0,
+      "Bills": 0,
+      "One-Time Expenses": 0,
+      "Monthly Expenses (Pro-rated)": 0,
+      "Session Revenue": 0,
+      "Consumable Revenue": 0,
+      "Discounts": 0,
+      "expenseCash": 0,
+      "expenseUpi": 0,
+      "expenseUnknown": 0
+    },
+    "templateId": "expense-template-2e68945e-91e4-4395-8a62-fc330b0359bf",
+    "keptStartAfterReload": "2026-11",
+    "error": "locator.waitFor: Timeout 65000ms exceeded.",
+    "result": "failed"
+  },
+  {
+    "phase": "template-cleanup",
+    "trial": "k5-clean1",
+    "run": "f07-tpl-1129a",
+    "name": "F07 Template f07-tpl-1129a template-keep k5",
+    "stageRef": "tkbdyzxwwbhkpztgjjxh",
+    "startedAt": "2026-11-29T09:42:52.449Z",
+    "entry": "/assets/index-BM4MFHT8.js",
+    "sha256": "d3d2a910bfa185759adc1667df73e57ec3f5b27a1d3d0399d8026cb71023653d",
+    "browserDiagnostics": {
+      "observer": {
+        "realtime": [
+          {
+            "at": 1795945380887,
+            "joined": true
+          }
+        ],
+        "reads": [
+          {
+            "at": 1795945377572,
+            "table": "app_state",
+            "status": 200,
+            "idFilter": "eq.primary"
+          },
+          {
+            "at": 1795945378347,
+            "table": "expense_templates",
+            "status": 200
+          },
+          {
+            "at": 1795945378364,
+            "table": "expense_template_overrides",
+            "status": 200
+          },
+          {
+            "at": 1795945379288,
+            "table": "audit_logs",
+            "status": 200
+          },
+          {
+            "at": 1795945379348,
+            "table": "expense_templates",
+            "status": 200,
+            "idFilter": "gt.u1-scale-20261113-retained-v2-expense-template-000008"
+          },
+          {
+            "at": 1795945381029,
+            "table": "expense_templates",
+            "status": 200
+          },
+          {
+            "at": 1795945381029,
+            "table": "expense_template_overrides",
+            "status": 200
+          },
+          {
+            "at": 1795945381147,
+            "table": "expense_templates",
+            "status": 200,
+            "idFilter": "gt.u1-scale-20261113-retained-v2-expense-template-000008"
+          },
+          {
+            "at": 1795945381383,
+            "table": "expense_template_overrides",
+            "status": 200,
+            "select": "id,updated_at",
+            "contentRange": "*/0",
+            "bodyBytes": 2
+          },
+          {
+            "at": 1795945381383,
+            "table": "expense_templates",
+            "status": 200,
+            "select": "id,updated_at",
+            "contentRange": "0-10/11",
+            "bodyBytes": 1196
+          },
+          {
+            "at": 1795945399119,
+            "table": "expense_template_overrides",
+            "status": 200,
+            "select": "id,updated_at",
+            "contentRange": "*/0",
+            "bodyBytes": 2
+          },
+          {
+            "at": 1795945399375,
+            "table": "expense_templates",
+            "status": 200,
+            "select": "id,updated_at",
+            "contentRange": "0-9/10",
+            "bodyBytes": 1082
+          },
+          {
+            "at": 1795945400249,
+            "table": "expense_template_overrides",
+            "status": 200
+          },
+          {
+            "at": 1795945401573,
+            "table": "expense_templates",
+            "status": 200
+          },
+          {
+            "at": 1795945401813,
+            "table": "expense_templates",
+            "status": 200,
+            "select": "id,updated_at",
+            "contentRange": "0-9/10",
+            "bodyBytes": 1082
+          },
+          {
+            "at": 1795945402212,
+            "table": "expense_template_overrides",
+            "status": 200,
+            "select": "id,updated_at",
+            "contentRange": "*/0",
+            "bodyBytes": 2
+          }
+        ]
+      },
+      "actor": {
+        "realtime": [
+          {
+            "at": 1795945380956,
+            "joined": true
+          }
+        ],
+        "reads": [
+          {
+            "at": 1795945377548,
+            "table": "app_state",
+            "status": 200,
+            "idFilter": "eq.primary"
+          },
+          {
+            "at": 1795945379277,
+            "table": "expense_templates",
+            "status": 200
+          },
+          {
+            "at": 1795945379304,
+            "table": "audit_logs",
+            "status": 200
+          },
+          {
+            "at": 1795945379304,
+            "table": "expense_template_overrides",
+            "status": 200
+          },
+          {
+            "at": 1795945379399,
+            "table": "expense_templates",
+            "status": 200,
+            "idFilter": "gt.u1-scale-20261113-retained-v2-expense-template-000008"
+          },
+          {
+            "at": 1795945381087,
+            "table": "expense_templates",
+            "status": 200
+          },
+          {
+            "at": 1795945381087,
+            "table": "expense_template_overrides",
+            "status": 200
+          },
+          {
+            "at": 1795945381200,
+            "table": "expense_templates",
+            "status": 200,
+            "idFilter": "gt.u1-scale-20261113-retained-v2-expense-template-000008"
+          },
+          {
+            "at": 1795945381453,
+            "table": "expense_template_overrides",
+            "status": 200,
+            "select": "id,updated_at",
+            "contentRange": "*/0",
+            "bodyBytes": 2
+          },
+          {
+            "at": 1795945381453,
+            "table": "expense_templates",
+            "status": 200,
+            "select": "id,updated_at",
+            "contentRange": "0-10/11",
+            "bodyBytes": 1196
+          },
+          {
+            "at": 1795945399204,
+            "table": "expense_templates",
+            "status": 200,
+            "select": "id,updated_at",
+            "contentRange": "0-9/10",
+            "bodyBytes": 1082
+          },
+          {
+            "at": 1795945400246,
+            "table": "expense_template_overrides",
+            "status": 200,
+            "select": "id,updated_at",
+            "contentRange": "*/0",
+            "bodyBytes": 2
+          },
+          {
+            "at": 1795945400806,
+            "table": "expense_templates",
+            "status": 200
+          },
+          {
+            "at": 1795945401081,
+            "table": "expense_template_overrides",
+            "status": 200
+          },
+          {
+            "at": 1795945401536,
+            "table": "expense_templates",
+            "status": 200,
+            "select": "id,updated_at",
+            "contentRange": "0-9/10",
+            "bodyBytes": 1082
+          },
+          {
+            "at": 1795945401537,
+            "table": "expense_template_overrides",
+            "status": 200,
+            "select": "id,updated_at",
+            "contentRange": "*/0",
+            "bodyBytes": 2
+          }
+        ]
+      }
+    },
+    "actions": [
+      {
+        "action": "cleanup",
+        "sends": 1,
+        "versionBefore": 831,
+        "clickAt": 1795945385708,
+        "auditId": "audit-bd9b709a-c01f-4dda-a992-70c6ad5cf81b",
+        "id": "expense-template-2e68945e-91e4-4395-8a62-fc330b0359bf",
+        "mutationId": "admin-change-750dabe1-4ed0-4c9d-9de4-db281bb97a38",
+        "eventId": "event-cd8b37bd-91e7-4471-94d3-e96fe200ab8f",
+        "serverMs": 906.198,
+        "httpMs": 1192,
+        "actorRowMs": 1316,
+        "observerRowMs": 16941,
+        "versionAfter": 832
+      }
+    ],
+    "actor": "9856b5f5-832c-4dc6-aa2e-f56935952b20",
+    "observer": "61cc2f83-69d1-46ab-9d89-9df7f7b1e497",
+    "startMonth": "2026-11",
+    "januaryMonth": "2026-01",
+    "actorBase": {
+      "Gross Revenue": 31600,
+      "Deferred Outstanding": 2100,
+      "Net Earnings": 31600,
+      "Net Profit (Normalized)": -7499400,
+      "Bills": 1000,
+      "One-Time Expenses": 0,
+      "Monthly Expenses (Pro-rated)": 7531000,
+      "Session Revenue": 20585,
+      "Consumable Revenue": 11000,
+      "Discounts": 0,
+      "Outstanding (Pending)": 2100,
+      "expenseCash": 0,
+      "expenseUpi": 0,
+      "expenseUnknown": 0
+    },
+    "peerBase": {
+      "Gross Revenue": 0,
+      "Net Earnings": 0,
+      "Net Profit (Normalized)": 0,
+      "Bills": 0,
+      "One-Time Expenses": 0,
+      "Monthly Expenses (Pro-rated)": 0,
+      "Session Revenue": 0,
+      "Consumable Revenue": 0,
+      "Discounts": 0,
+      "expenseCash": 0,
+      "expenseUpi": 0,
+      "expenseUnknown": 0
+    },
+    "templateId": "expense-template-2e68945e-91e4-4395-8a62-fc330b0359bf",
+    "result": "passed"
+  },
+  {
+    "phase": "template-keep",
+    "trial": "k6",
+    "run": "f07-tpl-1129a",
+    "name": "F07 Template f07-tpl-1129a template-keep k6",
+    "stageRef": "tkbdyzxwwbhkpztgjjxh",
+    "startedAt": "2026-11-29T09:43:38.859Z",
+    "entry": "/assets/index-BM4MFHT8.js",
+    "sha256": "d3d2a910bfa185759adc1667df73e57ec3f5b27a1d3d0399d8026cb71023653d",
+    "browserDiagnostics": {
+      "observer": {
+        "realtime": [
+          {
+            "at": 1795945425987,
+            "joined": true
+          },
+          {
+            "at": 1795945432060,
+            "id": "event-a79cd1c9-4fab-41a5-969f-258ac7ea1727",
+            "type": "create_expense_template",
+            "mutation": "op-0b953e8e-c702-4d69-a7f1-15e95cfba6df",
+            "templateIds": [
+              "expense-template-1b822d9c-5b36-4c6b-b3be-285eeed0e7bf"
+            ]
+          }
+        ],
+        "reads": [
+          {
+            "at": 1795945422965,
+            "table": "app_state",
+            "status": 200,
+            "idFilter": "eq.primary"
+          },
+          {
+            "at": 1795945423682,
+            "table": "expense_templates",
+            "status": 200
+          },
+          {
+            "at": 1795945424418,
+            "table": "expense_template_overrides",
+            "status": 200
+          },
+          {
+            "at": 1795945424438,
+            "table": "audit_logs",
+            "status": 200
+          },
+          {
+            "at": 1795945424469,
+            "table": "expense_templates",
+            "status": 200,
+            "idFilter": "gt.u1-scale-20261113-retained-v2-expense-template-000008"
+          },
+          {
+            "at": 1795945426111,
+            "table": "expense_template_overrides",
+            "status": 200
+          },
+          {
+            "at": 1795945426127,
+            "table": "expense_templates",
+            "status": 200
+          },
+          {
+            "at": 1795945426261,
+            "table": "expense_templates",
+            "status": 200,
+            "idFilter": "gt.u1-scale-20261113-retained-v2-expense-template-000008"
+          },
+          {
+            "at": 1795945426532,
+            "table": "expense_templates",
+            "status": 200,
+            "select": "id,updated_at",
+            "contentRange": "0-9/10",
+            "bodyBytes": 1082
+          },
+          {
+            "at": 1795945426532,
+            "table": "expense_template_overrides",
+            "status": 200,
+            "select": "id,updated_at",
+            "contentRange": "*/0",
+            "bodyBytes": 2
+          },
+          {
+            "at": 1795945432180,
+            "table": "expense_templates",
+            "status": 200,
+            "idFilter": "eq.expense-template-1b822d9c-5b36-4c6b-b3be-285eeed0e7bf"
+          },
+          {
+            "at": 1795945432181,
+            "table": "audit_logs",
+            "status": 200,
+            "idFilter": "in.(audit-df6cb58b-2e4d-4663-b608-8aa129f9d1c0)"
+          },
+          {
+            "at": 1795945441919,
+            "table": "expense_templates",
+            "status": 200,
+            "select": "id,updated_at",
+            "contentRange": "0-9/10",
+            "bodyBytes": 1082
+          },
+          {
+            "at": 1795945442205,
+            "table": "expense_template_overrides",
+            "status": 200,
+            "select": "id,updated_at",
+            "contentRange": "*/0",
+            "bodyBytes": 2
+          },
+          {
+            "at": 1795945442908,
+            "table": "expense_templates",
+            "status": 200
+          },
+          {
+            "at": 1795945443094,
+            "table": "expense_template_overrides",
+            "status": 200
+          },
+          {
+            "at": 1795945443459,
+            "table": "expense_template_overrides",
+            "status": 200,
+            "select": "id,updated_at",
+            "contentRange": "*/0",
+            "bodyBytes": 2
+          },
+          {
+            "at": 1795945443852,
+            "table": "expense_templates",
+            "status": 200,
+            "select": "id,updated_at",
+            "contentRange": "0-9/10",
+            "bodyBytes": 1082
+          }
+        ]
+      },
+      "actor": {
+        "realtime": [
+          {
+            "at": 1795945426067,
+            "joined": true
+          },
+          {
+            "at": 1795945432060,
+            "id": "event-a79cd1c9-4fab-41a5-969f-258ac7ea1727",
+            "type": "create_expense_template",
+            "mutation": "op-0b953e8e-c702-4d69-a7f1-15e95cfba6df",
+            "templateIds": [
+              "expense-template-1b822d9c-5b36-4c6b-b3be-285eeed0e7bf"
+            ]
+          },
+          {
+            "at": 1795945436625,
+            "joined": true
+          }
+        ],
+        "reads": [
+          {
+            "at": 1795945423105,
+            "table": "app_state",
+            "status": 200,
+            "idFilter": "eq.primary"
+          },
+          {
+            "at": 1795945423682,
+            "table": "expense_templates",
+            "status": 200
+          },
+          {
+            "at": 1795945424449,
+            "table": "expense_template_overrides",
+            "status": 200
+          },
+          {
+            "at": 1795945424469,
+            "table": "audit_logs",
+            "status": 200
+          },
+          {
+            "at": 1795945424496,
+            "table": "expense_templates",
+            "status": 200,
+            "idFilter": "gt.u1-scale-20261113-retained-v2-expense-template-000008"
+          },
+          {
+            "at": 1795945426193,
+            "table": "expense_templates",
+            "status": 200
+          },
+          {
+            "at": 1795945426203,
+            "table": "expense_template_overrides",
+            "status": 200
+          },
+          {
+            "at": 1795945426324,
+            "table": "expense_templates",
+            "status": 200,
+            "idFilter": "gt.u1-scale-20261113-retained-v2-expense-template-000008"
+          },
+          {
+            "at": 1795945426554,
+            "table": "expense_template_overrides",
+            "status": 200,
+            "select": "id,updated_at",
+            "contentRange": "*/0",
+            "bodyBytes": 2
+          },
+          {
+            "at": 1795945426554,
+            "table": "expense_templates",
+            "status": 200,
+            "select": "id,updated_at",
+            "contentRange": "0-9/10",
+            "bodyBytes": 1082
+          },
+          {
+            "at": 1795945431787,
+            "table": "expense_templates",
+            "status": 200,
+            "idFilter": "eq.expense-template-1b822d9c-5b36-4c6b-b3be-285eeed0e7bf"
+          },
+          {
+            "at": 1795945432181,
+            "table": "audit_logs",
+            "status": 200,
+            "idFilter": "in.(audit-df6cb58b-2e4d-4663-b608-8aa129f9d1c0)"
+          },
+          {
+            "at": 1795945432221,
+            "table": "expense_templates",
+            "status": 200,
+            "idFilter": "eq.expense-template-1b822d9c-5b36-4c6b-b3be-285eeed0e7bf"
+          },
+          {
+            "at": 1795945434683,
+            "table": "app_state",
+            "status": 200,
+            "idFilter": "eq.primary"
+          },
+          {
+            "at": 1795945435152,
+            "table": "expense_templates",
+            "status": 200
+          },
+          {
+            "at": 1795945435183,
+            "table": "expense_template_overrides",
+            "status": 200
+          },
+          {
+            "at": 1795945435192,
+            "table": "audit_logs",
+            "status": 200
+          },
+          {
+            "at": 1795945435280,
+            "table": "expense_templates",
+            "status": 200,
+            "idFilter": "gt.u1-scale-20261113-retained-v2-expense-template-000008"
+          },
+          {
+            "at": 1795945436357,
+            "table": "expense_template_overrides",
+            "status": 200,
+            "select": "id,updated_at",
+            "contentRange": "*/0",
+            "bodyBytes": 2
+          },
+          {
+            "at": 1795945436366,
+            "table": "expense_templates",
+            "status": 200,
+            "select": "id,updated_at",
+            "contentRange": "0-10/11",
+            "bodyBytes": 1196
+          },
+          {
+            "at": 1795945436771,
+            "table": "expense_templates",
+            "status": 200
+          },
+          {
+            "at": 1795945436771,
+            "table": "expense_template_overrides",
+            "status": 200
+          },
+          {
+            "at": 1795945436904,
+            "table": "expense_templates",
+            "status": 200,
+            "idFilter": "gt.u1-scale-20261113-retained-v2-expense-template-000008"
+          }
+        ]
+      }
+    },
+    "actions": [
+      {
+        "action": "create",
+        "sends": 1,
+        "versionBefore": 832,
+        "clickAt": 1795945431109,
+        "auditId": "audit-df6cb58b-2e4d-4663-b608-8aa129f9d1c0",
+        "id": "expense-template-1b822d9c-5b36-4c6b-b3be-285eeed0e7bf",
+        "mutationId": "op-0b953e8e-c702-4d69-a7f1-15e95cfba6df",
+        "eventId": "event-a79cd1c9-4fab-41a5-969f-258ac7ea1727",
+        "serverMs": 260.418,
+        "httpMs": 549,
+        "actorRowMs": 897,
+        "actorTotalsMs": 899,
+        "actorTotals": {
+          "Gross Revenue": 31600,
+          "Deferred Outstanding": 2100,
+          "Net Earnings": 31600,
+          "Net Profit (Normalized)": -7499400,
+          "Bills": 1000,
+          "One-Time Expenses": 0,
+          "Monthly Expenses (Pro-rated)": 7531000,
+          "Session Revenue": 20585,
+          "Consumable Revenue": 11000,
+          "Discounts": 0,
+          "Outstanding (Pending)": 2100,
+          "expenseCash": 0,
+          "expenseUpi": 0,
+          "expenseUnknown": 0
+        },
+        "observerRowMs": 1903,
+        "observerTotalsMs": 1906,
+        "observerTotals": {
+          "Gross Revenue": 0,
+          "Net Earnings": 0,
+          "Net Profit (Normalized)": 0,
+          "Bills": 0,
+          "One-Time Expenses": 0,
+          "Monthly Expenses (Pro-rated)": 0,
+          "Session Revenue": 0,
+          "Consumable Revenue": 0,
+          "Discounts": 0,
+          "expenseCash": 0,
+          "expenseUpi": 0,
+          "expenseUnknown": 0
+        },
+        "versionAfter": 832
+      },
+      {
+        "action": "cleanup",
+        "sends": 1,
+        "versionBefore": 832,
+        "clickAt": 1795945438829,
+        "auditId": "audit-de25ae62-bcb3-4959-95a8-2ed2e04e98fb",
+        "id": "expense-template-1b822d9c-5b36-4c6b-b3be-285eeed0e7bf",
+        "mutationId": "admin-change-a67eb749-1bf1-414a-bb24-d6defeafe14f",
+        "eventId": "event-b4c22556-f8db-4c70-bc93-c9582dd13c8c",
+        "serverMs": 1561.748,
+        "httpMs": 1883,
+        "actorRowMs": 2331,
+        "observerRowMs": 5358,
+        "observerTotalsMs": 5359,
+        "observerTotals": {
+          "Gross Revenue": 0,
+          "Net Earnings": 0,
+          "Net Profit (Normalized)": 0,
+          "Bills": 0,
+          "One-Time Expenses": 0,
+          "Monthly Expenses (Pro-rated)": 0,
+          "Session Revenue": 0,
+          "Consumable Revenue": 0,
+          "Discounts": 0,
+          "expenseCash": 0,
+          "expenseUpi": 0,
+          "expenseUnknown": 0
+        },
+        "actorTotalsMs": 7186,
+        "actorTotals": {
+          "Gross Revenue": 31600,
+          "Deferred Outstanding": 2100,
+          "Net Earnings": 31600,
+          "Net Profit (Normalized)": -7468400,
+          "Bills": 1000,
+          "One-Time Expenses": 0,
+          "Monthly Expenses (Pro-rated)": 7500000,
+          "Session Revenue": 20585,
+          "Consumable Revenue": 11000,
+          "Discounts": 0,
+          "Outstanding (Pending)": 2100,
+          "expenseCash": 0,
+          "expenseUpi": 0,
+          "expenseUnknown": 0
+        },
+        "versionAfter": 833
+      }
+    ],
+    "actor": "9856b5f5-832c-4dc6-aa2e-f56935952b20",
+    "observer": "61cc2f83-69d1-46ab-9d89-9df7f7b1e497",
+    "freshSessionsConfirmedAbsent": "expense-template-2e68945e-91e4-4395-8a62-fc330b0359bf",
+    "startMonth": "2026-11",
+    "januaryMonth": "2026-01",
+    "actorBase": {
+      "Gross Revenue": 31600,
+      "Deferred Outstanding": 2100,
+      "Net Earnings": 31600,
+      "Net Profit (Normalized)": -7468400,
+      "Bills": 1000,
+      "One-Time Expenses": 0,
+      "Monthly Expenses (Pro-rated)": 7500000,
+      "Session Revenue": 20585,
+      "Consumable Revenue": 11000,
+      "Discounts": 0,
+      "Outstanding (Pending)": 2100,
+      "expenseCash": 0,
+      "expenseUpi": 0,
+      "expenseUnknown": 0
+    },
+    "peerBase": {
+      "Gross Revenue": 0,
+      "Net Earnings": 0,
+      "Net Profit (Normalized)": 0,
+      "Bills": 0,
+      "One-Time Expenses": 0,
+      "Monthly Expenses (Pro-rated)": 0,
+      "Session Revenue": 0,
+      "Consumable Revenue": 0,
+      "Discounts": 0,
+      "expenseCash": 0,
+      "expenseUpi": 0,
+      "expenseUnknown": 0
+    },
+    "templateId": "expense-template-1b822d9c-5b36-4c6b-b3be-285eeed0e7bf",
+    "keptStartAfterReload": "2026-11",
+    "result": "passed"
   }
 ]
