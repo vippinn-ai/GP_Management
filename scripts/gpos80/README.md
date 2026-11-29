@@ -26,3 +26,15 @@ py -3 pilot_queue.py --database $db missing-copy pilot-b venue "Operator initial
 ~~~
 
 Use the command appropriate to the observed state. Both recovery paths mark the replacement slip REPRINT. Record visual and scan results, Windows restart, recovery and independent operator sign-off for each physical till. This pilot uses a synthetic document and one local worker. The venue financial transaction and its print intent still need integration before handling actual bills.
+
+## Witnessing a shared staging checkout on macOS
+
+On the tested G-POS 80mm USB device the full-width paper remained attached with GS V 0 and GS V B 0. The operator observed full separation with six line feeds, ESC i and one trailing line feed. Qualify each delivered unit individually.
+
+The one-shot witness uses the existing staging bill popup template and original logo, rasterized to 576 dots. Run from the repository root on a Mac with Chrome, the locked JS dependencies and the stage-only test account configuration. Set BP_GPOS_USB_URI to the exact verified device returned by lpinfo -v. Supply a private directory for the local print attempts. Use a fresh test label in the following format.
+
+~~~sh
+node scripts/gpos80/staging-bill-witness.mjs "/path/to/staging/config" "F14 AUTO UNIQUE-01" "/private/tmp/bp-gpos-witness"
+~~~
+
+Wait for ARMED in the terminal, then issue one simple, undiscounted Pay Later bill with zero upfront collection and exactly that test customer in the shared staging checkout. The witness reads the committed bill and its lines and submits customer and venue copies individually, each with the qualified cut command. Inspect both copies on paper. An interrupted dispatch requires inspection before any further print. Each labelled run exits after its pair or after 12 minutes. This rehearsal utility is separate from the enrolled venue worker used for ongoing operation.
