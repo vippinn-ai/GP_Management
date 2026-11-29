@@ -63,6 +63,24 @@ describe("normalized combo availability", () => {
     expect(fetch).toHaveBeenCalledTimes(2);
   });
 
+  it("bootstraps complete legacy recipes with their historical defaults and checks ownership after the read", async () => {
+    const listed = { organization_id: "org", id: "combo", name: "Legacy", active: true, type: "game",
+      price: 20, included_minutes: 30, definition_revision: 4, availability_owned: true, definition_owned: false };
+    const recipe = { stationIds: ["station"], fixedItems: [{ id: "f", sellableOptionId: "tea" }],
+      choiceGroups: [{ id: "g", optionIds: [] }] };
+    const read = (raw_data: Record<string, unknown>, definition_owned = false) => {
+      const client = createClient("https://combo.example.test", "test-key", { auth: { persistSession: false, autoRefreshToken: false },
+        global: { fetch: async url => Response.json(new URL(String(url)).pathname.endsWith("/combos")
+          ? [listed] : [{ ...listed, definition_revision: 5, definition_owned, raw_data }]) } });
+      return loadNormalizedComboData("org", client);
+    };
+    expect((await read(recipe)).combos[0]).toMatchObject({ definitionRevision: 5, stationIds: ["station"],
+      fixedItems: [{ id: "f", sellableOptionId: "tea", quantity: 1 }],
+      choiceGroups: [{ id: "g", label: "Choice group", requiredQuantity: 1, optionIds: [] }] });
+    await expect(read(recipe, true)).rejects.toThrow("complete recipe");
+    await expect(read({ stationIds: [], fixedItems: [] })).rejects.toThrow("complete recipe");
+  });
+
   it("fails closed when a marked sparse row has no complete result", async () => {
     const client = createClient("https://combo.example.test", "test-key", { auth: { persistSession: false, autoRefreshToken: false },
       global: { fetch: async url => Response.json(new URL(String(url)).pathname.endsWith("/combos") ?

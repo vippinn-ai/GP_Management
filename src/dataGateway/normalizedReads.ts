@@ -631,7 +631,10 @@ export function mapNormalizedComboPackage(
   if (row.availability_owned && !row.definition_owned && !params.completeRawRecipe) {
     throw new Error(`A complete recipe read is required for combo ${row.id}.`);
   }
-  const recipe = row.definition_owned || params.completeRawRecipe ? readOwnedComboRecipe(raw, row.id) : {
+  if (params.completeRawRecipe && ![raw.stationIds, raw.fixedItems, raw.choiceGroups].every(Array.isArray)) {
+    throw new Error(`Unable to read the complete recipe for combo ${row.id}.`);
+  }
+  const recipe = row.definition_owned ? readOwnedComboRecipe(raw, row.id) : {
     fixedItems: params.fixedItems?.length ? params.fixedItems : mapRawComboFixedItems(raw.fixedItems),
     choiceGroups: params.choiceGroups?.length ? params.choiceGroups : mapRawComboChoiceGroups(raw.choiceGroups),
     stationIds: params.stationIds?.length ? params.stationIds : toStringArray(raw.stationIds)
