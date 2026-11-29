@@ -1,5 +1,6 @@
 import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { canBackfillReviewedStart, dismissBackfillOffer, offeredJanuary, readBackfillOffers, reconcileLegacyRecurringPatch, rememberBackfillOffer, replaceExpenseTemplate } from "./recurringTemplate";
+import { applyRecurringReportCheck, canBackfillReviewedStart, dismissBackfillOffer, offeredJanuary, readBackfillOffers, reconcileLegacyRecurringPatch, rememberBackfillOffer, replaceExpenseTemplate } from "./recurringTemplate";
+import { watchVisibleRecurringReport } from "./hooks/watchVisibleRecurringReport";
 import { useClock } from "./hooks/useClock";
 import { useAppSync, type RemoteRestoreState } from "./hooks/useAppSync";
 import { RepeatComboAction } from "./components/RepeatComboAction";
@@ -1267,6 +1268,25 @@ export default function App() {
   const normalizedCustomerSearchReadsEnabled = backendConfigured && BACKEND_FEATURE_FLAGS.normalizedCustomerSearchReads;
   const normalizedCustomerHistoryReadsEnabled = backendConfigured && (BACKEND_FEATURE_FLAGS.normalizedBootstrap || BACKEND_FEATURE_FLAGS.normalizedCustomerSearchReads);
   const normalizedReportReadsEnabled = backendConfigured && BACKEND_FEATURE_FLAGS.normalizedReportReads;
+  const watchRecurringReport = normalizedReportReadsEnabled && online && activeTab === "reports" && canAccessTab("reports");
+  useEffect(() => {
+    const gateway = defaultRemoteDataGateway;
+    if (!watchRecurringReport || !activeUserId || !displayedVenue || !gateway.reconcileRecurringReport) return;
+    return watchVisibleRecurringReport(async signal => {
+      const viewerMatches = () => activeUserIdRef.current === activeUserId && displayedOrganizationRef.current === displayedVenue;
+      if (!viewerMatches()) return;
+      const before = appDataRef.current;
+      const checked = await gateway.reconcileRecurringReport!(displayedVenue, signal);
+      if (!checked || signal.aborted || !viewerMatches()) return;
+      const current = gateway.getRecurringExpenseData?.(displayedVenue) ?? checked;
+      const data = appDataRef.current;
+      const next = applyRecurringReportCheck(before, data, current);
+      if (next === data) return;
+      skipRemotePersistRef.current = true;
+      appDataRef.current = next;
+      setAppData(next);
+    });
+  }, [watchRecurringReport, activeUserId, displayedVenue]);
   const analyticsSummaryReadsEnabled = backendConfigured && BACKEND_FEATURE_FLAGS.analyticsSummaryReads;
   const inventoryReportReadsEnabled = backendConfigured && BACKEND_FEATURE_FLAGS.inventoryReportReads;
   const canEditInventory = activeUser?.role === "admin";
@@ -2217,7 +2237,9 @@ export default function App() {
           await saveRemoteSnapshot(nextAppData, remoteVersion, false, label);
           skipRemotePersistRef.current = true;
         }
-        setAppData(normalizeAppDataCustomers(nextAppData));
+        const committed = normalizeAppDataCustomers(nextAppData);
+        appDataRef.current = committed;
+        setAppData(committed);
         onSuccess?.(nextAppData);
       });
       return true;

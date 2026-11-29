@@ -11,6 +11,7 @@ const reads = vi.hoisted(() => ({
   floor: vi.fn(),
   coherentTab: vi.fn(),
   recurring: vi.fn(),
+  reportMatches: vi.fn(),
   templateById: vi.fn(),
   overlay: vi.fn(),
   subscribe: vi.fn()
@@ -33,6 +34,7 @@ vi.mock("./normalizedReads", () => ({
   readCoherentCustomerTab: reads.coherentTab,
   loadNormalizedLiveDataByIds: async () => ({ sessions: [], customerTabs: [], sessionPauseLogs: [] }),
   loadRecurringExpenseData: reads.recurring,
+  recurringReportMatches: reads.reportMatches,
   loadExpenseTemplateById: reads.templateById,
   loadNormalizedExpenseAdminData: async () => ({}),
   loadNormalizedStockMovements: async () => [],
@@ -89,6 +91,37 @@ describe("normalized game floor recovery", () => {
     const dispose = gateway.subscribeToAppData(changed);
     transport().joined();
     await vi.waitFor(() => expect(changed.mock.lastCall?.[0].appData).toMatchObject(slice));
+    dispose();
+  });
+
+  it.each([true, false])("repairs a silent delete on Reports with writer %s and cancels an obsolete venue read", async enabled => {
+    const gateway = createNormalizedRemoteDataGateway({ ...flags, normalizedReportReads: true, normalizedExpenseTemplates: enabled });
+    await gateway.loadAppDataSnapshot();
+    const changed = vi.fn();
+    const dispose = gateway.subscribeToAppData(changed);
+    const original = { expenseTemplates: [{ id: "t", title: "Missed final delete" }], expenseTemplateOverrides: [{ id: "skip", templateId: "t" }] };
+    reads.recurring.mockResolvedValue(original);
+    transport().joined();
+    await vi.waitFor(() => expect(changed).toHaveBeenCalled());
+    const reconcile = gateway.reconcileRecurringReport!;
+    reads.reportMatches.mockResolvedValue(false);
+    const request = new AbortController();
+    reads.recurring.mockImplementationOnce(() => { request.abort(); return Promise.resolve({ expenseTemplates: [], expenseTemplateOverrides: [] }); });
+    expect(await reconcile("org-primary", request.signal)).toBeUndefined();
+    expect(gateway.getRecurringExpenseData!("org-primary")).toEqual(original);
+    const fresh = new AbortController();
+    expect(await reconcile("other", fresh.signal)).toBeUndefined();
+    expect(reads.reportMatches).toHaveBeenCalledTimes(1);
+    reads.recurring.mockResolvedValue({ expenseTemplates: [], expenseTemplateOverrides: [] });
+    expect(await reconcile("org-primary", fresh.signal)).toBeUndefined(); // unstable repair
+    expect(gateway.getRecurringExpenseData!("org-primary")).toEqual(original);
+    reads.reportMatches.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    expect(await reconcile("org-primary", fresh.signal)).toEqual({ expenseTemplates: [], expenseTemplateOverrides: [] });
+    expect(reads.bootstrap).toHaveBeenCalledTimes(1);
+    reads.reportMatches.mockResolvedValue(true);
+    reads.recurring.mockClear();
+    await reconcile("org-primary", fresh.signal);
+    expect(reads.recurring).not.toHaveBeenCalled();
     dispose();
   });
 

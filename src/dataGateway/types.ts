@@ -189,6 +189,7 @@ export interface RemoteDataGateway {
     expectedVersion: number,
     telemetryOptions?: SaveRemoteTelemetryOptions
   ): Promise<number>;
+  reconcileRecurringReport?(org: string, signal: AbortSignal): Promise<Pick<AppData, "expenseTemplates" | "expenseTemplateOverrides"> | undefined>;
   getRecurringExpenseData?(org: string | undefined): Pick<AppData, "expenseTemplates" | "expenseTemplateOverrides"> | undefined;
   refreshExpenseTemplate?(organizationId: string, id: string): Promise<ExpenseTemplate | null>;
   commitOperationalMutation?(mutation: OperationalMutation): Promise<OperationalRpcCommitResult>;

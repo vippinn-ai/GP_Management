@@ -268,6 +268,7 @@ interface ExpenseTemplateRow {
 }
 
 interface ExpenseTemplateOverrideRow {
+  updated_at?: string;
   id: string;
   template_id: string | null;
   month_key: string | null;
@@ -305,6 +306,7 @@ interface StockMovementRow {
 }
 
 interface NormalizedQueryResult<T> {
+  count?: number | null;
   data: T | null;
   error: Error | { message: string } | null;
 }
@@ -908,6 +910,7 @@ export function mapNormalizedExpenseTemplateOverride(row: ExpenseTemplateOverrid
   const raw = toRecord(row.raw_data);
   return {
     id: row.id,
+    remoteRevision: row.updated_at,
     templateId: toStringValue(raw.templateId, row.template_id ?? ""),
     monthKey: toStringValue(raw.monthKey, row.month_key ?? ""),
     amount:
@@ -1309,7 +1312,7 @@ export async function loadExpenseById(organizationId: string, id: string, client
 }
 
 const TEMPLATE_COLUMNS = "id, organization_id, updated_at, title, category, amount, frequency, start_month, active, notes, created_by_user_id, raw_data";
-const OVERRIDE_COLUMNS = "id, template_id, month_key, amount, skip_reason, notes, created_by_user_id, updated_at_source, raw_data";
+const OVERRIDE_COLUMNS = "id, updated_at, template_id, month_key, amount, skip_reason, notes, created_by_user_id, updated_at_source, raw_data";
 
 export async function loadExpenseTemplateById(org: string, id: string, client: SupabaseClient) {
   const rows = await readMany<ExpenseTemplateRow>(client.from("expense_templates").select(TEMPLATE_COLUMNS)
@@ -1326,31 +1329,48 @@ export async function loadRecurringChangesByIds(org: string, templateIds: string
 }
 
 async function loadAllRecurringRows<T extends { id: string }>(client: SupabaseClient, org: string,
-  table: string, columns: string, ids?: string[]): Promise<T[]> {
+  table: string, columns: string, ids?: string[], signal?: AbortSignal): Promise<T[]> {
   if (ids && !ids.length) return [];
   const rows: T[] = [];
   let cursor = "";
   for (;;) {
-    let query = client.from(table).select(columns).eq("organization_id", org).order("id").limit(500);
+    if (signal?.aborted) throw new Error("Recurring read cancelled.");
+    let query = client.from(table).select(columns, signal ? { count: "exact" } : {}).eq("organization_id", org).order("id").limit(500);
+    if (signal) query = query.abortSignal(signal);
     if (ids) query = query.in("id", ids);
     if (cursor) query = query.gt("id", cursor);
-    const page = await readMany<T>(query as unknown as PromiseLike<NormalizedQueryResult<T[]>>, "loading " + table);
+    const result = await withNormalizedReadTimeout(query as unknown as PromiseLike<NormalizedQueryResult<T[]>>, "loading " + table);
+    const page = assertNormalizedResult(result, "loading " + table);
     if (!page.length) return rows;
     const next = page[page.length - 1].id;
     if (!next || next === cursor) throw new Error("Unable to advance the recurring expense page.");
     rows.push(...page);
-    if (ids && rows.length === ids.length) return rows;
+    if (page.length === result.count || (ids && rows.length === ids.length)) return rows;
     cursor = next;
   }
 }
 
-export async function loadRecurringExpenseData(org: string, client: SupabaseClient) {
+export async function loadRecurringExpenseData(org: string, client: SupabaseClient, signal?: AbortSignal) {
   const [templates, overrides] = await Promise.all([
-    loadAllRecurringRows<ExpenseTemplateRow>(client, org, "expense_templates", TEMPLATE_COLUMNS),
-    loadAllRecurringRows<ExpenseTemplateOverrideRow>(client, org, "expense_template_overrides", OVERRIDE_COLUMNS)
+    loadAllRecurringRows<ExpenseTemplateRow>(client, org, "expense_templates", TEMPLATE_COLUMNS, undefined, signal),
+    loadAllRecurringRows<ExpenseTemplateOverrideRow>(client, org, "expense_template_overrides", OVERRIDE_COLUMNS, undefined, signal)
   ]);
   return { expenseTemplates: templates.map(mapNormalizedExpenseTemplate).sort((a, b) => a.title.localeCompare(b.title)),
     expenseTemplateOverrides: overrides.map(mapNormalizedExpenseTemplateOverride).sort((a, b) => b.monthKey.localeCompare(a.monthKey)) };
+}
+
+export async function recurringReportMatches(org: string, data: Pick<AppData, "expenseTemplates" | "expenseTemplateOverrides">,
+  client: SupabaseClient, signal: AbortSignal): Promise<boolean> {
+  const matches = async (table: string, known: Array<{ id: string; remoteRevision?: string }>) => {
+    const rows = await loadAllRecurringRows<{ id: string; updated_at: string }>(client, org, table, "id,updated_at", undefined, signal);
+    if (rows.length !== known.length) return false;
+    const revisions = new Map(known.map(row => [row.id, row.remoteRevision]));
+    return rows.every(row => Boolean(row.updated_at) && revisions.get(row.id) === row.updated_at);
+  };
+  const [templates, overrides] = await Promise.all([
+    matches("expense_templates", data.expenseTemplates), matches("expense_template_overrides", data.expenseTemplateOverrides)
+  ]);
+  return templates && overrides;
 }
 
 export async function loadNormalizedExpenseAdminData(

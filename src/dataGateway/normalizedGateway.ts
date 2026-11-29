@@ -29,6 +29,7 @@ import {
   loadNormalizedExpenseAdminData,
   loadRecentExpenseRows,
   loadRecurringExpenseData,
+  recurringReportMatches,
   loadExpenseTemplateById,
   mapNormalizedExpense,
   loadNormalizedLiveData,
@@ -676,6 +677,22 @@ export function createNormalizedRemoteDataGateway(_flags: BackendFeatureFlags): 
       return appStateRemoteDataGateway.subscribeToAppData(onChange);
     }
   };
+  if (_flags.normalizedBootstrap && _flags.normalizedReportReads) {
+    gateway.reconcileRecurringReport = (org, signal) => inSnapshotOrder(async () => {
+      if (signal.aborted || lastSnapshot?.organizationId !== org) return;
+      const client = getSupabaseClient();
+      if (org !== await resolveNormalizedOrganizationId(client) || signal.aborted) return;
+      if (!await recurringReportMatches(org, lastSnapshot.appData, client, signal)) {
+        if (signal.aborted) return;
+        const recurring = await loadRecurringExpenseData(org, client, signal);
+        // Both paged tables may have changed during the repair. Publish the pair
+        // only if a fresh revision scan still agrees with the fetched records.
+        if (signal.aborted || !await recurringReportMatches(org, recurring, client, signal) || signal.aborted) return;
+        lastSnapshot = { ...lastSnapshot, appData: { ...lastSnapshot.appData, ...recurring } };
+      }
+      if (!signal.aborted) return gateway.getRecurringExpenseData!(org);
+    });
+  }
   gateway.refreshExpenseTemplate = (org, id) => inSnapshotOrder(async () => {
     const client = getSupabaseClient();
     if (org !== await resolveNormalizedOrganizationId(client)) throw new Error("Restore the original venue to refresh this template.");

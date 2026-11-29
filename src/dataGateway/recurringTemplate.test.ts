@@ -2,8 +2,8 @@ import { createClient } from "@supabase/supabase-js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { savePendingOperationalMutations, canRetryFromSyncPanel, canViewPendingMutation, type OperationalMutation, type TemplatePayload } from "../operationalSync";
 import type { AppData, ExpenseTemplateOverride } from "../types";
-import { applyRecurringChanges, reconcileLegacyRecurringPatch, canBackfillReviewedStart, dismissBackfillOffer, offeredJanuary, readBackfillOffers, rememberBackfillOffer } from "../recurringTemplate";
-import { loadRecurringExpenseData } from "./normalizedReads";
+import { applyRecurringReportCheck, applyRecurringChanges, reconcileLegacyRecurringPatch, canBackfillReviewedStart, dismissBackfillOffer, offeredJanuary, readBackfillOffers, rememberBackfillOffer } from "../recurringTemplate";
+import { loadRecurringExpenseData, recurringReportMatches } from "./normalizedReads";
 import { loadNormalizedRealtimeOverlay } from "./normalizedRealtime";
 import { DEFAULT_BACKEND_FEATURE_FLAGS } from "./featureFlags";
 import { invokeOperationalMutationRpc } from "./rpcClient";
@@ -51,6 +51,43 @@ describe("recurring expense commands", () => {
       await expect(invokeOperationalMutationRpc(create, { organizationId: "venue", client: rpc(create, override) })).rejects.toThrow("verified");
     }
   });
+  it("checks ten unchanged templates and zero overrides with two ID/revision requests", async () => {
+    const templates = Array.from({ length: 10 }, (_, n) => ({ ...fields, id: "t" + n, createdByUserId: "admin", remoteRevision: revision }));
+    const calls: string[] = [];
+    const client = createClient("https://example.invalid", "anon", { global: { fetch: async (input, init) => {
+      const url = new URL(String(input));
+      calls.push(url.pathname);
+      expect(url.searchParams.get("select")).toBe("id,updated_at");
+      expect(url.searchParams.get("organization_id")).toBe("eq.venue");
+      expect(new Headers(init?.headers).get("prefer")).toContain("count=exact");
+      const rows = url.pathname.endsWith("/expense_templates") ? templates.map(row => ({ id: row.id, updated_at: revision })) : [];
+      return new Response(JSON.stringify(rows), { headers: { "Content-Type": "application/json",
+        "Content-Range": rows.length ? "0-9/10" : "*/0" } });
+    } } });
+    const signal = new AbortController().signal;
+    expect(await recurringReportMatches("venue", { expenseTemplates: templates, expenseTemplateOverrides: [] }, client, signal)).toBe(true);
+    expect(calls.sort()).toEqual(["/rest/v1/expense_template_overrides", "/rest/v1/expense_templates"]);
+  });
+
+  it("checks each capped page using the remaining count and detects an override-only revision change", async () => {
+    const visited: string[] = [];
+    const client = createClient("https://example.invalid", "anon", { global: { fetch: async input => {
+      const url = new URL(String(input));
+      const override = url.pathname.endsWith("/expense_template_overrides");
+      const cursor = url.searchParams.get("id") ?? "";
+      visited.push((override ? "o" : "t") + cursor);
+      const ids = override ? ["o"] : cursor ? ["3"] : ["1", "2"];
+      const count = !override && !cursor ? 3 : 1;
+      return new Response(JSON.stringify(ids.map(id => ({ id, updated_at: revision }))), {
+        headers: { "Content-Type": "application/json", "Content-Range": "0-" + (ids.length - 1) + "/" + count }
+      });
+    } } });
+    const data = { expenseTemplates: ["1", "2", "3"].map(id => ({ ...fields, id, createdByUserId: "admin", remoteRevision: revision })),
+      expenseTemplateOverrides: [{ id: "o", remoteRevision: "older", updatedAt: revision, createdByUserId: "admin",
+        amount: null, monthKey: "2026-01", templateId: "1" }] };
+    expect(await recurringReportMatches("venue", data, client, new AbortController().signal)).toBe(false);
+    expect(visited.sort()).toEqual(["o", "t", "tgt.2"]);
+  });
   it("loads every template and override despite a server cap below the requested page size", async () => {
     const client = createClient("https://example.invalid", "anon", { global: { fetch: async input => {
       const url = new URL(String(input));
@@ -76,6 +113,12 @@ describe("January choice", () => {
     expect(offeredJanuary("2026-12", "2027-02")).toBe("2026-01");
     for (const start of ["2026-01", "2025-12", ""]) expect(offeredJanuary("2026-12", start)).toBeNull();
     expect(offeredJanuary("2027-01", "2027-02")).toBeNull();
+  });
+  it("does not overwrite a newer local override accepted during the independent read", () => {
+    const before = { expenseTemplates: [], expenseTemplateOverrides: [] };
+    const current = { ...before, expenseTemplateOverrides: [{ id: "o", amount: 777, templateId: "t", monthKey: "2026-11",
+      updatedAt: revision, createdByUserId: "admin" }] };
+    expect(applyRecurringReportCheck(before, current, before)).toBe(current);
   });
   it("retains a peer backfill that arrives before the generic override acknowledgment", () => {
     const original = { ...fields, id: "t", createdByUserId: "admin", remoteRevision: revision };

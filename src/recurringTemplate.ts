@@ -9,6 +9,17 @@ export function replaceExpenseTemplate(data: AppData, id: string, current: Expen
 }
 
 type RecurringData = Pick<AppData, "expenseTemplates" | "expenseTemplateOverrides">;
+function sameRecurringData(a: RecurringData, b: RecurringData) {
+  return (a.expenseTemplates === b.expenseTemplates || JSON.stringify(a.expenseTemplates) === JSON.stringify(b.expenseTemplates)) &&
+    (a.expenseTemplateOverrides === b.expenseTemplateOverrides || JSON.stringify(a.expenseTemplateOverrides) === JSON.stringify(b.expenseTemplateOverrides));
+}
+
+export function applyRecurringReportCheck<T extends RecurringData>(before: RecurringData, current: T, checked: RecurringData): T {
+  // An acknowledged local override or toggle may race the independent Reports read.
+  if (!sameRecurringData(before, current) || sameRecurringData(current, checked)) return current;
+  return { ...current, ...checked };
+}
+
 type RecurringPatch = Pick<AdminDataChangePatch, "expenseTemplates" | "expenseTemplateIdsToDelete" |
   "expenseTemplateOverrides" | "expenseTemplateOverrideIdsToDelete">;
 

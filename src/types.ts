@@ -379,6 +379,7 @@ export interface ExpenseTemplate {
 }
 
 export interface ExpenseTemplateOverride {
+  remoteRevision?: string;
   id: string;
   templateId: string;
   monthKey: string;

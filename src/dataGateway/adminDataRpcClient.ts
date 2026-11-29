@@ -164,7 +164,7 @@ export function buildAdminDataChangeRpcPayload(
       expenseIdsToDelete: patch.expenseIdsToDelete,
       expenseTemplates: patch.expenseTemplates,
       expenseTemplateIdsToDelete: patch.expenseTemplateIdsToDelete,
-      expenseTemplateOverrides: patch.expenseTemplateOverrides,
+      expenseTemplateOverrides: patch.expenseTemplateOverrides.map(({ remoteRevision: _revision, ...override }) => override),
       expenseTemplateOverrideIdsToDelete: patch.expenseTemplateOverrideIdsToDelete,
       stations: patch.stations,
       stationIdsToDelete: patch.stationIdsToDelete,
