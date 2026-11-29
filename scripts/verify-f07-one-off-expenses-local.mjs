@@ -122,4 +122,6 @@ export async function verifyOneOffExpenses({admin, operator, observer, actor, se
   assert.deepEqual(await report(),initialReport);
   console.log(JSON.stringify({oneOffExpense:true,olderAdmin:older,repeatInstall:true,noSnapshot:true,originalReceipts:true,
     competingDelete:true,legacyBothLockOrders:true,tombstones:true,reportCashUpiAndCategory:true,permissions:true}));
+  const {verifyExpenseReportRaces} = await import("./verify-f07-expense-report-races-local.mjs");
+  await verifyExpenseReportRaces({admin,operator,observer,actor,waitForBlock});
 }
