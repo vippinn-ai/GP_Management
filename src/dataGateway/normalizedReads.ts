@@ -98,6 +98,7 @@ interface SaleVariantRow {
 }
 
 interface ComboRow {
+  definition_owned?: boolean;
   definition_revision?: number;
   id: string;
   name: string;
@@ -595,6 +596,25 @@ function mapRawComboChoiceGroups(value: unknown): ComboChoiceGroup[] {
     .filter((group) => group.id);
 }
 
+function readOwnedComboRecipe(raw: Record<string, unknown>, comboId: string) {
+  const isText = (value: unknown): value is string => typeof value === "string" && value.trim().length > 0;
+  const isIds = (value: unknown): value is string[] => Array.isArray(value) && value.every(isText);
+  const isQuantity = (value: unknown) => typeof value === "number" && Number.isSafeInteger(value) && value > 0;
+  if (!isIds(raw.stationIds) || !Array.isArray(raw.fixedItems) || !Array.isArray(raw.choiceGroups) ||
+      !raw.fixedItems.every(value => {
+        const item = toRecord(value);
+        return isText(item.id) && isText(item.sellableOptionId) && isQuantity(item.quantity);
+      }) || !raw.choiceGroups.every(value => {
+        const group = toRecord(value);
+        return isText(group.id) && isText(group.label) && isQuantity(group.requiredQuantity) &&
+          isIds(group.optionIds) && group.optionIds.length > 0;
+      })) {
+    throw new Error(`Unable to read the complete recipe for combo ${comboId}.`);
+  }
+  return { stationIds: raw.stationIds, fixedItems: mapRawComboFixedItems(raw.fixedItems),
+    choiceGroups: mapRawComboChoiceGroups(raw.choiceGroups) };
+}
+
 export function mapNormalizedComboPackage(
   row: ComboRow,
   params: {
@@ -605,10 +625,12 @@ export function mapNormalizedComboPackage(
 ): ComboPackage {
   const raw = toRecord(row.raw_data);
   const comboType = toComboType(row.type, toComboType(raw.type, "game"));
-  const fixedItems = params.fixedItems && params.fixedItems.length > 0 ? params.fixedItems : mapRawComboFixedItems(raw.fixedItems);
-  const choiceGroups =
-    params.choiceGroups && params.choiceGroups.length > 0 ? params.choiceGroups : mapRawComboChoiceGroups(raw.choiceGroups);
-  const stationIds = params.stationIds && params.stationIds.length > 0 ? params.stationIds : toStringArray(raw.stationIds);
+  // Owned definitions store all recipe arrays with the parent revision. Embedded relationships can be capped by PostgREST.
+  const recipe = row.definition_owned ? readOwnedComboRecipe(raw, row.id) : {
+    fixedItems: params.fixedItems?.length ? params.fixedItems : mapRawComboFixedItems(raw.fixedItems),
+    choiceGroups: params.choiceGroups?.length ? params.choiceGroups : mapRawComboChoiceGroups(raw.choiceGroups),
+    stationIds: params.stationIds?.length ? params.stationIds : toStringArray(raw.stationIds)
+  };
 
   return {
     id: row.id,
@@ -616,11 +638,11 @@ export function mapNormalizedComboPackage(
     name: toStringValue(row.name, toStringValue(raw.name, "Unnamed combo")),
     type: comboType,
     active: toBooleanValue(row.active, toBooleanValue(raw.active, true)),
-    stationIds: comboType === "consumables" ? [] : stationIds,
+    stationIds: comboType === "consumables" ? [] : recipe.stationIds,
     price: toNumberValue(row.price, raw.price),
     includedMinutes: comboType === "consumables" ? 0 : toPositiveInteger(row.included_minutes, raw.includedMinutes ?? 60),
-    fixedItems,
-    choiceGroups,
+    fixedItems: recipe.fixedItems,
+    choiceGroups: recipe.choiceGroups,
     createdAt: toStringValue(row.created_at, toStringValue(raw.createdAt, new Date().toISOString())),
     updatedAt: toStringValue(row.updated_at, toStringValue(raw.updatedAt, toStringValue(raw.createdAt, new Date().toISOString())))
   };

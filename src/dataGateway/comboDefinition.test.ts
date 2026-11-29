@@ -4,7 +4,7 @@ import { canRetryFromSyncPanel, hasPinnedOperationalCommand, type ComboDefinitio
 import { buildComboApplication, repeatComboChoices } from "../utils";
 import type { ComboPackage } from "../types";
 import { DEFAULT_BACKEND_FEATURE_FLAGS } from "./featureFlags";
-import { loadMissedComboDefinitions } from "./normalizedReads";
+import { loadMissedComboDefinitions, mapNormalizedComboPackage } from "./normalizedReads";
 import { loadNormalizedRealtimeOverlay } from "./normalizedRealtime";
 import { invokeOperationalMutationRpc } from "./rpcClient";
 
@@ -50,6 +50,23 @@ function clientFor(revision = 3, conflict = false) {
 }
 
 describe("combo definition save and applications", () => {
+  it("reads complete owned recipes even when each embedded relationship is truncated", () => {
+    const fixed = { id: "fixed-1", sellableOptionId: "soda", quantity: 2 };
+    const group = { id: "drinks", label: "Drink", requiredQuantity: 1, optionIds: ["water", "tea"] };
+    const raw = { stationIds: ["station", "station-2"], fixedItems: [fixed, { ...fixed, id: "fixed-2" }],
+      choiceGroups: [group, { ...group, id: "snacks" }] };
+    const partial = { stationIds: ["station"], fixedItems: [fixed], choiceGroups: [{ ...group, optionIds: ["water"] }] };
+    const row = { id: "combo", type: "game", name: "Game", price: 25, active: true, included_minutes: 30,
+      definition_owned: true, definition_revision: 3, raw_data: raw, created_at: "", updated_at: "" };
+    expect(mapNormalizedComboPackage(row, partial)).toMatchObject(raw);
+    expect(mapNormalizedComboPackage({ ...row, raw_data: { ...raw, fixedItems: [], choiceGroups: [] } }, partial))
+      .toMatchObject({ fixedItems: [], choiceGroups: [] });
+    expect(mapNormalizedComboPackage({ ...row, definition_owned: false }, partial)).toMatchObject(partial);
+    expect(() => mapNormalizedComboPackage({ ...row, raw_data: { stationIds: raw.stationIds, fixedItems: [] } }, partial))
+      .toThrow("complete recipe");
+    expect(() => mapNormalizedComboPackage({ ...row, raw_data: { ...raw, choiceGroups: [{ ...group, optionIds: null }] } }, partial))
+      .toThrow("complete recipe");
+  });
   it("retains the opened edit revision and recovers its original intent while accepting a newer canonical row", async () => {
     expect(hasPinnedOperationalCommand(mutation)).toBe(true);
     expect(canRetryFromSyncPanel(mutation)).toBe(true);
