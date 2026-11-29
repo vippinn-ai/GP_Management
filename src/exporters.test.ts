@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { pdfSafeText, receiptBalanceRows } from "./exporters";
+import { pdfSafeText, receiptBalanceRows, receiptCopyLabels } from "./exporters";
 
 describe("pdfSafeText", () => {
   it("uses a Helvetica-safe rupee label for PDF receipt amounts", () => {
@@ -14,6 +14,16 @@ describe("pdfSafeText", () => {
 });
 
 describe("receipt balance disclosure", () => {
+  it("withholds a paid claim and venue copy when historical balances lack evidence", () => {
+    const paid = {status: "issued" as const, amountPaid: 50, amountDue: 0, total: 50};
+    expect(receiptCopyLabels(paid)).toEqual(["CUSTOMER","VENUE"]);
+    for (const bill of [{...paid, receiptBalanceUnverified: true as const}, {...paid, total: 70}, {...paid, status: "pending" as const}]) {
+      expect(receiptBalanceRows(bill)[0].value).toBe("BALANCE UNAVAILABLE");
+      expect(receiptCopyLabels(bill)).toEqual(["CUSTOMER"]);
+    }
+    expect(receiptCopyLabels({...paid, total: 0, amountPaid: 0})).toEqual(["CUSTOMER"]);
+  });
+
   it("keeps partial payments and the remaining balance on the same receipt", () => {
     const rows = receiptBalanceRows({ status: "pending", amountPaid: 400, amountDue: 450 });
     expect(rows.map(row => row.value)).toEqual(["PART PAID", "₹400.00", "₹450.00"]);

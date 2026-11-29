@@ -173,24 +173,22 @@ function toStringValue(value: unknown, fallback: string): string {
   return typeof value === "string" && value.trim() ? value : fallback;
 }
 
+function finiteAmount(value: unknown): number | undefined {
+  if (typeof value !== "number" && (typeof value !== "string" || !value.trim())) return undefined;
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : undefined;
+}
+
 function toNumberValue(value: unknown, fallback: unknown): number {
-  if (typeof value === "number" && Number.isFinite(value)) {
-    return value;
-  }
-  if (typeof value === "string" && value.trim()) {
-    const parsed = Number(value);
-    if (Number.isFinite(parsed)) {
-      return parsed;
-    }
-  }
-  if (typeof fallback === "number" && Number.isFinite(fallback)) {
-    return fallback;
-  }
-  if (typeof fallback === "string" && fallback.trim()) {
-    const parsed = Number(fallback);
-    return Number.isFinite(parsed) ? parsed : 0;
-  }
-  return 0;
+  return finiteAmount(value) ?? finiteAmount(fallback) ?? 0;
+}
+
+function unverifiedReceiptValue(raw: unknown, column: unknown): boolean {
+  const original = finiteAmount(raw);
+  const normalized = finiteAmount(column);
+  if (original === undefined && normalized === undefined) return true;
+  return original !== undefined && normalized !== undefined &&
+    Math.round(original * 100) !== Math.round(normalized * 100);
 }
 
 function toBooleanValue(value: unknown, fallback: boolean): boolean {
@@ -362,6 +360,12 @@ export function mapNormalizedBill(row: BillRow, params: {
     paymentMode: toStringValue(raw.paymentMode, row.payment_mode ?? "cash") as BillPaymentMode,
     stationId: toOptionalString(raw.stationId) ?? toOptionalString(row.station_id),
     sessionId: toOptionalString(raw.sessionId) ?? toOptionalString(row.session_id),
+    ...(raw.receiptBalanceUnverified === true ||
+        unverifiedReceiptValue(raw.amountPaid, row.amount_paid) ||
+        unverifiedReceiptValue(raw.amountDue, row.amount_due) ||
+        unverifiedReceiptValue(raw.total, row.total)
+      ? { receiptBalanceUnverified: true as const }
+      : {}),
     amountPaid: toNumberValue(raw.amountPaid, row.amount_paid),
     amountDue: toNumberValue(raw.amountDue, row.amount_due),
     subtotal: toNumberValue(raw.subtotal, row.subtotal),

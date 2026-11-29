@@ -305,6 +305,8 @@ export interface Bill {
   sessionId?: string;
   amountPaid: number;
   amountDue: number;
+  /** Legacy balances which were defaulted or conflict with the stored source. */
+  receiptBalanceUnverified?: true;
   subtotal: number;
   totalDiscountAmount: number;
   billDiscountAmount: number;

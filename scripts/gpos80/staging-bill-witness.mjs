@@ -48,7 +48,7 @@ const query =
 if ((await request(query)).length) throw Error("Choose a fresh test label; bill already exists.");
 const [profile] = await request("/rest/v1/organizations?id=eq.org-primary&select=profile:business_profile");
 const bundle = await build({
-  stdin: { contents: 'export {openReceiptWindow} from "./src/exporters"', resolveDir: process.cwd() },
+  stdin: { contents: 'export {receiptHtml} from "./src/exporters"', resolveDir: process.cwd() },
   bundle: true,
   write: false,
   format: "iife",
@@ -87,10 +87,12 @@ try {
   );
   if (
     !lines.length ||
-    bill.status !== "pending" ||
-    Number(bill.amount_paid) !== 0 ||
+    !["pending", "issued"].includes(bill.status) ||
+    ![bill.amount_paid, bill.amount_due, bill.total].every(
+      (n) => typeof n === "number" && Number.isFinite(n) && n >= 0
+    ) ||
     Number(bill.total_discount_amount) !== 0 ||
-    Number(bill.amount_due) !== Number(bill.total)
+    Math.round(bill.amount_paid * 100) + Math.round(bill.amount_due * 100) !== Math.round(bill.total * 100)
   )
     throw Error("Unexpected test bill; inspect before printing");
   const model = {
@@ -105,48 +107,22 @@ try {
     roundOffEnabled: bill.round_off_enabled,
     roundOffAmount: +bill.round_off_amount,
     total: +bill.total,
-    amountPaid: 0,
+    amountPaid: bill.amount_paid,
     amountDue: +bill.amount_due,
     lines: lines.map((l) => ({ ...l, unitPrice: +l.unit_price, subtotal: +l.subtotal })),
     lineDiscounts: []
   };
-  const html = await page.evaluate(
-    ({ model, profile }) => {
-      let result;
-      window.open = () => ({
-        document: {
-          write: (s) => {
-            result = s;
-          },
-          close: () => {}
-        }
-      });
-      window.ReceiptTemplate.openReceiptWindow(profile, model);
-      return result;
-    },
-    { model, profile: profile.profile }
-  );
+  const html = await page.evaluate(({ model, profile }) => window.ReceiptTemplate.receiptHtml(profile, model), {
+    model,
+    profile: profile.profile
+  });
   await page.setContent(html);
-  await page.addStyleTag({
-    content:
-      ".receipt-shell{width:288px;padding:5px 8px}.receipt-meta-row,.receipt-total-row,.receipt-entry-title,.receipt-entry-amount{font-size:12px}.receipt-info,.receipt-entry-detail,.receipt-footer{font-size:11px;color:black}.receipt-brand-title{font-size:16px}"
-  });
-  await page.evaluate(async () => {
-    await document.querySelector(".receipt-logo").decode();
-  });
+  await page.addStyleTag({ content: ".receipt-shell{width:288px;padding:5px 8px}" });
   fs.mkdirSync(journal, { recursive: true, mode: 0o700 });
-  for (const copy of ["CUSTOMER", "VENUE"]) {
-    await page.evaluate((copy) => {
-      let el = document.querySelector(".copy-label");
-      if (!el) {
-        el = document.createElement("strong");
-        el.className = "copy-label";
-        el.style.cssText = "display:block;text-align:center;font-size:14px;margin:5px";
-        document.querySelector(".receipt-brand").append(el);
-      }
-      el.textContent = copy + " COPY · STAGING TEST";
-    }, copy);
-    const png = PNG.sync.read(await page.locator(".receipt-shell").screenshot());
+  for (const element of await page.locator(".receipt-shell").all()) {
+    const copy = await element.getAttribute("data-copy");
+    if (copy !== "CUSTOMER" && copy !== "VENUE") throw Error("Unexpected copy label");
+    const png = PNG.sync.read(await element.screenshot());
     if (png.width !== 576 || png.height > 4000) throw Error("Unexpected receipt image dimensions");
     const stride = 72,
       raster = Buffer.alloc(stride * png.height);

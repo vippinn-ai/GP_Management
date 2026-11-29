@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { hasStoredAppData, loadAppData, saveAppData, setFullAppDataCacheEnabled } from "./storage";
-import type { AppData } from "./types";
+import { hydrateAppData, hasStoredAppData, loadAppData, saveAppData, setFullAppDataCacheEnabled } from "./storage";
+import type { AppData, Bill } from "./types";
 
 function createAppData(): AppData {
   return {
@@ -26,6 +26,14 @@ function createAppData(): AppData {
 }
 
 describe("storage", () => {
+  it("preserves inferred legacy balances for reports without treating them as payment proof", () => {
+    const raw = { total: 130, status: "issued" } as Bill;
+    const first = hydrateAppData({ bills: [raw] }).bills[0];
+    expect(first).toMatchObject({ amountPaid: 130, amountDue: 0, receiptBalanceUnverified: true });
+    expect(hydrateAppData({ bills: [first] }).bills[0].receiptBalanceUnverified).toBe(true);
+    expect(hydrateAppData({ bills: [{ ...raw, amountPaid: 130, amountDue: 0 }] }).bills[0].receiptBalanceUnverified).toBeUndefined();
+  });
+
   afterEach(() => {
     setFullAppDataCacheEnabled(true);
     window.localStorage.clear();

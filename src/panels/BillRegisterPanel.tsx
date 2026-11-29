@@ -2,9 +2,8 @@ import { Fragment, useDeferredValue, useEffect, useState, useMemo } from "react"
 import type { Bill, BillStatus, BillPaymentMode, Payment, PendingReceivableGroup, Station } from "../types";
 import type { NormalizedBillRegisterQuery } from "../dataGateway";
 import type { ReceiptPreviewModel } from "../exporters";
-import { openReceiptWindow, downloadReceiptPdf } from "../exporters";
+import { openReceiptWindow, downloadReceiptPdf, receiptHtml } from "../exporters";
 import { currency, formatDateTime, toBusinessDayKey, toLocalDateKey, addDays } from "../utils";
-import brandLogo from "../../Branding/Logo.png";
 
 type QuickFilter = "all" | "pending" | "today" | "yesterday" | "this_week" | "issued" | "voided";
 type RegisterView = "bills" | "receivables";
@@ -604,67 +603,12 @@ export function BillRegisterPanel(props: {
 
           <div className="bill-register-preview-scroll">
             {selected && model ? (
-              <div className="receipt-preview thermal-receipt-preview">
-                <div className="thermal-receipt-brand">
-                  <div className="thermal-receipt-logo-shell">
-                    <img className="thermal-receipt-logo" src={brandLogo} alt={`${props.businessProfile.name} logo`} />
-                  </div>
-                  <div className="thermal-receipt-title">{model.brandTitle}</div>
-                  <div className="thermal-receipt-subtitle">{model.brandSubtitle}</div>
-                </div>
-                <div className="thermal-receipt-info">
-                  {model.infoLines.map((line, i) => <div key={i}>{line}</div>)}
-                </div>
-                <div className="thermal-receipt-divider" />
-                <div className="thermal-receipt-meta">
-                  {model.metaRows.map((row) => (
-                    <div key={row.label} className="thermal-receipt-meta-row">
-                      <span>{row.label}</span>
-                      <strong>{row.value}</strong>
-                    </div>
-                  ))}
-                </div>
-                <div className="thermal-receipt-divider" />
-                <div className="thermal-receipt-entries">
-                  {model.entries.map((entry) => (
-                    <div key={entry.id} className={`thermal-receipt-entry ${entry.isDiscount ? "is-discount" : ""}`}>
-                      <div className="thermal-receipt-entry-head">
-                        <strong>{entry.title}</strong>
-                        <strong>{entry.amount}</strong>
-                      </div>
-                      <div className="thermal-receipt-entry-detail">{entry.detail}</div>
-                    </div>
-                  ))}
-                </div>
-                <div className="thermal-receipt-divider" />
-                <div className="thermal-receipt-totals">
-                  <div><span>Subtotal</span><strong>{model.subtotal}</strong></div>
-                  <div><span>Discount</span><strong>{model.discount}</strong></div>
-                  {model.roundOff && <div><span>Round Off</span><strong>{model.roundOff}</strong></div>}
-                  <div className="is-grand-total"><span>Total</span><strong>{model.total}</strong></div>
-                </div>
-                {model.previousDueSummary && (
-                  <>
-                    <div className="thermal-receipt-divider" />
-                    <div className="thermal-receipt-totals previous-dues-summary">
-                      <div><span>Previous Dues Paid</span><strong>{model.previousDueSummary.total}</strong></div>
-                      <div><span>Bills</span><strong>{model.previousDueSummary.billNumbers}</strong></div>
-                      <div><span>Cash / UPI</span><strong>{model.previousDueSummary.cash} / {model.previousDueSummary.upi}</strong></div>
-                    </div>
-                  </>
-                )}
-                {selected.amountDue > 0 && (
-                  <>
-                    <div className="thermal-receipt-divider" />
-                    <div className="thermal-receipt-totals">
-                      <div><span>Paid</span><strong>{currency(selected.amountPaid)}</strong></div>
-                      <div><span className="pending-amount">Amount Due</span><strong className="pending-amount">{currency(selected.amountDue)}</strong></div>
-                    </div>
-                  </>
-                )}
-                <div className="thermal-receipt-divider" />
-                <div className="thermal-receipt-footer">{model.footer}</div>
-              </div>
+              <iframe
+                title={`Receipt preview for ${selected.billNumber}`}
+                sandbox=""
+                srcDoc={receiptHtml(props.businessProfile, selected, props.allBills, props.allPayments)}
+                style={{ width: "100%", height: "min(64vh, 680px)", border: 0, background: "white" }}
+              />
             ) : (
               <div className="bill-register-empty">
                 <p className="muted">Select a bill from the list to preview its receipt.</p>

@@ -139,6 +139,12 @@ describe("normalized pending bill summaries", () => {
 });
 
 describe("normalized bill register row mapping", () => {
+  it("distinguishes conflicted or inferred receipt evidence from coherent balances", () => {
+    expect(mapNormalizedBill(createBillRow({ raw_data: { amountPaid: 100, amountDue: 0 } })).receiptBalanceUnverified).toBe(true);
+    expect(mapNormalizedBill(createBillRow({ raw_data: { receiptBalanceUnverified: true } })).receiptBalanceUnverified).toBe(true);
+    expect(mapNormalizedBill(createBillRow()).receiptBalanceUnverified).toBeUndefined();
+  });
+
   it("maps bill lines and payments into current app models", () => {
     expect(
       mapNormalizedBillLine({

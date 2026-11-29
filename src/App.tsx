@@ -28,6 +28,7 @@ import {
   buildReceiptPreviewModel,
   downloadReceiptPdf,
   openReceiptWindow,
+  openSettlementVenueCopies,
   type ReportRow
 } from "./exporters";
 import { calculateSessionCharge } from "./pricing";
@@ -2294,9 +2295,10 @@ export default function App() {
       stockMovements: mergeRecordsById(delta.stockMovements, previous.stockMovements),
       auditLogs: mergeRecordsById(delta.auditLogs, previous.auditLogs)
     }));
+    return delta;
   }
 
-  async function commitFinancialCheckoutPatch(patch: FinancialCheckoutPatch): Promise<FinancialCheckoutCommitResult | null> {
+  async function commitFinancialCheckoutPatch(patch: FinancialCheckoutPatch): Promise<(FinancialCheckoutCommitResult & { confirmedBills?: Bill[] }) | null> {
     if (!activeUserId || !defaultRemoteDataGateway.commitFinancialCheckout) {
       return null;
     }
@@ -2317,7 +2319,8 @@ export default function App() {
       setRemoteError("");
       setPendingRetryData(null);
       if (BACKEND_FEATURE_FLAGS.financialRpcV2) {
-        await hydrateNormalizedFinancialDelta(patch, result);
+        const delta = await hydrateNormalizedFinancialDelta(patch, result);
+        return { ...result, confirmedBills: delta.bills };
       }
       return result;
     } catch (error) {
@@ -2338,7 +2341,7 @@ export default function App() {
     }
   }
 
-  async function commitFinancialAdjustmentPatch(patch: FinancialAdjustmentPatch): Promise<FinancialAdjustmentCommitResult | null> {
+  async function commitFinancialAdjustmentPatch(patch: FinancialAdjustmentPatch): Promise<(FinancialAdjustmentCommitResult & { confirmedBills?: Bill[] }) | null> {
     if (!activeUserId || !defaultRemoteDataGateway.commitFinancialAdjustment) {
       return null;
     }
@@ -2359,7 +2362,8 @@ export default function App() {
       setRemoteError("");
       setPendingRetryData(null);
       if (BACKEND_FEATURE_FLAGS.financialRpcV2) {
-        await hydrateNormalizedFinancialDelta(patch, result);
+        const delta = await hydrateNormalizedFinancialDelta(patch, result);
+        return { ...result, confirmedBills: delta.bills };
       }
       return result;
     } catch (error) {
@@ -2422,7 +2426,7 @@ export default function App() {
 
     try {
       await runBlockingAction(label, async () => {
-        await commitFinancialAdjustmentPatch(patch);
+        const result = await commitFinancialAdjustmentPatch(patch);
         skipRemotePersistRef.current = true;
         if (!BACKEND_FEATURE_FLAGS.financialRpcV2) {
           setAppData(normalizeAppDataCustomers(nextAppData));
@@ -2431,7 +2435,12 @@ export default function App() {
           refreshNormalizedBillRegister();
         }
         financialAdjustmentMutationIdsRef.current.delete(mutationKey);
-        onSuccess?.(nextAppData);
+        if (onSuccess && result?.confirmedBills) {
+          const updatedIds = new Set(patch.bills.map(bill => bill.id));
+          onSuccess({ ...nextAppData, bills: mergeBillsById(result.confirmedBills, nextAppData.bills.filter(b => !updatedIds.has(b.id))) });
+        } else {
+          onSuccess?.(nextAppData);
+        }
       });
       return true;
     } catch {
@@ -6356,8 +6365,8 @@ export default function App() {
           if (BACKEND_FEATURE_FLAGS.financialRpcV2 && financialResult?.canonicalBill) {
             confirmedReceiptBill = financialResult.canonicalBill;
             confirmedReceiptBills = mergeBillsById(
-              [financialResult.canonicalBill],
-              nextAppData.bills.filter((bill) => bill.id !== issuedBill.id)
+              [financialResult.canonicalBill, ...(financialResult.confirmedBills ?? []).filter(b => b.id !== issuedBill.id)],
+              nextAppData.bills.filter((bill) => !financialPatch.bills.some(updated => updated.id === bill.id))
             );
             confirmedReceiptPayments = mergePaymentsById(
               financialResult.canonicalPayments ?? [],
@@ -6406,7 +6415,11 @@ export default function App() {
     setCustomerTabDraft({ customerId: undefined, customerName: "", customerPhone: "" });
     setReplacementItemForm({ sellableOptionId: "", quantity: 1 });
     setLastHoppedSessionId(null);
-    openReceiptWindow(nextAppData.businessProfile, confirmedReceiptBill, confirmedReceiptBills, confirmedReceiptPayments);
+    const previousBillIds = new Set(confirmedReceiptPayments
+      .filter(p => p.relatedCheckoutBillId === confirmedReceiptBill.id && p.billId !== confirmedReceiptBill.id)
+      .map(p => p.billId));
+    openReceiptWindow(nextAppData.businessProfile, confirmedReceiptBill, confirmedReceiptBills, confirmedReceiptPayments,
+      confirmedReceiptBills.filter(b => previousBillIds.has(b.id)));
     downloadReceiptPdf(nextAppData.businessProfile, confirmedReceiptBill, confirmedReceiptBills, confirmedReceiptPayments);
     recordCheckoutTelemetrySample({
       stage: "checkout_total",
@@ -6488,6 +6501,9 @@ export default function App() {
           `Settled Rs ${allocation.amount.toFixed(2)} on ${target.billNumber}. Remaining due: Rs ${allocation.newAmountDue.toFixed(2)}.`
         );
       }
+    }, committed => {
+      const newlySettled = new Set(result.allocations.filter(a => a.newStatus === "issued").map(a => a.billId));
+      openSettlementVenueCopies(committed, newlySettled);
     });
   }
 

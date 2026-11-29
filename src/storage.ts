@@ -115,7 +115,10 @@ export function hydrateAppData(parsed: Partial<AppData>): AppData {
       replacedAt: bill.replacedAt ?? undefined,
       replacedByUserId: bill.replacedByUserId ?? undefined,
       replaceReason: bill.replaceReason ?? undefined,
-      // Old bills pre-dating this feature are assumed fully paid
+      // Keep historical calculations compatible while preserving which balances were inferred.
+      ...(!Number.isFinite(bill.amountPaid) || !Number.isFinite(bill.amountDue)
+        ? { receiptBalanceUnverified: true as const }
+        : {}),
       amountPaid: bill.amountPaid ?? bill.total ?? 0,
       amountDue: bill.amountDue ?? 0
     })),
