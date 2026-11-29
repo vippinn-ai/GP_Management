@@ -272,7 +272,11 @@ try {
     productionLegacyUpgrade:true,olderCommitReplayedAfterUpgrade:true,otherRpcsAndGrantsPreserved:true,mixedVersionReplay:true,
     snapshotTableUnavailable:true,pausedContinuationAndStock:true,replay:true,conflictRollback:true,legacyGuard:true,
     concurrentRejections:true,concurrentCheckoutLost:true,concurrentRejectionLost:true,...counts.rows[0]}, null, 2));
-  if (process.argv.includes("--one-off-expenses")) {
+  if (process.argv.includes("--recurring-templates")) {
+    await admin.query("alter table public.unavailable_legacy_document rename to app_state");
+    const { verifyRecurringTemplates } = await import("./verify-f07-recurring-templates-local.mjs");
+    await verifyRecurringTemplates({admin, operator, observer, actor, secondActor, mustFail, waitForBlock});
+  } else if (process.argv.includes("--one-off-expenses")) {
     await admin.query("alter table public.unavailable_legacy_document rename to app_state");
     const { verifyOneOffExpenses } = await import("./verify-f07-one-off-expenses-local.mjs");
     await verifyOneOffExpenses({admin, operator, observer, actor, secondActor, mustFail, waitForBlock});
