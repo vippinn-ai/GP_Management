@@ -24,3 +24,8 @@ production-recent-activity-*
 Backup_*.txt
 app_state_baseline*.txt
 appp_state_baseline.txt
+
+dist-venue/
+__pycache__/
+
+venue/.build/

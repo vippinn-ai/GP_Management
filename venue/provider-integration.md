@@ -1,0 +1,27 @@
+# Venue payment adapter
+
+Merchant-verified manual card and UPI work without this adapter. The optional merchant adapter normalizes a chosen acquirer's terminal/status/refund protocols. Configure an acquirer-certified adapter after onboarding. The venue includes intent persistence, signed-event verification, outbound status recovery and an opt-in local simulator. A vendor's proprietary acquiring API requires its own mapping and sandbox acceptance.
+
+Set BP_ADAPTER_MERCHANT to the unique merchant identifier and BP_ADAPTER_SECRET to a per-venue secret with at least 32 random characters. Use the merchant VPA configured on the venue server, or set BP_ADAPTER_VPAS to a comma-separated allowlist of approved merchant beneficiary addresses. Map each counter to its approved reader identifier in BP_ADAPTER_READERS (a JSON dictionary). The venue returns only the reader map and availability to cashier clients. Configure these settings consistently for the venue service and polling process. Set BP_ADAPTER_URL to the HTTPS origin for the merchant adapter and optionally BP_ADAPTER_CA to a PEM trust root. Run the poller alongside the venue service with restricted access to the database and environment.
+
+~~~sh
+python3 venue/provider.py --db /venue/ledger.sqlite poll
+~~~
+
+The billing UI submits payment_request with tabId, tender and amountPaise. For UPI, printQr=true requests a separate pair of payment-request slips once the provider supplies a verified QR. The default shows the request on screen. The venue suppresses a stale on-screen QR after a tab revision or outstanding balance change. For a current open tab prepared for fully paid checkout, specify finalize=true. The response carries intentId and status. Cashiers see pending transactions until the service matches an approved capture. The reader assignment is taken from the enrolled counter mapping. Each request retains its original owner, till, bill/tab, revision, amount and reader. Only one active request is admitted per tab.
+
+The poller sends PUT /v1/intents/{intentId} with JSON fields intentId, merchant, amountPaise, currency (INR), tender (card or upi), tabId, billId (nullable), readerId. The adapter must durably bind the ID to one operation and return the same remote transaction on an identical repeat. The venue signs method, route, UTC X-Venue-Timestamp and raw body joined by newline bytes with HMAC-SHA256 and sends the lower-case hex digest as X-Venue-Signature. The adapter should verify signature and freshness before contacting the terminal/acquirer. GET on the same path looks up the operation. An authoritative HTTP 404 on lookup permits a retry of the original idempotent PUT. On a lost response or an ambiguous timeout no new intent ID is generated.
+
+Successful PUT/GET responses are signed over the exact UTF-8 JSON body bytes with X-Venue-Signature. The same signed event body can be delivered to POST /api/provider/event. Every reply must have a stable eventId for the same event contents (any changed status requires a new eventId), intentId, merchant, currency, tender, amountPaise, tabId, billId, status and reference. Status is pending, approved, declined or cancelled. Approved must include capturedAt from the merchant system in ISO 8601 format with timezone. Collections use the payment business day across outages. Approved must mean a confirmed merchant payment and must contain the merchant's unique confirmed transaction reference. For fixed-amount UPI, a signed pending reply can include qrPayload, an amount-specific INR upi://pay URI supplied by the provider. The venue checks the approved beneficiary, currency and amount. When tr is present the adapter must map it to the intent identifier. Do not include card numbers, cardholder names, track data, CVV or PIN in the adapter protocol.
+
+Identical event deliveries and repeat status queries reuse the booked financial result. A merchant-verified manual collection using the same tender and provider reference is matched against its amount and tab. A late success after cancellation, incorrectly allocated reference, changed tab or excess amount is sent to the admin reconciliation list. Staff compare exceptions with the merchant settlement evidence before correcting the ledger.
+
+For synthetic qualification, use a disposable database and a TEST- merchant identifier, set BP_ADAPTER_SIMULATOR=test and supply a test-only secret. Initiate a request normally, then deliver an explicit result:
+
+~~~sh
+python3 venue/provider.py --db /tmp/qualification.sqlite simulate INTENT_ID approved --reference TEST-0001
+~~~
+
+The simulator has no network listener or acquiring host connection. Automated tests use a signed fixture and a simulated timeout/status lookup. Physical card-reader qualification and the acquirer's merchant terms remain separate acceptance steps.
+
+Admins reconcile signed-event exceptions in Records using the merchant statement or reader lookup. Record the evidence reference and reason for a verified absence of capture, a provider-confirmed return, or an exact match to an existing booked venue payment. A resolution records the actor, till, time and disposition. It does not initiate a refund, create a receipt, change collections or alter an invoice. Keep all associated cases open until individually investigated. A held request permits a new request after its final case closes. Later inconsistent observations raise a fresh case.

@@ -1,0 +1,170 @@
+:root {
+  font-family: system-ui, sans-serif;
+  color: #192b27;
+  background: #f5f6f3;
+}
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+}
+header {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  background: #163c34;
+  color: white;
+  padding: 0.8rem 4vw;
+}
+header strong {
+  margin-right: auto;
+}
+main {
+  max-width: 78rem;
+  margin: auto;
+  padding: 1.4rem;
+}
+h1,
+h2,
+h3 {
+  line-height: 1.2;
+}
+small {
+  font-size: 0.8em;
+  font-weight: 400;
+}
+label {
+  display: grid;
+  gap: 0.3rem;
+  margin: 0.65rem 0;
+}
+input,
+select,
+button {
+  font: inherit;
+  min-height: 44px;
+  border-radius: 5px;
+  border: 1px solid #91a49b;
+  padding: 0.55rem 0.8rem;
+  background: white;
+  color: inherit;
+}
+button {
+  cursor: pointer;
+  color: #0d493b;
+  font-weight: 600;
+}
+button[aria-pressed="true"],
+form button {
+  background: #155640;
+  color: white;
+}
+button:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+.actions,
+nav,
+.fields {
+  display: flex;
+  gap: 0.65rem;
+  align-items: end;
+  flex-wrap: wrap;
+}
+nav {
+  margin-bottom: 1rem;
+}
+.workspace {
+  display: grid;
+  grid-template-columns: minmax(12rem, 1fr) minmax(18rem, 2fr);
+  gap: 1.2rem;
+}
+article,
+aside,
+main > section,
+.signin {
+  background: white;
+  padding: 1rem;
+  border-radius: 8px;
+}
+.signin {
+  max-width: 26rem;
+  margin: 10vh auto;
+}
+.tablist {
+  display: grid;
+  align-content: start;
+  gap: 0.4rem;
+  margin-top: 1rem;
+}
+.tablist button {
+  text-align: left;
+}
+fieldset {
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+.inline {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+}
+.inline input {
+  min-height: 20px;
+  width: 20px;
+}
+table {
+  border-collapse: collapse;
+  width: 100%;
+}
+td,
+th {
+  text-align: left;
+  border-bottom: 1px solid #d5ded8;
+  padding: 0.65rem 0.25rem;
+}
+td:last-child,
+th:last-child {
+  text-align: right;
+}
+.notice {
+  background: #ffefbd;
+  padding: 0.8rem;
+}
+p[role="alert"] {
+  color: #9b251d;
+}
+.job,
+details {
+  padding: 0.8rem;
+  border: 1px solid #cdd8d1;
+  margin: 0.6rem 0;
+}
+summary {
+  cursor: pointer;
+}
+dl {
+  max-width: 32rem;
+}
+dl div {
+  display: flex;
+  justify-content: space-between;
+  border-bottom: 1px solid #ccd8d1;
+  padding: 0.6rem 0;
+}
+dd {
+  font-weight: bold;
+}
+@media (max-width: 680px) {
+  .workspace {
+    grid-template-columns: 1fr;
+  }
+  header {
+    flex-wrap: wrap;
+  }
+  main {
+    padding: 0.6rem;
+  }
+}

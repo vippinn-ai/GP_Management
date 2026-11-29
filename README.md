@@ -13,6 +13,10 @@ Production-capable web app for a single gaming parlour with:
 - local browser persistence fallback when no backend is configured
 - optional Supabase-backed shared production mode for multi-device usage
 
+## Three-till venue billing
+
+The dedicated LAN cashier application is built with `npm run build:venue` and served by `venue/server.py`. See [service setup](venue/docs/venue-service.md), [cashier printing](scripts/gpos80/bridge/README.md), [cutover and accounts](venue/docs/cutover-and-accounts.md), and [independent acceptance](tests/venue-e2e/README.md).
+
 ## Run
 
 ```bash

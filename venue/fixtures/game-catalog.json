@@ -1,0 +1,15 @@
+{
+  "stations": [
+    {"id":"qa-ps5","name":"PS5 Station","mode":"timed","active":true,"ltpEnabled":true},
+    {"id":"qa-pool","name":"Pool Table","mode":"timed","active":true,"ltpEnabled":true}
+  ],
+  "pricingRules": [
+    {"id":"qa-rate-1","stationId":"qa-ps5","label":"Standard Rate","hourlyRate":120,"startMinute":0,"endMinute":0},
+    {"id":"qa-rate-2","stationId":"qa-pool","label":"Standard Rate","hourlyRate":180,"startMinute":0,"endMinute":0}
+  ],
+  "inventoryItems": [
+    {"id":"qa-juice","name":"Lime juice","category":"Beverages","price":50,"stockQty":9,"lowStockThreshold":2,"unit":"bottle","isReusable":false,"active":true,
+     "saleVariants":[{"id":"pair","name":"Pair of bottles","price":90,"stockUnitsPerSale":2,"active":true}]}
+  ],
+  "sessions":[],"sessionPauseLogs":[],"customerTabs":[]
+}
