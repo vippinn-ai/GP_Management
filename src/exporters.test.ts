@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { pdfSafeText } from "./exporters";
+import { pdfSafeText, receiptBalanceRows } from "./exporters";
 
 describe("pdfSafeText", () => {
   it("uses a Helvetica-safe rupee label for PDF receipt amounts", () => {
@@ -10,5 +10,21 @@ describe("pdfSafeText", () => {
 
   it("does not alter non-currency receipt text", () => {
     expect(pdfSafeText("BILL-20260820-003")).toBe("BILL-20260820-003");
+  });
+});
+
+describe("receipt balance disclosure", () => {
+  it("keeps partial payments and the remaining balance on the same receipt", () => {
+    const rows = receiptBalanceRows({ status: "pending", amountPaid: 400, amountDue: 450 });
+    expect(rows.map(row => row.value)).toEqual(["PART PAID", "₹400.00", "₹450.00"]);
+  });
+
+  it("shows an issued bill with a visible one-paise balance as partially paid", () => {
+    expect(receiptBalanceRows({ status: "issued", amountPaid: 849.99, amountDue: 0.01 })[0].value).toBe("PART PAID");
+  });
+
+  it("identifies a refunded document even when historical amounts remain", () => {
+    expect(receiptBalanceRows({ status: "refunded", amountPaid: 850, amountDue: 0 }))
+      .toEqual([{ label: "Bill status", value: "REFUNDED" }]);
   });
 });

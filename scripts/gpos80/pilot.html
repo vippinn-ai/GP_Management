@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><title>GPOS80 counter qualification</title>
+<style>
+* {box-sizing:border-box} body {font:16px system-ui;margin:1rem;color:#111}
+main {max-width:38rem} label,button {display:block;margin:.7rem 0} select,input,button {font:inherit}
+article {width:72mm;padding:2mm;font:10pt Arial,sans-serif;overflow-wrap:anywhere}
+h2 {font-size:13pt;margin:2mm 0} article p {margin:2mm 0}
+table {width:100%;border-collapse:collapse} td {padding:1mm 0;vertical-align:top} td:last-child {text-align:right;white-space:nowrap}
+img {width:34mm;height:34mm;display:block} article + article {border-top:1px dashed}
+@media print {@page {margin:0} body {margin:0} main {display:none} article + article {break-before:page;border:0}}
+</style><main><h1>GPOS80 printer test</h1><p>Select the local GPOS80 in the Windows print dialog. Use 80 mm roll paper, actual size, no headers or footers, and the driver’s cut-after-each-page option.</p>
+<label>Counter <select id="counter"><option>1</option><option>2</option><option>3</option></select></label>
+<label>Document <select id="kind"><option>Unpaid bill</option><option>Payment receipt</option></select></label>
+<label>Copies <select id="copies"><option>Customer then venue</option><option>Reprint customer</option><option>Reprint venue</option></select></label>
+<button id="print" type="button">Print test</button>
+<p>The test QR should scan as “BP GAME PRINT TEST | PILOT-850 | INR 850.00”. Record the device, driver version, copy order, cuts, clipping and scan result separately for each counter.</p></main>
+<section id="pages"></section><template id="slip"><article><strong class="copy"></strong><h2 class="title"></h2><p class="ref"></p><p>SYNTHETIC TEST · no payment accepted</p><table><tbody class="lines"></tbody></table><p class="balance"></p><img src="pilot-850.png" alt="Synthetic non-payment QR"></article></template>
+<script>
+const byId = id => document.getElementById(id);
+function render() {
+ const receipt = byId('kind').value === 'Payment receipt';
+ const selection = byId('copies').selectedIndex;
+ const roles = selection === 0 ? ['CUSTOMER COPY','VENUE COPY'] : [selection === 1 ? 'CUSTOMER COPY' : 'VENUE COPY'];
+ const pages = byId('pages'); pages.replaceChildren();
+ for (const role of roles) {
+  const slip = byId('slip').content.cloneNode(true);
+  slip.querySelector('.copy').textContent = (selection ? 'REPRINT · ' : '') + role;
+  slip.querySelector('.title').textContent = receipt ? 'PAYMENT RECEIPT · PART PAID' : 'BILL · UNPAID';
+  slip.querySelector('.ref').textContent = 'Counter ' + byId('counter').value + ' · Bill PILOT-850' + (receipt ? ' · Receipt PILOT-400' : '');
+  const rows = receipt ? [['Bill total','₹850.00'],['Cash received','₹400.00']] : [['Gaming session','₹500.00'],['Two servings of vegetable cheese grilled sandwiches','₹400.00'],['Discount','−₹50.00'],['Total','₹850.00'],['Paid','₹0.00']];
+  for (const pair of rows) { const row = slip.querySelector('.lines').insertRow(); for (const value of pair) row.insertCell().textContent=value; }
+  slip.querySelector('.balance').textContent = receipt ? 'Remaining due ₹450.00' : 'Remaining due ₹850.00';
+  if (receipt || role === 'VENUE COPY') slip.querySelector('img').remove();
+  pages.append(slip);
+ }
+}
+document.querySelectorAll('select').forEach(s => s.addEventListener('change',render)); render();
+byId('print').onclick = async () => { try { await Promise.all(Array.from(byId('pages').querySelectorAll('img'), im => im.decode())); window.print(); } catch { alert('Could not load pilot-850.png beside this file.'); } };
+</script></html>

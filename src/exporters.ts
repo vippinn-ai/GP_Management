@@ -108,7 +108,7 @@ export async function downloadReceiptPdf(business: BusinessProfile, bill: Bill, 
   const pageWidth = 226.77;
   const horizontalPadding = 16;
   const contentWidth = pageWidth - horizontalPadding * 2;
-  const estimatedHeight = 320 + receipt.entries.length * 28 + receipt.infoLines.length * 12;
+  const estimatedHeight = 320 + receipt.metaRows.length * 11 + receipt.entries.length * 28 + receipt.infoLines.length * 12;
   const pdf = new jsPDF({ unit: "pt", format: [pageWidth, estimatedHeight] });
   let y = 16;
 
@@ -415,6 +415,7 @@ export function buildReceiptPreviewModel(business: BusinessProfile, bill: Bill, 
       ...(bill.customerName ? [{ label: "Customer", value: bill.customerName }] : []),
       ...(bill.customerPhone ? [{ label: "Phone", value: bill.customerPhone }] : []),
       { label: "Payment", value: bill.paymentMode.toUpperCase() },
+      ...receiptBalanceRows(bill),
       ...(splitPaymentTotals
         ? [
             { label: "Cash Paid", value: currency(splitPaymentTotals.cash) },
@@ -439,6 +440,23 @@ export function buildReceiptPreviewModel(business: BusinessProfile, bill: Bill, 
     previousDueSummary,
     footer: business.receiptFooter
   };
+}
+
+export function receiptBalanceRows(bill: Pick<Bill, "status" | "amountPaid" | "amountDue">) {
+  if (bill.status !== "issued" && bill.status !== "pending") {
+    return [{ label: "Bill status", value: bill.status?.toUpperCase() || "UNAVAILABLE" }];
+  }
+
+  if (![bill.amountPaid, bill.amountDue].every(amount => Number.isFinite(amount) && amount >= 0)) {
+    return [{ label: "Payment status", value: "BALANCE UNAVAILABLE" }];
+  }
+
+  const status = Math.round(bill.amountDue * 100) === 0 ? "PAID" : Math.round(bill.amountPaid * 100) > 0 ? "PART PAID" : "UNPAID";
+  return [
+    { label: "Payment status", value: status },
+    { label: "Amount paid", value: currency(bill.amountPaid) },
+    { label: "Remaining due", value: currency(bill.amountDue) }
+  ];
 }
 
 function getReceiptBrandHeader(business: BusinessProfile) {
