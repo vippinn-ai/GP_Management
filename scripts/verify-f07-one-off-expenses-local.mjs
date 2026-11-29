@@ -32,8 +32,8 @@ export async function verifyOneOffExpenses({admin, operator, observer, actor, se
   const create = (id,key=id,expense=split,who=actor) => make("createExpense",id,key,{expense},who);
   const del = (id,key,revision,who=actor) => make("deleteExpense",id,key,{expected_revision:revision},who);
   const run = (cmd,client=operator) => rpc(client,"commit_one_off_expense",cmd);
-  const old = (key,patch,who=actor,client=operator) => rpc(client,"commit_admin_data_change",{
-    organization_id:org,user_id:who,entity_type:"admin_data",entity_id:"admin_data",mutation_kind:"commitAdminDataChange",mutation_id:key,payload:patch});
+  const old = (key,patch,who=actor,client=operator,baseVersion) => rpc(client,"commit_admin_data_change",{
+    organization_id:org,user_id:who,entity_type:"admin_data",entity_id:"admin_data",mutation_kind:"commitAdminDataChange",mutation_id:key,base_app_state_version:baseVersion,payload:patch});
   const report = async () => (await operator.query("select load_analytics_summary($1,'2025-07-10','2025-07-10','2025-07-09','2025-07-09') as r",[org])).rows[0].r;
   const snap = () => admin.query("select version, md5(data::text) digest from app_state where id='primary'").then(r=>r.rows);
   const beforeSnap = await snap();
@@ -88,6 +88,22 @@ export async function verifyOneOffExpenses({admin, operator, observer, actor, se
   await mustFail(admin.query("update audit_logs set message='changed' where id='audit-power'"),"expense_audit_conflict");
   const legacyRow = {id:"historic",title:"Historic",category:"Repairs",amount:4,spentAt:split.spentAt,createdByUserId:actor};
   await old("historical",{expenses:[legacyRow]});
+  await admin.query("update profiles set role='manager' where id=$1",[secondActor]);
+  const managerLegacy = {...split,id:"manager-legacy",createdByUserId:secondActor};
+  const legacyManager = (key,patch,baseVersion) => old(key,patch,secondActor,observer,baseVersion);
+  await mustFail(legacyManager("manager-legacy-spoof",{expenses:[{...managerLegacy,createdByUserId:actor}]}),"organization_access_denied");
+  await mustFail(legacyManager("manager-legacy-edit-peer",{expenses:[{...managerLegacy,id:legacyRow.id}]}),"organization_access_denied");
+  await mustFail(legacyManager("manager-legacy-remove",{expenseIdsToDelete:[legacyRow.id]}),"organization_access_denied");
+  const managerVersion = (await snap())[0].version;
+  await legacyManager("manager-legacy-create",{expenses:[managerLegacy]},managerVersion);
+  await mustFail(legacyManager("manager-legacy-create",{expenses:[managerLegacy]},managerVersion),"version_conflict");
+  await mustFail(legacyManager("manager-legacy-edit-own",{expenses:[{...managerLegacy,title:"Another title"}]}),"organization_access_denied");
+  await admin.query("update profiles set active=false where id=$1",[secondActor]);
+  await admin.query("update organization_members set active=true where organization_id=$1 and user_id=$2",[org,secondActor]);
+  await mustFail(legacyManager("inactive-profile",{expenses:[{...managerLegacy,id:"inactive"}]}),"organization_access_denied");
+  await mustFail(run(create("inactive","inactive",split,secondActor),observer),"organization_access_denied");
+  await admin.query("update profiles set role='admin', active=true where id=$1",[secondActor]);
+  await old("manager-legacy-cleanup",{expenseIdsToDelete:[managerLegacy.id]});
   const oldRevision = (await admin.query("select updated_at::text rev from expenses where id='historic'")).rows[0].rev;
   await observer.query("begin");
   await old("legacy-first",{expenses:[{...legacyRow,title:"Revised"}]},secondActor,observer);

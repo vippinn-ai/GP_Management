@@ -31,13 +31,21 @@ begin
   if edited = '[]'::jsonb and removed = '[]'::jsonb then return; end if;
   actor_role := public.current_user_org_role(org);
   if claimed_actor is distinct from auth.uid()::text or auth.uid() is null or actor_role is null
-      or actor_role not in ('admin', 'manager') or (removed <> '[]'::jsonb and actor_role <> 'admin') then
+      or actor_role not in ('admin', 'manager') or (removed <> '[]'::jsonb and actor_role <> 'admin')
+      or not exists (select 1 from public.profiles where id = auth.uid() and active) then
     perform public.raise_operational_rpc_error('organization_access_denied', 'Your role cannot make this expense change.', '{}'::jsonb);
+  end if;
+  if actor_role = 'manager' and exists (select 1 from jsonb_array_elements(edited) item
+      where item->>'createdByUserId' is distinct from claimed_actor) then
+    perform public.raise_operational_rpc_error('organization_access_denied', 'Expense creation must identify the signed-in operator.', '{}'::jsonb);
   end if;
   for expense_id in select value->>'id' from jsonb_array_elements(edited) where value ? 'id'
     union select value from jsonb_array_elements_text(removed) order by 1
   loop
     perform pg_advisory_xact_lock(hashtextextended(org || chr(31) || expense_id, 7));
+    if actor_role = 'manager' and exists (select 1 from public.expenses where organization_id = org and id = expense_id) then
+      perform public.raise_operational_rpc_error('organization_access_denied', 'Managers can create a new expense only.', '{}'::jsonb);
+    end if;
     if exists (select 1 from public.operational_mutations where organization_id = org and entity_type = 'expense'
         and entity_id = expense_id and status = 'committed') then
       perform public.raise_operational_rpc_error('expense_changed', 'Refresh and use the current expense screen.', '{}'::jsonb);
