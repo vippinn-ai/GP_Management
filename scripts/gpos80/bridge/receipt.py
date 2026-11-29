@@ -106,9 +106,12 @@ def receipt(job):
         add("Revision", doc["revision"])
     divider()
     if kind not in ("payment_receipt", "refund_receipt", "sale_adjustment", "payment_request"):
+        columns("Item", "Amount", "emphasis")
+        divider()
         for line in doc["lines"]:
-            add(line["description"])
-            columns(f'{line["quantity"]} x {amount(line["unit_paise"])}', amount(line["total_paise"]))
+            columns(line["description"], amount(line["total_paise"]), "item")
+            add(f'{line["quantity"]} x {amount(line["unit_paise"])}', style="item")
+        divider()
     if fiscal:
         for line in fiscal["lines"]:
             add(line["description"], line["classification"])
@@ -129,6 +132,7 @@ def receipt(job):
         ):
             if field in doc:
                 columns(label, amount(doc[field]))
+        divider()
         columns("TOTAL", amount(doc["total_paise"]), "emphasis")
     if kind == "payment_request":
         columns("Requested payment", amount(doc["request_paise"]), "emphasis")

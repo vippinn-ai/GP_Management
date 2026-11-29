@@ -128,9 +128,11 @@ function receiptArticles(business: BusinessProfile, bill: Bill, allBills?: Bill[
     <div>${safe(status?.value ?? "")}</div>
     <div class="meta">${receipt.metaRows.filter(r => !balances.some(b => b.label === r.label)).map(r =>
       `<div>${safe(r.label === "Bill No" ? "Bill" : r.label === "Issued At" ? "Issued" : r.label)}: ${safe(r.value)}</div>`).join("")}</div>
-    <hr>${receipt.entries.map(e => `<div>${safe(e.title)}</div>${row(e.detail.replace(" × ", " x "), e.amount)}`).join("")}
+    <table class="receipt-items"><thead><tr><th scope="col">Item</th><th scope="col">Amount</th></tr></thead>
+      <tbody>${receipt.entries.map(e => `<tr><td>${safe(e.title)}<div class="item-detail">${safe(e.detail.replace(" × ", " x "))}</div></td><td>${safe(e.amount)}</td></tr>`).join("")}</tbody>
+    </table>
     ${row("Subtotal", receipt.subtotal)}${row("Discount", receipt.discount)}
-    ${receipt.roundOff ? row("Round off", receipt.roundOff) : ""}${row("TOTAL", receipt.total)}
+    ${receipt.roundOff ? row("Round off", receipt.roundOff) : ""}<div class="receipt-total">${row("TOTAL", receipt.total)}</div>
     ${balances.filter(r => r.label === "Amount paid" || r.label === "Remaining due").map(r =>
       row(r.label === "Amount paid" ? "Paid" : "Balance due", r.value)).join("")}
     ${extra ? `<hr>${row("Previous dues paid",extra.total)}${row("Bills",extra.billNumbers)}${row("Cash / UPI",extra.cash+" / "+extra.upi)}` : ""}
@@ -153,6 +155,13 @@ function wrapReceiptSheets(billNumber: string, copies: string): string {
     .receipt-info {margin-top:2.5mm;font-size:11px;line-height:1.45;white-space:pre-line}
     .meta {margin-top:1em}
     hr {border:0;border-top:1px dashed black;margin:.45em 0}
+    .receipt-items {width:100%;border-collapse:collapse;margin:.55em 0 .4em;border-block:1px solid black}
+    .receipt-items th,.receipt-items td {text-align:left;vertical-align:top;padding:.28em 0}
+    .receipt-items th {border-bottom:1px dashed black}
+    .receipt-items :is(th,td):first-child {padding-right:1ch;overflow-wrap:anywhere}
+    .receipt-items :is(th,td):last-child {width:1%;min-width:10ch;text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+    .item-detail {font-size:11px}
+    .receipt-total {border-top:1px dashed black;margin-top:.25em;padding-top:.25em;font-weight:bold}
     .amount {display:grid;grid-template-columns:minmax(0,1fr) auto;gap:1ch}
     .amount span:last-child {text-align:right}
     .receipt-shell+.receipt-shell {margin-top:1em;break-before:page}

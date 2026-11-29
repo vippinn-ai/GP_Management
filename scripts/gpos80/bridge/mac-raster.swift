@@ -62,7 +62,8 @@ func drawRow(_ row: Row) throws {
     let layout = CTTypesetterCreateWithAttributedString(value)
     let amount = row.right.map { CTLineCreateWithAttributedString(styled($0, bold: bold)) }
     let amountWidth = amount.map { CTLineGetTypographicBounds($0, nil, nil, nil) } ?? 0
-    let lineLimit = Double(width - 16) - (amount == nil ? 0 : amountWidth + 12)
+    let reserved = max(row.style == "item" ? Double(width) * 0.35 : 0, amount == nil ? 0 : amountWidth + 12)
+    let lineLimit = Double(width - 16) - reserved
     guard lineLimit > 20 else { throw RenderError.emptyText }
     var offset = 0
     while offset < value.length {

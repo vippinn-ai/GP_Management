@@ -103,10 +103,10 @@ class WorkerTests(unittest.TestCase):
         ])
         self.assertEqual(receipt(job("venue"))["rows"][1:7], rows[1:7])
         self.assertTrue(any(row["text"] == "Payment: CASH" for row in rows))
-        self.assertIn({"text": "2 x Rs 425.00", "right": "Rs 850.00", "style": "normal"}, rows)
+        self.assertIn({"text": "Guest item", "right": "Rs 850.00", "style": "item"}, rows)
         self.assertEqual(
-            [r["text"] for r in rows if "right" in r][:5],
-            ["2 x Rs 425.00", "Subtotal", "Discount", "Round off", "TOTAL"],
+            [r["text"] for r in rows if "right" in r][:6],
+            ["Item", "Guest item", "Subtotal", "Discount", "Round off", "TOTAL"],
         )
         self.assertEqual(rows[-1]["style"], "divider")
         self.assertEqual(page["footer"], "Thank you for visiting.")

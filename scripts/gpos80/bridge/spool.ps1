@@ -44,6 +44,7 @@ $doc.add_PrintPage({
         $lines = 0
         $rightWidth = if ($null -ne $item.right) { [Math]::Ceiling($g.MeasureString([string]$item.right,$useFont).Width) } else { 0 }
         $leftWidth = if ($rightWidth) { $width - $rightWidth - 4 } else { $width }
+        if ($item.style -eq "item") { $leftWidth = [Math]::Min($leftWidth,$width * 0.65) }
         if ($leftWidth -lt 10) { throw "Amount exceeds receipt width" }
         $format.Alignment = if ($item.style -in @("brand","contact","heading")) { [Drawing.StringAlignment]::Center } else { [Drawing.StringAlignment]::Near }
         $space = [Drawing.SizeF]::new($leftWidth,[Math]::Max(0,$height-$y))
