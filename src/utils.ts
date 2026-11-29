@@ -1049,7 +1049,8 @@ export function allocatePaymentRevenueToBill(bill: Bill, paymentAmount: number, 
     return { sessionRevenue: 0, itemRevenue: 0, totalDiscounts: 0 };
   }
   const ratio = paymentAmount / bill.total;
-  const snapshot = validatedSectionPricing(bill);
+  const lineNets = new Map<string, number>();
+  const snapshot = validatedSectionPricing(bill, lineNets);
   if (snapshot) {
     // Session/consumables are line types, distinct from the cashier's Food,
     // Bar, Gaming and Other sections. A section can contain both types.
@@ -1060,7 +1061,7 @@ export function allocatePaymentRevenueToBill(bill: Bill, paymentAmount: number, 
       const weights = bySection.get(item.section) ?? [0, 0, 0];
       const bucket = line.type === "session_charge" || line.type === "combo_package" ? 0 :
         line.type === "inventory_item" ? 1 : 2;
-      weights[bucket] += line.total;
+      weights[bucket] += lineNets.get(item.lineId)!;
       bySection.set(item.section, weights);
     }
     const buckets = [0, 0, 0];

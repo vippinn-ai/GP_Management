@@ -1,3 +1,5 @@
+import { allocatePaymentRevenueToBill } from "../utils";
+import { sectionCheckout } from "../sectionPricing";
 import { describe, expect, it, vi } from "vitest";
 import {
   buildBillRegisterCursorFilter,
@@ -483,4 +485,24 @@ it("keeps normalized metered prices and restores the saved cross-section paise s
     quantity:1,unitPrice:10.01,subtotal:10.01,total:10.01,discountAmount:0}))});
   expect(mapped.lines.map(x=>x.unitPrice)).toEqual([10.01,10.01]);
   expect(mapped.sectionPricing?.sections).toEqual(snapshot.sections);
+});
+
+it.each([false, true])("reports fractional metered lines after normalized values round to zero (with food: %s)", includeFood => {
+  const draft = ["a", "b"].map(id => ({
+    id, type: "session_charge" as const, description: id, quantity: 1, unitPrice: .004, receiptSection: "Gaming" as const
+  }));
+  const source = includeFood ? [...draft, {
+    id:"drink", type:"inventory_item" as const, description:"Drink", quantity:1, unitPrice:.01, receiptSection:"Food" as const
+  }] : draft;
+  const preview = sectionCheckout(source, {}, undefined, false, []);
+  const total = includeFood ? .02 : .01;
+  const row = { ...createBillRow(), subtotal:total, total, amount_due:total,
+    raw_data:{sectionPricing:preview.sectionPricing,lines:preview.processedLines} };
+  const lines = preview.processedLines.map(line=>line.type === "session_charge" ?
+    {...line,unitPrice:0,subtotal:0,total:0} : line);
+  const normalized = mapNormalizedBill(row, {lines});
+  expect(normalized.sectionPricing).toBeDefined();
+  expect(allocatePaymentRevenueToBill(normalized,total)).toEqual({
+    sessionRevenue:.01, itemRevenue:includeFood ? .01 : 0, totalDiscounts:0
+  });
 });

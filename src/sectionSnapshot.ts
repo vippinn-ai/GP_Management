@@ -16,9 +16,9 @@ type Authority = Pick<
 // The normalized mapper reconstructs rounded monetary columns, while the immutable
 // original rows supply the line fractions necessary to validate section allocations.
 const snapshotSources = new WeakMap<SectionPricing, unknown>();
-export function validatedSectionPricing(bill: Bill): SectionPricing | undefined {
+export function validatedSectionPricing(bill: Bill, lineNets?: Map<string, number>): SectionPricing | undefined {
   if (!bill.sectionPricing) return;
-  return readSectionSnapshot(bill.sectionPricing, bill, snapshotSources.get(bill.sectionPricing));
+  return readSectionSnapshot(bill.sectionPricing, bill, snapshotSources.get(bill.sectionPricing), lineNets);
 }
 
 const names = new Set<string>(receiptSections);
@@ -45,7 +45,8 @@ function readDiscount(v: unknown): DraftDiscountInput | undefined {
 export function readSectionSnapshot(
   value: unknown,
   bill: Authority,
-  originalRows?: unknown
+  originalRows?: unknown,
+  lineNets?: Map<string, number>
 ): SectionPricing | undefined {
   if (
     !record(value) ||
@@ -140,6 +141,11 @@ export function readSectionSnapshot(
   for (const calculated of replayed.sections) {
     const row = reported.get(calculated.section);
     if (!row || !Object.entries(calculated).every(([field, amount]) => row[field] === amount)) return;
+  }
+  // Reporting needs the very same pre-header nets that produced the section.
+  // Individually rounded normalized amounts can all be zero for a one-paisa group.
+  if (lineNets) {
+    for (const line of replay.processedLines) lineNets.set(line.id, line.total);
   }
   if (originalRows !== undefined) snapshotSources.set(replayed, originalRows);
   return replayed;
