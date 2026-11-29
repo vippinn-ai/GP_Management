@@ -243,6 +243,25 @@ describe("operational RPC client", () => {
     });
   });
 
+  it.each([
+    ["2026-11-29T10:00:00.000001Z", "2026-11-29T10:00:00.000001Z"],
+    ["2026-11-29T10:00:00.000002Z", undefined]
+  ])("only acknowledges the initial session revision (%s)", async (updatedAt, expected) => {
+    const query = {
+      select: vi.fn().mockReturnThis(), eq: vi.fn().mockReturnThis(),
+      maybeSingle: vi.fn().mockResolvedValue({ data: {
+        created_at: "2026-11-29T10:00:00.000001Z", updated_at: updatedAt
+      } })
+    };
+    const mutation = createMutation({ kind: "startSession", entityType: "session", entityId: "session-1" });
+    const client = { from: vi.fn(() => query), rpc: vi.fn().mockResolvedValue({ data: {
+      event_id: "event-1", mutation_id: mutation.id, organization_id: "org-primary", entity_id: mutation.entityId
+    } }) };
+    const receipt = await invokeOperationalMutationRpc(mutation, { organizationId: "org-primary", client: client as never });
+    expect(receipt.startedSessionRevision).toBe(expected);
+    expect(query.eq.mock.calls).toEqual([["organization_id", "org-primary"], ["id", "session-1"]]);
+  });
+
   it("throws a stable operational RPC error when Supabase rejects the call", async () => {
     const rpc = vi.fn().mockResolvedValue({
       data: null,

@@ -295,6 +295,21 @@ export async function invokeOperationalMutationRpc(
     organizationId,
     rpcName
   });
+  if (mutation.kind === "startSession" && mapped.eventId && mapped.entityId === mutation.entityId &&
+      mapped.organizationId === organizationId && mapped.mutationId === mutation.id) {
+    // A replay can arrive after a peer edits the session. Never attach that later
+    // revision to the original start payload.
+    try {
+      const { data, error } = await withOperationalRpcTimeout(client.from("sessions")
+        .select("created_at,updated_at").eq("organization_id", organizationId)
+        .eq("id", mutation.entityId).maybeSingle(), "reading the started session revision");
+      if (!error && data?.created_at && data.created_at === data.updated_at) {
+        mapped.startedSessionRevision = data.updated_at;
+      }
+    } catch {
+      // Start already committed. A failed read leaves the normal refresh guard in place.
+    }
+  }
   if (mutation.kind === "applyCustomerTabCombo" && mutation.confirmTabCombo) {
     mapped.tabComboCommit = readTabComboReceipt(mutation, organizationId, toRecord(result.data), mapped.changedRows ?? {});
   }

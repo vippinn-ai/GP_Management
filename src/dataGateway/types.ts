@@ -20,6 +20,7 @@ import type {
 } from "../types";
 
 export interface OperationalRpcCommitResult {
+  startedSessionRevision?: string;
   confirmedTemplate?: ExpenseTemplate;
   currentTemplate?: ExpenseTemplate | null;
   tabComboCommit?: { before: string; after: string; requiresCoherentRead?: boolean; applied: ApplyCustomerTabComboPayload };

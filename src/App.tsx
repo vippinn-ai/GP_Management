@@ -2574,6 +2574,13 @@ export default function App() {
             } else if (mutation.optimistic === false || shouldReapplyAcknowledgedOperationalMutation(mutation.kind)) {
               reconciledData = applyOperationalMutation(reconciledData, mutation, { skipValidation: true });
             }
+            if (result.startedSessionRevision) {
+              const revision = result.startedSessionRevision;
+              reconciledData = { ...reconciledData, sessions: reconciledData.sessions.map(session =>
+                session.id === mutation.entityId && !session.remoteRevision
+                  ? { ...session, remoteRevision: revision }
+                  : session) };
+            }
             if (result.appStateVersion) {
               remoteVersionRef.current = result.appStateVersion;
               setRemoteVersion(result.appStateVersion);
