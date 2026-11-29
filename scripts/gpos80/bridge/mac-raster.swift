@@ -1,12 +1,11 @@
 // Build once at provisioning. This process renders bytes only; the worker owns USB dispatch.
 import CoreGraphics
-import ImageIO
 import CoreText
 import Foundation
 
-struct Row: Decodable { let text: String; let style: String }
-struct Paper: Decodable { let rows: [Row]; let qr: [String] }
-enum RenderError: Error { case arguments, logo, graphics, invalidQR, emptyText }
+struct Row: Decodable { let text: String; let style: String; let right: String? }
+struct Paper: Decodable { let rows: [Row]; let qr: [String]; let footer: String? }
+enum RenderError: Error { case arguments, graphics, invalidQR, emptyText }
 
 let width = 576
 let strideBytes = width / 8
@@ -37,40 +36,49 @@ func band(_ height: Int, draw: (CGContext) throws -> Void) throws {
     output.write(payload)
 }
 
-func drawLogo(_ file: URL) throws {
-    guard let imageSource = CGImageSourceCreateWithURL(file as CFURL, nil),
-          let logo = CGImageSourceCreateImageAtIndex(imageSource, 0, nil) else { throw RenderError.logo }
-    let w = 272 // Published web receipt uses a 34mm logo on a dark panel.
-    let h = Int((Double(w) * Double(logo.height) / Double(logo.width)).rounded())
-    guard h > 0, h < 600 else { throw RenderError.logo }
-    try band(h + 40) { ctx in
-        let rect = CGRect(x: (width - w) / 2 - 24, y: 4, width: w + 48, height: h + 32)
-        ctx.setFillColor(gray: 0, alpha: 1)
-        ctx.addPath(CGPath(roundedRect: rect, cornerWidth: 34, cornerHeight: 34, transform: nil))
-        ctx.fillPath()
-        ctx.interpolationQuality = .high
-        ctx.draw(logo, in: CGRect(x: (width - w) / 2, y: 20, width: w, height: h))
-    }
+func styled(_ text: String, bold: Bool) -> NSAttributedString {
+    let font = CTFontCreateWithName((bold ? "Menlo-Bold" : "Menlo-Regular") as CFString, 20, nil)
+    return NSAttributedString(string: text, attributes: [
+        NSAttributedString.Key(kCTFontAttributeName as String): font,
+        NSAttributedString.Key(kCTForegroundColorAttributeName as String): CGColor(gray: 0, alpha: 1)
+    ])
 }
 
-func drawText(_ text: String, style: String) throws {
-    guard !text.isEmpty else { return }
-    let heading = style == "heading" || style == "brand"
-    let size: CGFloat = style == "brand" ? 29 : (heading ? 24 : 21)
-    let font = CTFontCreateWithName((style == "normal" ? "Helvetica" : "Helvetica-Bold") as CFString, size, nil)
-    let value = NSAttributedString(string: text, attributes: [NSAttributedString.Key(kCTFontAttributeName as String): font, NSAttributedString.Key(kCTForegroundColorAttributeName as String): CGColor(gray: 0, alpha: 1)])
+func drawRow(_ row: Row) throws {
+    if row.style == "divider" {
+        try band(12) { ctx in
+            ctx.setFillColor(gray: 0, alpha: 1)
+            for x in stride(from: 8, to: width - 8, by: 12) {
+                ctx.fill(CGRect(x: x, y: 5, width: 8, height: 2))
+            }
+        }
+        return
+    }
+    if row.style == "space" { try band(12) { _ in }; return }
+    guard !row.text.isEmpty else { return }
+    let bold = row.style == "heading" || row.style == "emphasis"
+    let value = styled(row.text, bold: bold)
     let layout = CTTypesetterCreateWithAttributedString(value)
+    let amount = row.right.map { CTLineCreateWithAttributedString(styled($0, bold: bold)) }
+    let amountWidth = amount.map { CTLineGetTypographicBounds($0, nil, nil, nil) } ?? 0
+    let lineLimit = Double(width - 16) - (amount == nil ? 0 : amountWidth + 12)
+    guard lineLimit > 20 else { throw RenderError.emptyText }
     var offset = 0
     while offset < value.length {
-        let count = CTTypesetterSuggestLineBreak(layout, offset, Double(width - 16))
+        let count = CTTypesetterSuggestLineBreak(layout, offset, lineLimit)
         guard count > 0 else { throw RenderError.emptyText }
         let line = CTTypesetterCreateLine(layout, CFRange(location: offset, length: count))
         var ascent: CGFloat = 0, descent: CGFloat = 0, leading: CGFloat = 0
         let lineWidth = CTLineGetTypographicBounds(line, &ascent, &descent, &leading)
-        let height = Int(ceil(ascent + descent + max(leading, 0))) + 5
+        let height = Int(ceil(ascent + descent + max(leading, 0))) + 3
         try band(height) { ctx in
-            ctx.textPosition = CGPoint(x: heading ? max(8, (Double(width) - lineWidth) / 2) : 8, y: ceil(descent) + 2)
+            let y = ceil(descent) + 1
+            ctx.textPosition = CGPoint(x: row.style == "heading" ? max(8, (Double(width) - lineWidth) / 2) : 8, y: y)
             CTLineDraw(line, ctx)
+            if offset == 0, let right = amount {
+                ctx.textPosition = CGPoint(x: Double(width - 8) - amountWidth, y: y)
+                CTLineDraw(right, ctx)
+            }
         }
         offset += count
     }
@@ -96,13 +104,11 @@ func drawQR(_ rows: [String]) throws {
 }
 
 do {
-    guard CommandLine.arguments.count == 2 else { throw RenderError.arguments }
+    guard CommandLine.arguments.count == 1 else { throw RenderError.arguments }
     let paper = try JSONDecoder().decode(Paper.self, from: FileHandle.standardInput.readDataToEndOfFile())
-    try drawLogo(URL(fileURLWithPath: CommandLine.arguments[1]))
-    try drawText("BREAK PERFECT", style: "brand")
-    try drawText("Gaming Lounge", style: "heading")
-    for row in paper.rows { try drawText(row.text, style: row.style) }
+    for row in paper.rows { try drawRow(row) }
     try drawQR(paper.qr)
+    if let footer = paper.footer { try drawRow(Row(text: footer, style: "normal", right: nil)) }
 } catch {
     FileHandle.standardError.write(Data("Receipt rendering failed: \(error)\n".utf8))
     exit(1)

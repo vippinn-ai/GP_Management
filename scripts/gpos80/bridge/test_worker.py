@@ -8,6 +8,10 @@ from receipt import receipt
 from worker import Venue, drain_one, journal
 
 
+def visible_text(row):
+    return row["text"] + ("  " + row["right"] if "right" in row else "")
+
+
 def job(copy="customer", kind="bill", **fields):
     doc = dict(
         id="D85",
@@ -87,13 +91,42 @@ class WorkerTests(unittest.TestCase):
         self.assertEqual(len(pages), 1)
         self.assertEqual(len(venue.outcomes), 2)
 
+    def test_sample_header_item_totals_and_footer(self):
+        page = receipt(job(subtotal_paise=85000, discount_paise=0, round_off_paise=0))
+        rows = page["rows"]
+        self.assertEqual(rows[0], {"text": "CUSTOMER COPY", "style": "heading"})
+        self.assertEqual(rows[1], {"text": "BREAK PERFECT Gaming Lounge", "style": "normal"})
+        self.assertTrue(any(row["text"] == "Payment: CASH" for row in rows))
+        self.assertIn({"text": "2 x Rs 425.00", "right": "Rs 850.00", "style": "normal"}, rows)
+        self.assertEqual(
+            [r["text"] for r in rows if "right" in r][:5],
+            ["2 x Rs 425.00", "Subtotal", "Discount", "Round off", "TOTAL"],
+        )
+        self.assertEqual(rows[-1]["style"], "divider")
+        self.assertEqual(page["footer"], "Thank you for visiting.")
+
+    def test_settlement_copy_keeps_original_bill_time(self):
+        page = receipt(
+            job(
+                "venue",
+                "paid_bill",
+                settlement_of="original-bill",
+                invoice_issued_at="2026-11-28T12:00:00Z",
+                issued_document_id="doc-original",
+            )
+        )
+        texts = [r["text"] for r in page["rows"]]
+        self.assertIn("Issued: 28 Nov 2026, 05:30 PM IST", texts)
+        self.assertIn("Settled: 29 Nov 2026, 05:30 PM IST", texts)
+        self.assertIn("Issued document: doc-original", texts)
+
     def test_archived_amount_is_retained_and_obsolete_qr_suppressed(self):
         j = job(qr_payload="upi://pay?pa=mock%40upi&am=450.00&cu=INR")
         j["qr_obsolete"] = True
         page = receipt(j)
         self.assertEqual(page["qr"], [])
-        self.assertIn("Balance due  INR 450.00", [r["text"] for r in page["rows"]])
-        self.assertTrue(any("expired" in r["text"] for r in page["rows"]))
+        self.assertIn("Balance due  Rs 450.00", [visible_text(r) for r in page["rows"]])
+        self.assertTrue(any("expired" in visible_text(r) for r in page["rows"]))
 
     def test_both_invoice_copies_render_retained_fictional_profile(self):
         fiscal = {
@@ -116,7 +149,7 @@ class WorkerTests(unittest.TestCase):
         }
         for copy in ("customer", "venue"):
             rows = [
-                r["text"]
+                visible_text(r)
                 for r in receipt(
                     job(copy, "paid_bill", fiscal=fiscal, total_paise=10500, due_paise=0, paid_paise=10500)
                 )["rows"]
@@ -124,56 +157,57 @@ class WorkerTests(unittest.TestCase):
             for expected in (
                 "Test invoice",
                 "Fictional business",
-                "Registration  TEST-ONLY",
+                "Registration: TEST-ONLY",
                 "Test Lane",
-                "Tax profile  test-1",
-                "Snack  TEST5",
-                "Taxable  INR 100.00",
-                "Sample tax (5%)  INR 5.00",
-                "Total tax  INR 5.00",
-                "Total inclusive of tax  INR 105.00",
+                "Tax profile: test-1",
+                "Snack: TEST5",
+                "Taxable  Rs 100.00",
+                "Sample tax (5%)  Rs 5.00",
+                "Total tax  Rs 5.00",
+                "Total inclusive of tax  Rs 105.00",
             ):
                 self.assertIn(expected, rows)
 
     def test_render_payment_balance_and_marked_reprint(self):
         j = job("venue", "payment_receipt")
         j["reprint"] = True
-        rows = [r["text"] for r in receipt(j)["rows"]]
+        rows = [visible_text(r) for r in receipt(j)["rows"]]
         self.assertIn("REPRINT", rows)
-        self.assertIn("Received now  INR 400.00", rows)
-        self.assertIn("Balance due  INR 450.00", rows)
+        self.assertIn("Received now  Rs 400.00", rows)
+        self.assertIn("Balance due  Rs 450.00", rows)
         self.assertNotIn("Guest item", rows)
         self.assertIn("PART PAID", rows)
 
     def test_adjustment_and_group_allocations_use_canonical_fields(self):
         card = receipt(job(kind="sale_adjustment", reference="Overcharge"))
-        lines = [r["text"] for r in card["rows"]]
-        self.assertIn("Sale credit  INR 400.00", lines)
-        self.assertIn("Reason  Overcharge", lines)
+        lines = [visible_text(r) for r in card["rows"]]
+        self.assertIn("Sale credit  Rs 400.00", lines)
+        self.assertIn("Reason: Overcharge", lines)
         self.assertFalse(any("Received now" in s for s in lines))
         alloc = [
             {"tabId": "t1", "billNumber": "B1", "amountPaise": 15000},
             {"tabId": "t2", "billNumber": "B2", "amountPaise": 25000},
         ]
-        lines = [r["text"] for r in receipt(job(kind="payment_receipt", allocations=alloc))["rows"]]
-        self.assertIn("Applied to B1  INR 150.00", lines)
-        self.assertIn("Applied to B2  INR 250.00", lines)
-        self.assertFalse(any(s == "Bill  B85" for s in lines))
+        lines = [visible_text(r) for r in receipt(job(kind="payment_receipt", allocations=alloc))["rows"]]
+        self.assertIn("Applied to B1  Rs 150.00", lines)
+        self.assertIn("Applied to B2  Rs 250.00", lines)
+        self.assertFalse(any(s == "Bill: B85" for s in lines))
 
     def test_provider_request_has_its_own_amount_and_current_sale_keeps_bill_number(self):
         slip = receipt(job(kind="payment_request", request_paise=20000, intent_id="I100", lines=[]))
-        self.assertIn("Requested payment  INR 200.00", [r["text"] for r in slip["rows"]])
+        self.assertIn("Requested payment  Rs 200.00", [visible_text(r) for r in slip["rows"]])
         one = {"tabId": "t-old", "billNumber": "B-old", "amountPaise": 350}
         parts = [
             {"tender": "card", "amount_paise": 70000, "reference": "terminal-1"},
             {"tender": "cash", "amount_paise": 15700, "reference": ""},
         ]
         rows = [
-            r["text"] for r in receipt(job(kind="paid_bill", allocations=[one, one], tenders=parts))["rows"]
+            visible_text(r)
+            for r in receipt(job(kind="paid_bill", allocations=[one, one], tenders=parts))["rows"]
         ]
-        self.assertIn("Bill  B85", rows)
-        self.assertIn("CARD  INR 700.00", rows)
-        self.assertIn("CASH  INR 157.00", rows)
+        self.assertIn("Bill: B85", rows)
+        self.assertIn("CARD  Rs 700.00", rows)
+        self.assertIn("CASH  Rs 157.00", rows)
 
     def test_local_qr_only_on_customer_balance(self):
         try:

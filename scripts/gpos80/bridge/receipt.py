@@ -1,11 +1,9 @@
 """Format a canonical venue-service snapshot for a single GPOS80 copy."""
 
 import re
-from pathlib import Path
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
-BRAND_LOGO = Path(__file__).resolve().parents[3] / "Branding" / "Logo.png"
 
 IST = timezone(timedelta(hours=5, minutes=30))
 
@@ -28,7 +26,14 @@ def text(value):
 def amount(paise):
     if type(paise) is not int:
         raise ValueError("Invalid monetary value in document")
-    return f"INR {Decimal(paise) / 100:,.2f}"
+    return f"Rs {Decimal(paise) / 100:,.2f}"
+
+
+def local_time(stamp):
+    issued = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+    if issued.utcoffset() is None:
+        raise ValueError("Document must record an offset-aware time")
+    return issued.astimezone(IST).strftime("%d %b %Y, %I:%M %p IST")
 
 
 def receipt(job):
@@ -41,13 +46,25 @@ def receipt(job):
     rows = []
 
     def add(label, value=None, style="normal"):
-        rows.append({"text": text(label if value is None else f"{label}  {value}"), "style": style})
+        rows.append({"text": text(label if value is None else f"{label}: {value}"), "style": style})
 
+    def columns(label, right, style="normal"):
+        rows.append({"text": text(label), "right": text(right), "style": style})
+
+    def divider():
+        rows.append({"text": "", "style": "divider"})
+
+    add(copy.upper() + " COPY", style="heading")
     if job["reprint"]:
         add("REPRINT", style="heading")
-    add(copy.upper() + " COPY", style="heading")
+    add("BREAK PERFECT Gaming Lounge")
+    add("H2/17, 1st Floor, Rohini, Sec-11")
+    add("Delhi 110085 (above Crispy Bites)")
+    add("+91 7011287542 / +91 9354898048")
+    rows.append({"text": "", "style": "space"})
     fiscal = doc.get("fiscal") if kind in ("bill", "paid_bill") else None
-    add(fiscal["heading"] if fiscal else TITLES[kind], style="heading")
+    if fiscal or kind != "bill":
+        add(fiscal["heading"] if fiscal else TITLES[kind], style="emphasis")
     if fiscal:
         add(fiscal["legal_name"])
         add(fiscal["address"])
@@ -55,11 +72,19 @@ def receipt(job):
         add("Tax profile", fiscal["profile_revision"])
     if doc.get("bill_number") and (kind != "payment_receipt" or len(doc.get("allocations", [])) <= 1):
         add("Bill", doc["bill_number"])
-    add("Document", doc["id"])
-    issued = datetime.fromisoformat(doc["created_at"].replace("Z", "+00:00"))
-    if issued.utcoffset() is None:
-        raise ValueError("Document must record an offset-aware issue time")
-    add("Issued", issued.astimezone(IST).strftime("%d %b %Y %H:%M:%S IST"))
+    add("Issued", local_time(doc.get("invoice_issued_at", doc["created_at"])))
+    if doc.get("settlement_of"):
+        add("Settled", local_time(doc["created_at"]))
+        if copy == "venue" and doc.get("issued_document_id"):
+            add("Issued document", doc["issued_document_id"])
+    if doc.get("customer"):
+        add("Customer", doc["customer"])
+    tender = doc.get("tender") or " + ".join(dict.fromkeys(p["tender"] for p in doc.get("tenders", [])))
+    payment = (
+        tender.upper() if tender else ("DEFERRED" if kind == "bill" and doc["paid_paise"] == 0 else "")
+    )
+    if payment:
+        add("Payment", payment)
     if copy == "venue":
         if doc.get("actor"):
             add("Operator", doc["actor"])
@@ -69,49 +94,53 @@ def receipt(job):
             add("Tab owner", doc["owner"])
     if job["reprint"]:
         add("Reprinted", datetime.now(IST).strftime("%d %b %Y %H:%M:%S IST"))
-    if doc.get("customer"):
-        add("Customer", doc["customer"])
     if kind == "running_check":
         add("Revision", doc["revision"])
+    divider()
     if kind not in ("payment_receipt", "refund_receipt", "sale_adjustment", "payment_request"):
         for line in doc["lines"]:
             add(line["description"])
-            add(f'{line["quantity"]} x {amount(line["unit_paise"])}', amount(line["total_paise"]))
+            columns(f'{line["quantity"]} x {amount(line["unit_paise"])}', amount(line["total_paise"]))
     if fiscal:
         for line in fiscal["lines"]:
             add(line["description"], line["classification"])
-            add("Taxable", amount(line["taxable_paise"]))
+            columns("Taxable", amount(line["taxable_paise"]))
             for component in line["components"]:
                 name = component["name"]
                 if "basis_points" in component:
                     name += f' ({Decimal(component["basis_points"])/100:g}%)'
-                add(name, amount(component["amount_paise"]))
-        add("Taxable subtotal", amount(fiscal["taxable_paise"]))
-        add("Total tax", amount(fiscal["tax_paise"]))
-        add("Total inclusive of tax", amount(fiscal["gross_paise"]), "emphasis")
+                columns(name, amount(component["amount_paise"]))
+        columns("Taxable subtotal", amount(fiscal["taxable_paise"]))
+        columns("Total tax", amount(fiscal["tax_paise"]))
+        columns("Total inclusive of tax", amount(fiscal["gross_paise"]), "emphasis")
     else:
-        add("Total", amount(doc["total_paise"]), "emphasis")
+        for label, field in (
+            ("Subtotal", "subtotal_paise"),
+            ("Discount", "discount_paise"),
+            ("Round off", "round_off_paise"),
+        ):
+            if field in doc:
+                columns(label, amount(doc[field]))
+        columns("TOTAL", amount(doc["total_paise"]), "emphasis")
     if kind == "payment_request":
-        add("Requested payment", amount(doc["request_paise"]), "emphasis")
+        columns("Requested payment", amount(doc["request_paise"]), "emphasis")
         add("Request", doc["intent_id"])
     elif kind == "refund_receipt":
-        add("Refunded", amount(doc["received_paise"]), "emphasis")
+        columns("Refunded", amount(doc["received_paise"]), "emphasis")
     elif kind == "sale_adjustment":
-        add("Sale credit", amount(doc["received_paise"]), "emphasis")
+        columns("Sale credit", amount(doc["received_paise"]), "emphasis")
     elif doc.get("received_paise"):
-        add("Received now", amount(doc["received_paise"]), "emphasis")
-    if doc.get("tender") and not doc.get("tenders"):
-        add("Method", str(doc["tender"]).upper())
+        columns("Received now", amount(doc["received_paise"]), "emphasis")
     if doc.get("reference") and not doc.get("tenders"):
         add("Reason" if kind == "sale_adjustment" else "Reference", doc["reference"])
-    add("Paid to date", amount(doc["paid_paise"]))
-    add("Balance due", amount(doc["due_paise"]), "emphasis")
+    columns("Paid", amount(doc["paid_paise"]))
+    columns("Balance due", amount(doc["due_paise"]), "emphasis")
     for part in doc.get("tenders", []):
-        add(text(part["tender"]).upper(), amount(part["amount_paise"]))
+        columns(text(part["tender"]).upper(), amount(part["amount_paise"]))
         if part.get("reference"):
             add("Reference", part["reference"])
     for allocation in doc.get("allocations", []):
-        add(
+        columns(
             "Applied to " + text(allocation.get("billNumber") or allocation["tabId"]),
             amount(allocation["amountPaise"]),
         )
@@ -121,6 +150,8 @@ def receipt(job):
             style="emphasis",
         )
 
+    if copy == "venue" or kind not in ("bill", "paid_bill") or not doc.get("bill_number"):
+        add("Document", doc["id"])
     qr = []
     if copy == "customer" and job.get("qr_obsolete"):
         add("Payment QR expired. Ask the cashier for the current balance.")
@@ -132,4 +163,10 @@ def receipt(job):
         code.add_data(doc["qr_payload"])
         code.make(fit=True)
         qr = ["".join("1" if cell else "0" for cell in row) for row in code.get_matrix()]
-    return {"name": text(doc["id"]) + " " + copy, "rows": rows, "qr": qr}
+    divider()
+    return {
+        "name": text(doc["id"]) + " " + copy,
+        "rows": rows,
+        "qr": qr,
+        "footer": "Thank you for visiting.",
+    }

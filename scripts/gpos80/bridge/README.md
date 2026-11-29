@@ -15,11 +15,11 @@ A successful submission means the spooler accepted the copy. Inspect the Windows
 
 For local software qualification, run python -B -m unittest discover -s scripts/gpos80/bridge from the repository root. The injected printer verifies the document and durable protocol. Physical cut, driver graphics, paper-out handling and printed QR scanning remain hardware qualification on each till.
 
-The Windows driver draws the original `Branding/Logo.png` once at the top of each copy. Provision that image at its original repository-relative path alongside the helper, and verify both the logo and per-document cutter setting on every delivered Windows unit.
+Windows and macOS share the same text-only thermal layout. Each copy starts with its centered label, followed by the venue name and contact details, bill information, item quantities and right-aligned rupee amounts. Dashed rules separate sections. Fiscal, allocation and recovery details come from the saved document. The footer follows any customer QR. Verify the Windows paper width and per-document cutter setting on each delivered till.
 
 ### macOS USB G-POS INDIA 80mm Series
 
-The Mac path uses the original `Branding/Logo.png` from the web receipt. The native renderer prints a 576-dot monochrome receipt, including Unicode text and any current customer payment QR. Compile it once on the Mac or provision the same compiled architecture with the checkout. Keep the original logo and worker files in their repository layout.
+The native renderer prints a 576-dot monochrome receipt with monospaced Unicode text and any current customer payment QR. Compile it once on the Mac or provision a build for the same CPU architecture.
 
 ~~~sh
 swiftc -O scripts/gpos80/bridge/mac-raster.swift -o /private/tmp/mac-raster
@@ -33,4 +33,4 @@ For permanent provisioning install the compiled renderer in the worker's protect
 
 This G-POS model on the tested Mac fully separated a standalone diagnostic using six line feeds, ESC i, then one line feed. The default `--cut esc-i` emits this sequence once at the end of each copy. GS V full and feed-and-partial both left the full paper width attached on the tested unit. Select alternate commands only when qualifying a different unit. USB acceptance and the logged render/transport durations show when the service submitted the copy. Inspect the paper before resolving any uncertain transmission.
 
-Run `python3 -B -m unittest discover -s scripts/gpos80/bridge` with the requirements installed. The macOS tests compile the renderer, check raster bands, branding, Unicode, QR orientation, cut bytes, two independently journalled dispatches and ambiguous USB failure using an injected sink.
+Run `python3 -B -m unittest discover -s scripts/gpos80/bridge` with the requirements installed. The macOS tests compile the renderer, check raster bands, column alignment, Unicode, QR orientation, cut bytes, two independently journalled dispatches and ambiguous USB failure using an injected sink.

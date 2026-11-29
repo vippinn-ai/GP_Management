@@ -16,7 +16,7 @@ import time
 from urllib import request, error
 from urllib.parse import urlsplit
 
-from receipt import BRAND_LOGO, receipt
+from receipt import receipt
 
 
 class NoRedirect(request.HTTPRedirectHandler):
@@ -85,8 +85,6 @@ def windows_spool(printer, paper):
         str(Path(__file__).with_name("spool.ps1").resolve()),
         "-Printer",
         printer,
-        "-LogoFile",
-        str(BRAND_LOGO),
     ]
     # ASCII JSON protects Unicode text across Windows PowerShell codepages.
     subprocess.run(

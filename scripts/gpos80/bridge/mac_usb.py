@@ -9,7 +9,6 @@ import tempfile
 import time
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from receipt import BRAND_LOGO
 
 USB_BACKEND = "/usr/libexec/cups/backend/usb"
 BRIDGE = Path(__file__).resolve().parent
@@ -39,7 +38,7 @@ def validate_uri(uri):
 
 def render(paper, renderer, cutter=QUALIFIED_CUT):
     raster = subprocess.run(
-        [str(renderer), str(BRAND_LOGO)],
+        [str(renderer)],
         input=json.dumps(paper, ensure_ascii=False).encode("utf-8"),
         stdout=subprocess.PIPE,
         check=True,

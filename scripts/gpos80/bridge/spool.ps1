@@ -1,8 +1,5 @@
 # Print one immutable receipt copy through the Windows driver's text/graphics path.
-param(
-    [Parameter(Mandatory=$true)][string]$Printer,
-    [Parameter(Mandatory=$true)][string]$LogoFile
-)
+param([Parameter(Mandatory=$true)][string]$Printer)
 $ErrorActionPreference = "Stop"
 Add-Type -AssemblyName System.Drawing
 $paper = [Console]::In.ReadToEnd() | ConvertFrom-Json
@@ -14,16 +11,16 @@ if (-not $doc.PrinterSettings.IsValid -or $doc.PrinterSettings.PrintToFile) {
 $doc.PrinterSettings.Copies = 1
 $doc.DocumentName = [string]$paper.name
 $doc.PrintController = New-Object Drawing.Printing.StandardPrintController
-$font = [Drawing.Font]::new("Arial",9)
-$bold = [Drawing.Font]::new("Arial",9,[Drawing.FontStyle]::Bold)
-$title = [Drawing.Font]::new("Arial",11,[Drawing.FontStyle]::Bold)
+$font = [Drawing.Font]::new("Consolas",8)
+$bold = [Drawing.Font]::new("Consolas",8,[Drawing.FontStyle]::Bold)
+$title = [Drawing.Font]::new("Consolas",8,[Drawing.FontStyle]::Bold)
 $brush = [Drawing.Brushes]::Black
 $script:row = 0
 $script:remainder = $null
 $script:printedQr = $false
-$script:printedLogo = $false
-# Load before beginning the document so a missing deployment asset cannot produce an unbranded copy.
-$logo = [Drawing.Image]::FromFile($LogoFile)
+$script:printedFooter = $false
+$dash = [Drawing.Pen]::new([Drawing.Color]::Black, 0.8)
+$dash.DashStyle = [Drawing.Drawing2D.DashStyle]::Dash
 $format = [Drawing.StringFormat]::new()
 $format.FormatFlags = [Drawing.StringFormatFlags]::LineLimit
 $doc.add_PrintPage({
@@ -33,37 +30,36 @@ $doc.add_PrintPage({
     $height = $page.PageSettings.PrintableArea.Height
     if ($width -lt 160 -or $height -lt 90) { throw "Driver paper size is too small" }
     $y = [single]0
-    if (-not $script:printedLogo) {
-        # Windows PrintDocument uses hundredths of an inch. The web bill uses a 34 mm logo.
-        $logoWidth = [single][Math]::Min(134.0, $width - 26.0)
-        $logoHeight = [single]($logoWidth * $logo.Height / $logo.Width)
-        $panelWidth = [single]($logoWidth + 24)
-        $panelHeight = [single]($logoHeight + 16)
-        if ($panelHeight + 4 -gt $height) { throw "Receipt logo exceeds driver page height" }
-        $panelX = [single](($width - $panelWidth) / 2)
-        $g.FillRectangle($brush, $panelX, [single]0, $panelWidth, $panelHeight)
-        $g.InterpolationMode = [Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
-        $imageRect = [Drawing.RectangleF]::new(($width - $logoWidth) / 2, 8, $logoWidth, $logoHeight)
-        $g.DrawImage($logo, $imageRect)
-        $y = [single]($panelHeight + 4)
-        $script:printedLogo = $true
-    }
     while ($script:row -lt $paper.rows.Count) {
         $item = $paper.rows[$script:row]
+        if ($item.style -in @("divider","space")) {
+            if ($y + 6 -gt $height) { $page.HasMorePages = $true; return }
+            if ($item.style -eq "divider") { $g.DrawLine($dash, [single]0, [single]($y + 3), $width, [single]($y + 3)) }
+            $y += 6; $script:row++; continue
+        }
         $useFont = switch ($item.style) { "heading" { $title } "emphasis" { $bold } default { $font } }
         $line = if ($null -eq $script:remainder) { [string]$item.text } else { $script:remainder }
         if ($line.Length -eq 0) { $script:row++; continue }
         $chars = 0
         $lines = 0
-        $space = [Drawing.SizeF]::new($width,[Math]::Max(0,$height-$y))
+        $rightWidth = if ($null -ne $item.right) { [Math]::Ceiling($g.MeasureString([string]$item.right,$useFont).Width) } else { 0 }
+        $leftWidth = if ($rightWidth) { $width - $rightWidth - 4 } else { $width }
+        if ($leftWidth -lt 10) { throw "Amount exceeds receipt width" }
+        $format.Alignment = if ($item.style -eq "heading") { [Drawing.StringAlignment]::Center } else { [Drawing.StringAlignment]::Near }
+        $space = [Drawing.SizeF]::new($leftWidth,[Math]::Max(0,$height-$y))
         $size = $g.MeasureString($line,$useFont,$space,$format,[ref]$chars,[ref]$lines)
         if ($chars -eq 0) {
             if ($y -eq 0) { throw "Text does not fit driver page" }
             $page.HasMorePages = $true
             return
         }
-        $box = [Drawing.RectangleF]::new(0,$y,$width,$space.Height)
+        $box = [Drawing.RectangleF]::new(0,$y,$leftWidth,$space.Height)
         $g.DrawString($line.Substring(0,$chars),$useFont,$brush,$box,$format)
+        if ($rightWidth -gt 0 -and $null -eq $script:remainder) {
+            $format.Alignment = [Drawing.StringAlignment]::Far
+            $valueBox = [Drawing.RectangleF]::new($width-$rightWidth,$y,$rightWidth,$space.Height)
+            $g.DrawString([string]$item.right,$useFont,$brush,$valueBox,$format)
+        }
         $y += [Math]::Ceiling($size.Height) + 3
         if ($chars -lt $line.Length) {
             $script:remainder = $line.Substring($chars)
@@ -90,7 +86,14 @@ $doc.add_PrintPage({
             }
         }
         $script:printedQr = $true
+        $y += $side + 3
+    }
+    if ($paper.footer -and -not $script:printedFooter) {
+        $footerHeight = [Math]::Ceiling($g.MeasureString([string]$paper.footer,$font).Height)
+        if ($y + $footerHeight -gt $height) { $page.HasMorePages = $true; return }
+        $g.DrawString([string]$paper.footer,$font,$brush,[single]0,$y)
+        $script:printedFooter = $true
     }
     $page.HasMorePages = $false
 })
-try { $doc.Print() } finally { $logo.Dispose(); $format.Dispose(); $title.Dispose(); $bold.Dispose(); $font.Dispose(); $doc.Dispose() }
+try { $doc.Print() } finally { $dash.Dispose(); $format.Dispose(); $title.Dispose(); $bold.Dispose(); $font.Dispose(); $doc.Dispose() }

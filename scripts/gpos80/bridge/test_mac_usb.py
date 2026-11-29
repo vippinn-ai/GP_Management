@@ -7,7 +7,6 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from receipt import BRAND_LOGO
 from mac_usb import BRIDGE, QUALIFIED_CUT, USB_BACKEND, mac_spool, render, validate_uri
 from test_worker import FakeVenue, job
 from worker import drain_one, journal, windows_spool
@@ -28,15 +27,14 @@ class MacTransportTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 validate_uri(invalid)
 
-    def test_windows_driver_receives_same_original_brand_asset_per_copy(self):
+    def test_windows_driver_receives_distinct_text_copies(self):
         with patch("worker.sys.platform", "win32"), patch("worker.subprocess.run") as spool:
             for label in ("customer", "venue"):
                 windows_spool("Fixture Windows GPOS", {"name": label, "rows": [], "qr": []})
             self.assertEqual(spool.call_count, 2)
-            for call in spool.call_args_list:
-                args = call.args[0]
-                self.assertEqual(Path(args[args.index("-LogoFile") + 1]), BRAND_LOGO)
-                self.assertTrue(BRAND_LOGO.is_file())
+            self.assertNotEqual(
+                spool.call_args_list[0].kwargs["input"], spool.call_args_list[1].kwargs["input"]
+            )
 
     def test_ambiguous_transport_does_not_repeat_the_copy(self):
         fake = FakeVenue([job()])
@@ -74,10 +72,9 @@ class MacRasterTests(unittest.TestCase):
             timeout=120,
         )
 
-    def test_branded_raster_unicode_qr_and_qualified_cut(self):
-        self.assertTrue(BRAND_LOGO.is_file())
+    def test_text_only_raster_columns_unicode_qr_and_qualified_cut(self):
         qr = ["100", "000", "001"]
-        paper = {"rows": [{"text": "नींबू · ₹1.00", "style": "normal"}], "qr": qr}
+        paper = {"rows": [{"text": "नींबू", "right": "Rs 1.00", "style": "normal"}], "qr": qr}
         payload = render(paper, self.renderer)
         self.assertTrue(payload.startswith(b"\x1b@"))
         bands = []
@@ -89,11 +86,16 @@ class MacRasterTests(unittest.TestCase):
             bands.append((height, payload[offset : offset + width * height]))
             offset += width * height
         self.assertEqual(payload[offset:], TRAILER)
-        self.assertEqual(len(bands), 5)  # logo, two brand rows, one Unicode row, QR
-        logo_height, logo = bands[0]
-        self.assertEqual(logo_height, 200)
-        self.assertGreater(len(set(logo)), 60)
-        self.assertTrue(any(bands[3][1]))
+        self.assertEqual(len(bands), 2)  # one text band + QR; no bitmap header
+        self.assertTrue(any(bands[0][1]))
+        ink_x = [
+            x
+            for x in range(576)
+            if any((bands[0][1][y * 72 + x // 8] >> (7 - x % 8)) & 1 for y in range(bands[0][0]))
+        ]
+        self.assertLess(min(ink_x), 20)
+        self.assertGreater(max(ink_x), 558)
+        self.assertFalse(any(100 < x < 450 for x in ink_x))
         height, raster = bands[-1]
         center = (576 - height) // 2
         bit = lambda x, y: (raster[y * 72 + x // 8] >> (7 - x % 8)) & 1
