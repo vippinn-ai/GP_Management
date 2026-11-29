@@ -38,3 +38,5 @@ node scripts/gpos80/staging-bill-witness.mjs "/path/to/staging/config" "F14 AUTO
 ~~~
 
 Wait for ARMED in the terminal, then issue one simple, undiscounted bill and exactly that test customer in the shared staging checkout. The witness reads the committed bill and its lines and submits a customer copy and, when fully paid, a venue copy. Each copy uses the qualified cut command. Inspect the output on paper. An interrupted dispatch requires inspection before any further print. Each labelled run exits after its eligible copies or after 12 minutes. This rehearsal utility is separate from the enrolled venue worker used for ongoing operation.
+
+For the unpaid-to-paid rehearsal, append `--through-settlement`. The witness waits for the named unpaid bill, verifies zero linked payments, then prints its customer copy. Keep the witness running and settle the same bill in Chrome in one payment. The witness checks the original bill identity, original total, zero remaining balance and the exact linked payment before sending the venue copy. It uses the same no-logo template, per-copy journal and cutter command for both steps. Each phase has a twelve-minute observation window.

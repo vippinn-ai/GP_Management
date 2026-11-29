@@ -8,7 +8,9 @@ import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { STAGING_PROJECT_REF, parseEnvFile } from "../playwright-staging-env.mjs";
 
-const [root, label, journal] = process.argv.slice(2);
+const [root, label, journal, mode] = process.argv.slice(2);
+if (mode && mode !== "--through-settlement") throw Error("Unknown witness mode");
+const throughSettlement = mode === "--through-settlement";
 if (!root || !/^F14 AUTO [A-Z0-9-]{6,24}$/.test(label || "") || !journal)
   throw Error("Supply staging configuration folder, unique F14 AUTO test customer and private journal folder.");
 const usb = process.env.BP_GPOS_USB_URI || "";
@@ -63,104 +65,164 @@ try {
     timezoneId: "Asia/Kolkata"
   });
   await page.route(/^https?:/, (route) => route.abort());
-  await page.addScriptTag({ content: bundle.outputFiles[0].text });
+  const templatePage = await browser.newPage();
+  await templatePage.addScriptTag({ content: bundle.outputFiles[0].text });
   console.log("ARMED for " + label);
-  const end = Date.now() + 12 * 60 * 1000;
-  let bill;
-  while (Date.now() < end) {
-    const rows = await request(query);
-    if (rows.length > 1) throw Error("Ambiguous bill");
-    if (rows.length) {
-      bill = rows[0];
-      break;
-    }
-    await delay(250);
-  }
-  if (!bill) throw Error("No matching checkout during witness window");
-  const seen = Date.now();
-  const lines = await request(
-    "/rest/v1/bill_lines?" +
-      scope +
-      "&bill_id=eq." +
-      encodeURIComponent(bill.id) +
-      "&select=id,description,quantity,unit_price,subtotal,total"
-  );
-  if (
-    !lines.length ||
-    !["pending", "issued"].includes(bill.status) ||
-    ![bill.amount_paid, bill.amount_due, bill.total].every(
-      (n) => typeof n === "number" && Number.isFinite(n) && n >= 0
-    ) ||
-    Number(bill.total_discount_amount) !== 0 ||
-    Math.round(bill.amount_paid * 100) + Math.round(bill.amount_due * 100) !== Math.round(bill.total * 100)
-  )
-    throw Error("Unexpected test bill; inspect before printing");
-  const model = {
-    id: bill.id,
-    billNumber: bill.bill_number,
-    issuedAt: bill.issued_at,
-    customerName: label,
-    paymentMode: bill.payment_mode,
-    status: bill.status,
-    subtotal: +bill.subtotal,
-    totalDiscountAmount: 0,
-    roundOffEnabled: bill.round_off_enabled,
-    roundOffAmount: +bill.round_off_amount,
-    total: +bill.total,
-    amountPaid: bill.amount_paid,
-    amountDue: +bill.amount_due,
-    lines: lines.map((l) => ({ ...l, unitPrice: +l.unit_price, subtotal: +l.subtotal })),
-    lineDiscounts: []
-  };
-  const html = await page.evaluate(({ model, profile }) => window.ReceiptTemplate.receiptHtml(profile, model), {
-    model,
-    profile: profile.profile
-  });
-  await page.setContent(html);
-  await page.addStyleTag({ content: ".receipt-shell{width:288px;padding:5px 8px}" });
-  fs.mkdirSync(journal, { recursive: true, mode: 0o700 });
-  for (const element of await page.locator(".receipt-shell").all()) {
-    const copy = await element.getAttribute("data-copy");
-    if (copy !== "CUSTOMER" && copy !== "VENUE") throw Error("Unexpected copy label");
-    const png = PNG.sync.read(await element.screenshot());
-    if (png.width !== 576 || png.height > 4000) throw Error("Unexpected receipt image dimensions");
-    const stride = 72,
-      raster = Buffer.alloc(stride * png.height);
-    for (let y = 0; y < png.height; y++)
-      for (let x = 0; x < png.width; x++) {
-        const i = (y * png.width + x) * 4;
-        if (png.data[i] * 0.299 + png.data[i + 1] * 0.587 + png.data[i + 2] * 0.114 < 168)
-          raster[y * stride + (x >> 3)] |= 128 >> (x % 8);
+  let original;
+  for (const phase of throughSettlement ? ["issue", "settlement"] : ["issue"]) {
+    const end = Date.now() + 12 * 60 * 1000;
+    let bill;
+    while (Date.now() < end) {
+      const rows = await request(query);
+      if (rows.length > 1) throw Error("Ambiguous bill");
+      const found = rows[0];
+      if (
+        original &&
+        (!found ||
+          found.id !== original.id ||
+          found.bill_number !== original.bill_number ||
+          found.total !== original.total)
+      ) {
+        throw Error("The original staging bill changed identity or total");
       }
-    const file = path.join(journal, encodeURIComponent(bill.id) + "-" + copy);
-    const packet = Buffer.concat([
-      Buffer.from([27, 64, 29, 118, 48, 0, stride, 0, png.height & 255, png.height >> 8]),
-      raster,
-      Buffer.from([10, 10, 10, 10, 10, 10, 27, 105, 10])
-    ]);
-    // Exclusive creation before dispatch makes an ambiguous copy an operator decision.
-    const fd = fs.openSync(file, "wx", 0o600);
-    try {
-      fs.writeFileSync(fd, packet);
-      fs.fsyncSync(fd);
-    } finally {
-      fs.closeSync(fd);
+      if (found && (phase === "issue" || (found.status === "issued" && found.amount_due === 0))) {
+        bill = found;
+        break;
+      }
+      await delay(250);
     }
-    const started = Date.now();
-    execFileSync("/usr/libexec/cups/backend/usb", ["1", "bp-witness", copy + " " + bill.bill_number, "1", "", file], {
-      env: { ...process.env, DEVICE_URI: usb },
-      timeout: 30000,
-      stdio: "ignore"
-    });
-    console.log(
-      bill.bill_number,
-      copy,
-      "USB accepted",
-      Date.now() - started,
-      "ms; since first observed",
-      Date.now() - seen,
-      "ms"
+    if (!bill) throw Error("No matching " + phase + " during witness window");
+    const seen = Date.now();
+    if (throughSettlement) {
+      const payments = await request(
+        "/rest/v1/payments?" + scope + "&bill_id=eq." + encodeURIComponent(bill.id) + "&select=id,amount,mode"
+      );
+      if (phase === "issue") {
+        if (
+          bill.status !== "pending" ||
+          bill.amount_paid !== 0 ||
+          bill.amount_due !== bill.total ||
+          bill.total <= 0 ||
+          payments.length
+        ) {
+          throw Error("Expected a newly issued unpaid bill with zero payments");
+        }
+        original = bill;
+      } else if (
+        payments.length !== 1 ||
+        Math.round(payments[0].amount * 100) !== Math.round(bill.total * 100) ||
+        bill.amount_paid !== bill.total
+      ) {
+        throw Error("Settlement did not match one confirmed payment for the original bill");
+      }
+      console.log(
+        phase,
+        bill.bill_number,
+        JSON.stringify({
+          total: bill.total,
+          paid: bill.amount_paid,
+          due: bill.amount_due,
+          payments: payments.length,
+          tenders: payments.map((p) => p.mode)
+        })
+      );
+    }
+    const lines = await request(
+      "/rest/v1/bill_lines?" +
+        scope +
+        "&bill_id=eq." +
+        encodeURIComponent(bill.id) +
+        "&select=id,description,quantity,unit_price,subtotal,total"
     );
+    if (
+      !lines.length ||
+      !["pending", "issued"].includes(bill.status) ||
+      ![bill.amount_paid, bill.amount_due, bill.total].every(
+        (n) => typeof n === "number" && Number.isFinite(n) && n >= 0
+      ) ||
+      Number(bill.total_discount_amount) !== 0 ||
+      Math.round(bill.amount_paid * 100) + Math.round(bill.amount_due * 100) !== Math.round(bill.total * 100)
+    )
+      throw Error("Unexpected test bill; inspect before printing");
+    const model = {
+      id: bill.id,
+      billNumber: bill.bill_number,
+      issuedAt: bill.issued_at,
+      customerName: label,
+      paymentMode: bill.payment_mode,
+      status: bill.status,
+      subtotal: +bill.subtotal,
+      totalDiscountAmount: 0,
+      roundOffEnabled: bill.round_off_enabled,
+      roundOffAmount: +bill.round_off_amount,
+      total: +bill.total,
+      amountPaid: bill.amount_paid,
+      amountDue: +bill.amount_due,
+      lines: lines.map((l) => ({ ...l, unitPrice: +l.unit_price, subtotal: +l.subtotal })),
+      lineDiscounts: []
+    };
+    const html = await templatePage.evaluate(
+      ({ model, profile }) => window.ReceiptTemplate.receiptHtml(profile, model),
+      {
+        model,
+        profile: profile.profile
+      }
+    );
+    await page.setContent(html);
+    await page.addStyleTag({ content: ".receipt-shell{width:288px;padding:5px 8px}" });
+    if (await page.locator("img").count()) throw Error("Unexpected receipt logo");
+    const actual = await page.locator(".receipt-shell").evaluateAll((nodes) => nodes.map((n) => n.dataset.copy));
+    if (
+      throughSettlement &&
+      JSON.stringify(actual) !== JSON.stringify(phase === "issue" ? ["CUSTOMER"] : ["CUSTOMER", "VENUE"])
+    )
+      throw Error("Unexpected receipt copy policy");
+    fs.mkdirSync(journal, { recursive: true, mode: 0o700 });
+    for (const element of await page.locator(".receipt-shell").all()) {
+      const copy = await element.getAttribute("data-copy");
+      if (copy !== "CUSTOMER" && copy !== "VENUE") throw Error("Unexpected copy label");
+      if (phase === "settlement" && copy === "CUSTOMER") continue;
+      const png = PNG.sync.read(await element.screenshot());
+      if (png.width !== 576 || png.height > 4000) throw Error("Unexpected receipt image dimensions");
+      const stride = 72,
+        raster = Buffer.alloc(stride * png.height);
+      for (let y = 0; y < png.height; y++)
+        for (let x = 0; x < png.width; x++) {
+          const i = (y * png.width + x) * 4;
+          if (png.data[i] * 0.299 + png.data[i + 1] * 0.587 + png.data[i + 2] * 0.114 < 168)
+            raster[y * stride + (x >> 3)] |= 128 >> (x % 8);
+        }
+      const file = path.join(journal, encodeURIComponent(bill.id) + "-" + copy);
+      const packet = Buffer.concat([
+        Buffer.from([27, 64, 29, 118, 48, 0, stride, 0, png.height & 255, png.height >> 8]),
+        raster,
+        Buffer.from([10, 10, 10, 10, 10, 10, 27, 105, 10])
+      ]);
+      // Exclusive creation before dispatch makes an ambiguous copy an operator decision.
+      const fd = fs.openSync(file, "wx", 0o600);
+      try {
+        fs.writeFileSync(fd, packet);
+        fs.fsyncSync(fd);
+      } finally {
+        fs.closeSync(fd);
+      }
+      const started = Date.now();
+      execFileSync("/usr/libexec/cups/backend/usb", ["1", "bp-witness", copy + " " + bill.bill_number, "1", "", file], {
+        env: { ...process.env, DEVICE_URI: usb },
+        timeout: 30000,
+        stdio: "ignore"
+      });
+      console.log(
+        bill.bill_number,
+        copy,
+        "USB accepted",
+        Date.now() - started,
+        "ms; since first observed",
+        Date.now() - seen,
+        "ms"
+      );
+    }
+    if (throughSettlement && phase === "issue") console.log("Waiting for settlement of", original.bill_number);
   }
 } finally {
   await browser.close();
