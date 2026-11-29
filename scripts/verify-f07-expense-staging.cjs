@@ -1,14 +1,17 @@
 const assert = require("node:assert/strict");
 const { randomUUID } = require("node:crypto");
 const { expect } = require("@playwright/test");
+const retryPinnedCommand = require("./retry-f07-staging-command.cjs");
 
 async function totals(page) {
   return page.evaluate(() => {
+    if (!document.querySelector(".report-kpi-card")) return null;
     const values = {};
     const money = (value) => Math.round(Number(value.replace(/[^0-9.-]/g, "")) * 100);
     for (const card of document.querySelectorAll(".report-kpi-card"))
       values[card.querySelector("span").innerText] = money(card.querySelector("strong").innerText);
-    const split = document.querySelector(".expense-breakdown-card .small-text").innerText.match(/₹[\d,.]+/g);
+    const split = document.querySelector(".expense-breakdown-card .small-text")?.innerText.match(/₹[\d,.]+/g);
+    if (split?.length !== 3) return null;
     [values.cash, values.upi, values.unknown] = split.map(money);
     return values;
   });
@@ -17,7 +20,8 @@ async function totals(page) {
 module.exports = async function verifyExpense(ctx) {
   const { a, b, first, second, report, flush, db, org, phase, run, trial, read, version } = ctx;
   const baseline = phase === "expense-baseline",
-    recovery = phase === "expense-recovery";
+    recovery = phase === "expense-recovery",
+    race = phase === "expense-race";
   const queueKey = "game-parlour-management-system/pending-operations/v1";
   const title = "F07 Expense " + run + " " + phase + " " + trial;
   report.name = title;
@@ -34,14 +38,47 @@ module.exports = async function verifyExpense(ctx) {
     });
   assert.deepEqual(await lookup(), []);
   const row = (p) => p.locator(".line-item-row").filter({ has: p.getByText(title, { exact: true }) });
+  const waitForReport = async (page) => {
+    const ready = page.getByText("Report range is loaded from backend report data.");
+    const error = page.getByText(/Report data is temporarily unavailable/i);
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        await ready.waitFor({ timeout: 20000 });
+        return;
+      } catch (err) {
+        const available = await error.isVisible();
+        const message = available ? await error.innerText() : await page.locator(".read-only-banner").allTextContents();
+        (report.reportReadErrors ??= []).push({ operator: page === b ? "actor" : "observer", message });
+        flush();
+        if (attempt || !available) throw err;
+        await page
+          .locator(".read-only-banner")
+          .getByRole("button", { name: /^(Retry|Refresh)$/ })
+          .first()
+          .click();
+      }
+    }
+  };
   await Promise.all(
     [a, b].map(async (p) => {
+      p.on("response", (response) => {
+        const pathname = new URL(response.url()).pathname;
+        if (response.status() >= 400 && (pathname.startsWith("/rest/v1/") || pathname.startsWith("/functions/v1/"))) {
+          (report.httpErrors ??= []).push({
+            operator: p === b ? "actor" : "observer",
+            path: pathname,
+            status: response.status()
+          });
+          flush();
+        }
+      });
       await p.getByRole("button", { name: "Analytics", exact: true }).click();
-      await p.getByText("Report range is loaded from backend report data.").waitFor();
+      await waitForReport(p);
       await p.getByRole("button", { name: "Add One-Time Expense" }).waitFor();
       await expect(p.locator(".report-filter-inline select").first()).toHaveValue("today");
     })
   );
+  await expect.poll(() => totals(a)).not.toBeNull();
   const base = await totals(a);
   await expect.poll(() => totals(b)).toEqual(base);
   assert(Object.hasOwn(base, "One-Time Expenses") && Object.hasOwn(base, "Net Earnings"));
@@ -75,7 +112,7 @@ module.exports = async function verifyExpense(ctx) {
       k: queueKey,
       count
     });
-  const third = !baseline && !recovery && mode === "split" ? await ctx.loginReceptionist() : null;
+  const third = phase === "expense-candidate" && mode === "split" ? await ctx.loginReceptionist() : null;
   b.on("dialog", async (dialog) => {
     report.dialogs ??= [];
     report.dialogs.push(dialog.message());
@@ -214,7 +251,21 @@ module.exports = async function verifyExpense(ctx) {
       : row(b).getByRole("button", { name: "Delete", exact: true });
     started = performance.now();
     const observe = async (p, key) => {
-      await row(p).waitFor({ state: add ? "visible" : "detached", timeout: 60000 });
+      if (add) await row(p).waitFor({ state: "visible", timeout: 60000 });
+      else
+        await p.waitForFunction(
+          (title) => {
+            const panel = Array.from(document.querySelectorAll(".section-block")).find(
+              (section) => section.querySelector("h2")?.textContent === "One-Time Expense"
+            );
+            return (
+              panel &&
+              !Array.from(panel.querySelectorAll(".line-item-row strong")).some((label) => label.textContent === title)
+            );
+          },
+          title,
+          { timeout: 60000 }
+        );
       s[key + "RowMs"] = Math.round(performance.now() - started);
       await expect.poll(() => totals(p), { timeout: 60000, intervals: [100, 200, 300] }).toEqual(expected);
       s[key + "TotalsMs"] = Math.round(performance.now() - started);
@@ -232,15 +283,80 @@ module.exports = async function verifyExpense(ctx) {
       assert.equal(commands[0].status, "failed");
       s.pendingBeforeRetry = [{ id: s.mutationId, status: "failed" }];
       flush();
-      await b.reload({ waitUntil: "domcontentloaded" });
-      assert.equal(await b.locator("script[type=module][src]").first().getAttribute("src"), ctx.entry);
-      await pending.click();
+      if (process.env.F07_ROLLBACK_DIST) {
+        await retryPinnedCommand({ ...ctx, a: b, report: s, endpoint, receipt: originalReceipt });
+        await b.unroute(ctx.host + "/**");
+        await b.reload({ waitUntil: "domcontentloaded" });
+        assert.equal(await b.locator("script[type=module][src]").first().getAttribute("src"), ctx.entry);
+      } else {
+        await b.reload({ waitUntil: "domcontentloaded" });
+        assert.equal(await b.locator("script[type=module][src]").first().getAttribute("src"), ctx.entry);
+        await pending.click();
+      }
       await waitQueue(0);
       await b.getByRole("button", { name: "Analytics", exact: true }).click();
-      await b.getByText("Report range is loaded from backend report data.").waitFor();
+      await waitForReport(b);
       s.pendingAfterRetry = [];
     };
-    if (recovery) {
+    if (race && !add) {
+      const gate = Promise.withResolvers(),
+        release = Promise.withResolvers(),
+        finished = Promise.withResolvers();
+      await a.route(endpoint, async (r) => {
+        if (r.request().method() !== "POST") return r.continue();
+        try {
+          const c = r.request().postDataJSON().payload;
+          assert.equal(c.user_id, first.subject);
+          assert.equal(c.organization_id, org);
+          assert.equal(c.mutation_kind, "deleteExpense");
+          assert.equal(c.entity_type, "expense");
+          assert.equal(c.entity_id, id);
+          assert(c.mutation_id.startsWith("op-") && c.payload.audit_log_id.startsWith("audit-"));
+          assert.equal(c.payload.expected_revision, revision);
+          report.competitor = {
+            mutationId: c.mutation_id,
+            auditId: c.payload.audit_log_id,
+            expectedRevision: revision
+          };
+          gate.resolve();
+          await release.promise;
+          const resp = await r.fetch({ maxRetries: 0 }),
+            body = await resp.json();
+          assert(!resp.ok() && JSON.stringify(body).includes("expense_changed"), JSON.stringify(body));
+          Object.assign(report.competitor, { status: resp.status(), serverCode: "expense_changed" });
+          await r.fulfill({ response: resp });
+          finished.resolve();
+        } catch (err) {
+          gate.reject(err);
+          finished.reject(err);
+          await r.abort();
+        }
+      });
+      await row(a).getByRole("button", { name: "Delete", exact: true }).click();
+      await gate.promise;
+      await submitAndRecover();
+      await observe(b, "actor");
+      release.resolve();
+      await finished.promise;
+      await observe(a, "observer");
+      const card = a.locator(".sync-detail-card");
+      await card.getByRole("button", { name: "Clear", exact: true }).click();
+      await a.waitForFunction((k) => JSON.parse(localStorage.getItem(k) || "[]").length === 0, queueKey);
+      assert.deepEqual(
+        await read("audit_logs", { organization_id: "eq." + org, id: "eq." + report.competitor.auditId, select: "id" }),
+        []
+      );
+      assert.deepEqual(
+        await read("operational_events", {
+          organization_id: "eq." + org,
+          "metadata->>mutation_id": "eq." + report.competitor.mutationId,
+          select: "id"
+        }),
+        []
+      );
+      report.competitor.cleared = true;
+      flush();
+    } else if (recovery) {
       await Promise.all([submitAndRecover(), observe(a, "observer")]);
       await observe(b, "actor");
     } else await Promise.all([submitAndRecover(), observe(b, "actor"), observe(a, "observer")]);

@@ -109,5 +109,178 @@
     },
     "day": "2026-11-29",
     "result": "passed"
+  },
+  {
+    "phase": "expense-candidate",
+    "trial": "c1",
+    "run": "f07-exp-1129a",
+    "name": "F07 Expense f07-exp-1129a expense-candidate c1",
+    "stageRef": "tkbdyzxwwbhkpztgjjxh",
+    "startedAt": "2026-11-29T08:29:30.444Z",
+    "entry": "/assets/index-DRHoepGV.js",
+    "sha256": "dc9492bf86bcf07b0174172dec5de0f8e69b7719cfd4a4196221b91c9561b520",
+    "mode": "split",
+    "cash": 11,
+    "upi": 12,
+    "actor": "bed8a3c0-a202-48c5-a620-7b68fa59f411",
+    "observer": "61cc2f83-69d1-46ab-9d89-9df7f7b1e497",
+    "actions": [
+      {
+        "action": "add",
+        "versionBefore": 810,
+        "sends": 1,
+        "auditId": "audit-6e43d52a-0760-4950-a91c-b9e6554d5152",
+        "id": "expense-f5595fce-062e-44a6-b26c-7d77d2f23f36",
+        "mutationId": "op-34665958-e5f5-43c3-975d-ce1b5aebb443",
+        "eventId": "event-6480d758-300d-46fe-82e3-ad0c22e6555e",
+        "serverMs": 165.941,
+        "httpMs": 404,
+        "actorRowMs": 1294,
+        "actorTotalsMs": 1295,
+        "observerRowMs": 1798,
+        "observerTotalsMs": 1799,
+        "versionAfter": 810,
+        "totalsAfterPaise": {
+          "Gross Revenue": 0,
+          "Net Earnings": -2300,
+          "Net Profit (Normalized)": -250000,
+          "Bills": 0,
+          "One-Time Expenses": 2300,
+          "Monthly Expenses (Pro-rated)": 250000,
+          "Session Revenue": 0,
+          "Consumable Revenue": 0,
+          "Discounts": 0,
+          "cash": 1100,
+          "upi": 1200,
+          "unknown": 0
+        }
+      },
+      {
+        "action": "delete",
+        "versionBefore": 810,
+        "sends": 1,
+        "auditId": "audit-6e0f3324-2e61-4b7a-a704-6817449d5fdc",
+        "id": "expense-f5595fce-062e-44a6-b26c-7d77d2f23f36",
+        "mutationId": "op-c8c9cf57-22b1-4c58-ab1b-a733279f6e63",
+        "eventId": "event-8e003a2f-42eb-4323-883c-e0eadc84a05b",
+        "serverMs": 76.974,
+        "httpMs": 246,
+        "actorRowMs": 285
+      }
+    ],
+    "totalsBeforePaise": {
+      "Gross Revenue": 0,
+      "Net Earnings": 0,
+      "Net Profit (Normalized)": -250000,
+      "Bills": 0,
+      "One-Time Expenses": 0,
+      "Monthly Expenses (Pro-rated)": 250000,
+      "Session Revenue": 0,
+      "Consumable Revenue": 0,
+      "Discounts": 0,
+      "cash": 0,
+      "upi": 0,
+      "unknown": 0
+    },
+    "day": "2026-11-29",
+    "receptionistDenied": [
+      {
+        "kind": "createExpense",
+        "status": 400,
+        "mutationId": "op-35a4115a-a3fd-42cb-b235-30b170a49718",
+        "auditId": "audit-3fe22f15-6e1e-4985-9456-8cc1f8247016"
+      },
+      {
+        "kind": "deleteExpense",
+        "status": 400,
+        "mutationId": "op-fe0cb2b5-2538-4b97-b267-852f6d2e5315",
+        "auditId": "audit-f2243f03-8cc8-4adb-a5b5-d4bb2554c8d4"
+      }
+    ],
+    "error": "page.evaluate: TypeError: Cannot read properties of null (reading 'innerText')",
+    "result": "failed"
+  },
+  {
+    "phase": "expense-candidate",
+    "trial": "c2",
+    "run": "f07-exp-1129a",
+    "name": "F07 Expense f07-exp-1129a expense-candidate c2",
+    "stageRef": "tkbdyzxwwbhkpztgjjxh",
+    "startedAt": "2026-11-29T08:30:17.125Z",
+    "entry": "/assets/index-DRHoepGV.js",
+    "sha256": "dc9492bf86bcf07b0174172dec5de0f8e69b7719cfd4a4196221b91c9561b520",
+    "mode": "split",
+    "cash": 11,
+    "upi": 12,
+    "actor": "bed8a3c0-a202-48c5-a620-7b68fa59f411",
+    "observer": "61cc2f83-69d1-46ab-9d89-9df7f7b1e497",
+    "actions": [],
+    "error": "locator.waitFor: Timeout 35000ms exceeded.",
+    "result": "failed"
+  },
+  {
+    "phase": "expense-candidate",
+    "trial": "c3",
+    "run": "f07-exp-1129a",
+    "name": "F07 Expense f07-exp-1129a expense-candidate c3",
+    "stageRef": "tkbdyzxwwbhkpztgjjxh",
+    "startedAt": "2026-11-29T08:31:21.700Z",
+    "entry": "/assets/index-DRHoepGV.js",
+    "sha256": "dc9492bf86bcf07b0174172dec5de0f8e69b7719cfd4a4196221b91c9561b520",
+    "mode": "split",
+    "cash": 11,
+    "upi": 12,
+    "actor": "bed8a3c0-a202-48c5-a620-7b68fa59f411",
+    "observer": "61cc2f83-69d1-46ab-9d89-9df7f7b1e497",
+    "actions": [],
+    "reportReadErrors": [
+      {
+        "operator": "observer",
+        "message": "Report data is temporarily unavailable. Please retry."
+      },
+      {
+        "operator": "actor",
+        "message": "Report data is temporarily unavailable. Please retry."
+      },
+      {
+        "operator": "observer",
+        "message": "Report data is temporarily unavailable. Please retry."
+      }
+    ],
+    "error": "Report data is temporarily unavailable. Please retry.",
+    "result": "failed"
+  },
+  {
+    "phase": "expense-candidate",
+    "trial": "c4",
+    "run": "f07-exp-1129a",
+    "name": "F07 Expense f07-exp-1129a expense-candidate c4",
+    "stageRef": "tkbdyzxwwbhkpztgjjxh",
+    "startedAt": "2026-11-29T08:31:56.526Z",
+    "entry": "/assets/index-DRHoepGV.js",
+    "sha256": "dc9492bf86bcf07b0174172dec5de0f8e69b7719cfd4a4196221b91c9561b520",
+    "mode": "split",
+    "cash": 11,
+    "upi": 12,
+    "actor": "bed8a3c0-a202-48c5-a620-7b68fa59f411",
+    "observer": "61cc2f83-69d1-46ab-9d89-9df7f7b1e497",
+    "actions": [],
+    "totalsBeforePaise": {
+      "Gross Revenue": 0,
+      "Net Earnings": 0,
+      "Net Profit (Normalized)": -250000,
+      "Bills": 0,
+      "One-Time Expenses": 0,
+      "Monthly Expenses (Pro-rated)": 250000,
+      "Session Revenue": 0,
+      "Consumable Revenue": 0,
+      "Discounts": 0,
+      "cash": 0,
+      "upi": 0,
+      "unknown": 0
+    },
+    "day": "2026-11-29",
+    "error": "page.goto: Target page, context or browser has been closed",
+    "result": "failed"
   }
 ]

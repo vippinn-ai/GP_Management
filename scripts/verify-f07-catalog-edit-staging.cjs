@@ -18,7 +18,7 @@ async function main() {
     run = process.env.E2E_RUN_ID,
     [phase, trial] = process.argv.slice(2);
   assert(dir && run && /^[a-z0-9-]{6,48}$/.test(run));
-  const expensePhase = ["expense-baseline", "expense-candidate", "expense-recovery"].includes(phase);
+  const expensePhase = ["expense-baseline", "expense-candidate", "expense-recovery", "expense-race"].includes(phase);
   const comboPhase = [
     "combo-fixture",
     "combo-baseline",
