@@ -71,6 +71,7 @@ module.exports = async function verifyCombo(ctx) {
       start;
     const verify = (cmd) => {
       assert.equal(cmd.organization_id, org);
+      assert.equal(cmd.user_id, first.subject);
       assert(cmd.mutation_id);
       let definition, auditId, id;
       if (legacy) {

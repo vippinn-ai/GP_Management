@@ -6,6 +6,105 @@ const cleanupItems = require("./cleanup-f07-creation-staging.cjs");
 module.exports = async function cleanupCombos(ctx) {
   const { dir, run, org, db, a, first, read, report, flush, version } = ctx;
   const rows = (table, params) => read(table, { organization_id: "eq." + org, ...params });
+  // A stale rejection can leave a successfully exercised history fixture open. Retry only after a new UI login and exact revision read.
+  for (const f of fs.readdirSync(dir).filter((f) => /^combo-history-[a-z0-9-]+\.json$/.test(f))) {
+    const h = JSON.parse(fs.readFileSync(path.join(dir, f)));
+    if (h.result !== "failed" || !h.error?.includes("customer_tab_changed")) continue;
+    assert.equal(h.run, run);
+    assert.equal(h.observerId, ctx.second.subject);
+    assert.equal(h.applications.length, 2);
+    const fixture = "F07 Combo Tab " + run + " " + h.trial;
+    const [tab] = await rows("customer_tabs", {
+      id: "eq." + h.tabId,
+      customer_name: "eq." + fixture,
+      select: "id,status,closed_bill_id,close_disposition,updated_at"
+    });
+    assert(tab && tab.closed_bill_id === null);
+    if (tab.status === "closed") {
+      assert.equal(tab.close_disposition, "rejected");
+      continue;
+    }
+    assert.equal(tab.status, "open");
+    const getApps = () =>
+      rows("customer_tab_combo_applications", {
+        customer_tab_id: "eq." + tab.id,
+        select: "id,combo_id,price,fixed_items,raw_data",
+        order: "applied_at.asc,id.asc"
+      });
+    const getLines = () =>
+      rows("customer_tab_items", {
+        customer_tab_id: "eq." + tab.id,
+        select: "id,combo_id,combo_application_id,inventory_item_id,quantity,unit_price,raw_data",
+        order: "added_at.asc,id.asc"
+      });
+    const apps = await getApps(),
+      lines = await getLines();
+    assert.equal(apps.length, 2);
+    assert.equal(lines.length, 2);
+    for (const [i, ap] of apps.entries()) {
+      const proof = h.applications[i],
+        l = lines[i];
+      assert(
+        ap.id === proof.applicationId &&
+          ap.combo_id === h.comboId &&
+          ap.price === proof.comboPrice &&
+          ap.raw_data.definitionRevision === i + 1
+      );
+      assert(
+        l.id === proof.lineId &&
+          l.combo_application_id === ap.id &&
+          l.inventory_item_id === proof.itemId &&
+          l.quantity === proof.includedQuantity &&
+          l.unit_price === 0
+      );
+    }
+    const b = ctx.b;
+    const chip = (p) =>
+      p.locator(".sale-tab-list-section button.tab-chip").filter({ has: p.getByText(fixture, { exact: true }) });
+    await Promise.all(
+      [a, b].map(async (p) => {
+        await p.getByRole("button", { name: "Consumables Tab", exact: true }).click();
+        await chip(p).waitFor();
+      })
+    );
+    await chip(b).evaluate((el) => el.click());
+    await chip(b)
+      .getByText(/₹60\.00/)
+      .waitFor();
+    const ep = db + "/rest/v1/rpc/commit_customer_tab_rejection",
+      reason = "F07 combo history completed " + run + " " + h.trial;
+    for (const rpc of ["reject_customer_tab", "reject_customer_tab_v2"])
+      await b.route(db + "/rest/v1/rpc/" + rpc, (r) => r.abort());
+    await b.route(ep, (r) => {
+      if (r.request().method() !== "POST") return r.continue();
+      const c = r.request().postDataJSON().payload;
+      if (
+        c.organization_id !== org ||
+        c.entity_type !== "customer_tab" ||
+        c.entity_id !== tab.id ||
+        c.mutation_kind !== "rejectCustomerTab" ||
+        c.payload.reason !== reason ||
+        c.payload.expected_revision !== tab.updated_at
+      )
+        return r.abort();
+      report.rejectionRevision = c.payload.expected_revision;
+      return r.continue();
+    });
+    b.once("dialog", (d) =>
+      d.type() === "prompt" && /reason.*reject/i.test(d.message()) ? d.accept(reason) : d.dismiss()
+    );
+    const [res] = await Promise.all([
+      b.waitForResponse((r) => r.url() === ep && r.request().method() === "POST"),
+      b.getByRole("button", { name: "Reject Tab", exact: true }).click()
+    ]);
+    const ack = await res.json();
+    assert(res.ok() && ack.entity_id === tab.id && ack.event_id, JSON.stringify(ack));
+    await Promise.all([a, b].map((p) => chip(p).waitFor({ state: "detached", timeout: 60000 })));
+    assert.deepEqual(await getApps(), apps);
+    assert.deepEqual(await getLines(), lines);
+    report.rejectedHistoryTab = { id: tab.id, eventId: ack.event_id, historicalRowsUnchanged: true };
+    flush();
+  }
   const tabs = await rows("customer_tabs", {
     customer_name: "like.F07 Combo Tab " + run + " *",
     select: "id,status,closed_bill_id,close_disposition"
@@ -71,6 +170,7 @@ module.exports = async function cleanupCombos(ctx) {
       const suffix = c.id.slice(6),
         mid = "f07-combo-clean-" + suffix;
       const cmd = {
+        user_id: first.subject,
         organization_id: org,
         mutation_kind: "saveComboDefinition",
         mutation_id: mid,
