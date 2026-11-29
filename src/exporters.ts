@@ -1,4 +1,4 @@
-import { readSectionSnapshot } from "./sectionSnapshot";
+import { validatedSectionPricing } from "./sectionSnapshot";
 import type { ReceiptCopy } from "./receiptPrinter";
 import { jsPDF } from "jspdf";
 import * as XLSX from "xlsx";
@@ -113,7 +113,7 @@ export function receiptCopyLabels(bill: ReceiptBalance): ("CUSTOMER" | "VENUE")[
 }
 
 function sectionItems(bill: Bill): string | undefined {
-  const pricing = readSectionSnapshot(bill.sectionPricing, bill);
+  const pricing = validatedSectionPricing(bill);
   if (!pricing) return;
   const amounts = new Intl.NumberFormat("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const byLine = new Map(pricing.lines.map(line => [line.lineId, line]));

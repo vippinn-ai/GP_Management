@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { mapNormalizedBill } from "./dataGateway/normalizedBillRegister";
 import type { Bill, Payment } from "./types";
 import { receiptCopies, pdfSafeText, receiptBalanceRows, receiptCopyLabels, receiptPaymentRows } from "./exporters";
 
@@ -132,6 +133,34 @@ describe("section-priced thermal copies", () => {
     }
     expect(parse(copies[0].html).body.textContent).not.toMatch(/Payment:|PAID|Balance due/);
     expect(receiptCopies(venue, bill, [], [], true).map(copy => copy.copy)).toEqual(["VENUE"]);
+  });
+  it("renders validated section cents when normalized line rounding differs from saved source precision", () => {
+    const original = bill.lines.map(line => ({
+      ...line, quantity: 1, unitPrice: 10.005, subtotal: 10.005, total: 10.005
+    }));
+    const lines = original.map(line => ({...line, unitPrice: 10.01, subtotal: 10.01, total: 10.01}));
+    const pricing = {
+      ...bill.sectionPricing!, sectionDiscounts: {}, wholeBillDiscount: {type: "amount", value: 1.01, reason: "offer"},
+      lines: [{lineId: "snack", section: "Food"}, {lineId: "time", section: "Gaming"}],
+      sections: [
+        {section: "Food", subtotal: 10.01, wholeBillShare: 0.51, discount: 0.51, total: 9.5, lineDiscount: 0, sectionDiscount: 0},
+        {section: "Gaming", subtotal: 10, wholeBillShare: 0.5, discount: 0.5, total: 9.5, lineDiscount: 0, sectionDiscount: 0}
+      ]
+    };
+    const row = {
+      id: "b1", bill_number: "BILL-FRACTION", issued_at: stamp, issued_by_user_id: "cashier", status: "issued",
+      amount_paid: 19, amount_due: 0, total: 19, subtotal: 20.01, bill_discount_amount: 1.01, total_discount_amount: 1.01,
+      created_at_source: stamp, customer_name: null, customer_phone: null, customer_id: null, payment_mode: "cash",
+      station_id: null, session_id: null, round_off_enabled: false, round_off_amount: 0, receipt_type: "digital",
+      replacement_of_bill_id: null, replaced_by_bill_id: null, replaced_at: null, replaced_by_user_id: null, replace_reason: null,
+      voided_at: null, voided_by_user_id: null, void_reason: null, settled_at: null, settled_by_user_id: null,
+      raw_data: {sectionPricing: pricing, lines: original}
+    };
+    const normalized = mapNormalizedBill(row, {lines});
+    const receipt = parse(receiptCopies(venue, normalized, [], [])[0].html);
+    expect(receipt.querySelectorAll(".receipt-section h2")).toHaveLength(2);
+    expect(receipt.body.textContent).toContain("Gaming Subtotal10.00");
+    expect(receipt.body.textContent).toContain("GRAND TOTALRs 19.00");
   });
   it("keeps sub-hundredth hours visible and places rounding immediately before the grand total", () => {
     const pricing = bill.sectionPricing!;
