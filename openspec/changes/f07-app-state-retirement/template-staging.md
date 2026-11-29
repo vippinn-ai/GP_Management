@@ -51,3 +51,17 @@ The first Keep trial passed its business assertions. During its subsequent legac
 ## Mixed-writer observation after Keep
 
 On the initial candidate, Keep and reload met their assertions. The subsequent generic Delete committed and restored the submitting report, but one already-open peer still displayed the row at the 65-second limit. New browser sessions confirmed its absence. A fresh Keep test also passed, including peer deletion, at v820. The original failed check is retained. The database event contained the deleted template ID, audit ID and a full-refresh marker. Browser-side delivery was uninstrumented in that first trial, so its exact cause is unknown.
+
+Both independent reviewers approved correction 4bbac64 against unchanged server 6affc95. An eligible legacy admin event for the next consecutive snapshot version now reads the specific template, override and audit rows in its venue. Missing versions, unexpected keys, malformed events and mixed changes use the full refresh. A second failed targeted read also requests immediate full recovery. The 71-file suite passed all 654 tests, including ordering and read failures. Staging deployed Worker bb906550-7e1f-46ed-a517-3f4e4a233ec5 at 100%. Its public entry index-DNnZoUsQ.js matched SHA-256 132efe4e3d86ab6dd5f77909fdc5383a552a0146868d6e744481031927d66e96. Writer-off entry index-C91QKbi4.js matched SHA-256 815e3f812af0949f0abdf635a0140cd28dbeea09e7d2cbf32404c1834835d733.
+
+## Corrected build, instrumented two-operator run
+
+| Operation | RPC server | Click → HTTP | Actor totals | Observer event arrival | Observer totals | Primary version |
+|---|---:|---:|---:|---:|---:|---:|
+| Create | 357 ms | 648 ms | 893 ms | 1,402 ms | 2,895 ms | 820 → 820 |
+| Edit | 189 ms | 457 ms | 890 ms | 851 ms | 1,896 ms | 821 → 821 |
+| January backfill | 82 ms | 265 ms | 888 ms | 7,103 ms | 9,920 ms | 821 → 821 |
+
+The separate peer override advanced the snapshot to v821. Cleanup advanced it to v822 and both reports returned to baseline. Full November, January 1–15, the range crossing January 1 and the December override agreed with their expected deltas. In this run the observer received the backfill WebSocket event 7.10 seconds after the click, despite the submitting browser receiving HTTP confirmation in 265 ms. The timings are individual staging observations.
+
+In the corrected writer-off replay trial all three target commands recovered successfully with their original receipts. Its final legacy Delete committed, but the observer still displayed the fixture at 65 seconds. Both instrumented browsers had received the target events and neither received the subsequent deletion event in that window. The observer made no follow-up recurring-table read. This case demonstrated a silent missed event independent of the targeted-read retry path. A separate report-visible reconciliation is required before declaring final staging qualification.
