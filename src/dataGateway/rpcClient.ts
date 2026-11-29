@@ -2,6 +2,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { getSupabaseClient } from "../backend";
 import type { ComboAvailabilityPayload, ComboDefinitionPayload, CatalogItemEditPayload, InventoryItemCreationPayload, InventoryItemAvailabilityPayload, InventoryStockMovementPayload, OperationalMutation, OperationalMutationKind } from "../operationalSync";
 import { loadNormalizedCombosByIds, loadNormalizedLiveDataByIds, loadNormalizedAuditLogsByIds, loadNormalizedInventoryItemsByIds, loadNormalizedStockMovementsByIds } from "./normalizedReads";
+import { readTabComboReceipt } from "./tabComboReceipt";
 import { resolveNormalizedOrganizationId } from "./normalizedOrganization";
 import type { OperationalRpcCommitResult } from "./types";
 
@@ -230,7 +231,7 @@ export async function invokeOperationalMutationRpc(
   const client = options.client ?? getSupabaseClient();
   const organizationId = options.organizationId ?? (await resolveNormalizedOrganizationId(client));
   const comboCommand = mutation.kind === "saveComboDefinition" || mutation.kind === "setComboAvailability";
-  if ((comboCommand || mutation.kind === "createInventoryItem") && (!mutation.organizationId || mutation.organizationId !== organizationId)) {
+  if ((comboCommand || mutation.kind === "createInventoryItem" || mutation.confirmTabCombo) && (!mutation.organizationId || mutation.organizationId !== organizationId)) {
     throw new Error("This command belongs to a different or unverified venue. Restore the original venue before retrying.");
   }
   const canonicalHop = mutation.kind === "hopSession" && Boolean(mutation.hopRevision);
@@ -283,6 +284,9 @@ export async function invokeOperationalMutationRpc(
     organizationId,
     rpcName
   });
+  if (mutation.kind === "applyCustomerTabCombo" && mutation.confirmTabCombo) {
+    mapped.tabComboCommit = readTabComboReceipt(mutation, organizationId, toRecord(result.data), mapped.changedRows ?? {});
+  }
   if (comboCommand) {
     const row = toRecord(result.data);
     const command = mutation.payload as ComboDefinitionPayload | ComboAvailabilityPayload;

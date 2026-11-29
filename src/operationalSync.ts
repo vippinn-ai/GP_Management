@@ -222,7 +222,7 @@ interface LinkCustomerTabContinuationPayload {
   auditLogs: AuditLog[];
 }
 
-interface ApplyCustomerTabComboPayload {
+export interface ApplyCustomerTabComboPayload {
   customerTabId: string;
   comboApplication: SessionComboApplication;
   items: CustomerTabItem[];
@@ -344,6 +344,8 @@ export interface OperationalMutation {
   // Pinned when the command is created so retries retain the same server contract.
   hopRevision?: string;
   rejectionRevision?: string;
+  confirmTabCombo?: boolean;
+  tabComboBaseRevision?: string;
   id: string;
   kind: OperationalMutationKind;
   label: string;
@@ -442,7 +444,7 @@ export function findPendingInventoryCreation(
 }
 
 export function hasPinnedOperationalCommand(mutation: OperationalMutation): boolean {
-  return mutation.kind === "setComboAvailability" || mutation.kind === "saveComboDefinition" || mutation.kind === "createInventoryItem" || mutation.kind === "setInventoryItemAvailability" || mutation.kind === "recordInventoryStockMovement" || mutation.kind === "editInventoryItem" || (mutation.kind === "hopSession" && Boolean(mutation.hopRevision)) ||
+  return (mutation.kind === "applyCustomerTabCombo" && mutation.confirmTabCombo === true) || mutation.kind === "setComboAvailability" || mutation.kind === "saveComboDefinition" || mutation.kind === "createInventoryItem" || mutation.kind === "setInventoryItemAvailability" || mutation.kind === "recordInventoryStockMovement" || mutation.kind === "editInventoryItem" || (mutation.kind === "hopSession" && Boolean(mutation.hopRevision)) ||
     ((mutation.kind === "rejectSession" || mutation.kind === "rejectCustomerTab") && Boolean(mutation.rejectionRevision));
 }
 
@@ -1127,6 +1129,10 @@ export function rebasePendingMutations(remoteData: AppData, mutations: Operation
     // A closed row can be the result of our own interrupted command. Only the
     // server ledger can distinguish that outcome from another operator's action.
     if (hasPinnedOperationalCommand(mutation)) {
+      if (mutation.kind === "applyCustomerTabCombo" && mutation.confirmTabCombo && mutation.optimistic !== false &&
+          appData.customerTabs.some(tab => tab.id === mutation.entityId && tab.status === "open") && mutation.status !== "failed") {
+        appData = applyOperationalMutation(appData, mutation, { skipValidation: true });
+      }
       pendingMutations.push({ ...mutation, status: mutation.status === "syncing" ? "pending" : mutation.status });
       continue;
     }

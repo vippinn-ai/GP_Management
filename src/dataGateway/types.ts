@@ -1,5 +1,5 @@
 import type { RemoteAppDataSnapshot, SaveRemoteTelemetryOptions } from "../backend";
-import type { OperationalMutation } from "../operationalSync";
+import type { ApplyCustomerTabComboPayload, OperationalMutation } from "../operationalSync";
 import type {
   AppData,
   AuditLog,
@@ -20,6 +20,7 @@ import type {
 } from "../types";
 
 export interface OperationalRpcCommitResult {
+  tabComboCommit?: { before: string; after: string; applied: ApplyCustomerTabComboPayload };
   savedCombo?: ComboPackage;
   editedCatalogItem?: InventoryItem;
   canonicalChange?: Partial<Pick<AppData, "sessions" | "sessionPauseLogs" | "customerTabs" | "auditLogs" | "stockMovements">>;

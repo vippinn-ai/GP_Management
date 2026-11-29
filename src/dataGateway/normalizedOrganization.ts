@@ -39,6 +39,10 @@ export function rememberNormalizedOrganizationId(organizationId: string | null |
   }
 }
 
+export function getCachedNormalizedOrganizationId(): string | undefined {
+  return cachedOrganizationId;
+}
+
 export function clearCachedNormalizedOrganizationId(): void {
   cachedOrganizationId = undefined;
   pendingOrganizationId = undefined;

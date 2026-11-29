@@ -1,3 +1,4 @@
+import { applyConfirmedTabCombo, hasObservedTabCombo, tabRevisionToken } from "./tabComboReceipt";
 import type { BackendFeatureFlags } from "./featureFlags";
 import { invokeAdminDataChangeRpc } from "./adminDataRpcClient";
 import { appStateRemoteDataGateway } from "./appStateGateway";
@@ -428,6 +429,20 @@ export function createNormalizedRemoteDataGateway(_flags: BackendFeatureFlags): 
     let data = snapshot.appData;
     for (const [id, receipt] of unobservedDefinitions) {
       if (receipt.organizationId !== snapshot.organizationId) continue;
+      if (receipt.tabComboCommit) {
+        const commit = receipt.tabComboCommit;
+        const observed = snapshot.appData.customerTabs.find(tab => tab.id === commit.applied.customerTabId);
+        if (hasObservedTabCombo(observed, commit)) {
+          unobservedDefinitions.delete(id);
+        } else if (observed?.status === "open" && tabRevisionToken(observed.remoteRevision) !== tabRevisionToken(commit.before)) {
+          // A parent and its separately read children can straddle a write. Display its rows but require
+          // a coherent read before their revision can authorize a destructive action.
+          data = { ...data, customerTabs: data.customerTabs.map(tab => tab.id === observed.id ? { ...tab, remoteRevision: undefined } : tab) };
+        } else {
+          data = applyConfirmedTabCombo(data, commit);
+        }
+        continue;
+      }
       if (receipt.savedCombo) {
         const observed = snapshot.appData.combos.find(combo => combo.id === receipt.savedCombo!.id);
         if (observed && (observed.definitionRevision ?? 0) >= (receipt.savedCombo.definitionRevision ?? 0) &&
@@ -612,7 +627,7 @@ export function createNormalizedRemoteDataGateway(_flags: BackendFeatureFlags): 
   if (_flags.rpcOperationalWrites) {
     gateway.commitOperationalMutation = async (mutation) => {
       const receipt = await invokeOperationalMutationRpc(mutation);
-      if ((mutation.kind === "createInventoryItem" && receipt.editedCatalogItem) || receipt.savedCombo) {
+      if ((mutation.kind === "createInventoryItem" && receipt.editedCatalogItem) || receipt.savedCombo || receipt.tabComboCommit) {
         unobservedDefinitions.set(mutation.id, receipt);
       }
       return receipt;

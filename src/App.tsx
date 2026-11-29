@@ -85,7 +85,8 @@ import {
   estimateCheckoutPayloadBytes,
   recordCheckoutTelemetrySample
 } from "./checkoutTelemetry";
-import { resolveNormalizedOrganizationId } from "./dataGateway/normalizedOrganization";
+import { applyConfirmedTabCombo, tabRevisionToken } from "./dataGateway/tabComboReceipt";
+import { getCachedNormalizedOrganizationId, resolveNormalizedOrganizationId } from "./dataGateway/normalizedOrganization";
 import { runQaControlledNormalizedRead } from "./qa/normalizedReadFailure";
 import type {
   AppData,
@@ -2468,6 +2469,9 @@ export default function App() {
             const result = await defaultRemoteDataGateway.commitOperationalMutation(mutation);
             const lineReconciliation = getCustomerTabLineIdReconciliation(mutation, result);
             let reconciledData = reconcileOperationalRpcResult(appDataRef.current, mutation, result);
+            if (result.tabComboCommit) {
+              reconciledData = applyConfirmedTabCombo(reconciledData, result.tabComboCommit);
+            }
             if (result.canonicalChange) {
               reconciledData = mergeNormalizedAppDataOverlay(reconciledData, result.canonicalChange, result.editedCatalogItem, result.savedCombo);
             } else if (mutation.optimistic === false || shouldReapplyAcknowledgedOperationalMutation(mutation.kind)) {
@@ -4736,6 +4740,11 @@ export default function App() {
       window.alert("Open a customer tab and choose an active consumables combo first.");
       return;
     }
+    if (pendingOperationalMutationsRef.current.some(entry => entry.kind === "applyCustomerTabCombo" &&
+        entry.confirmTabCombo && entry.entityId === customerTabId && entry.status === "failed")) {
+      showLiveSyncAlert("Recover the unconfirmed combo application in Live actions before applying another combo.");
+      return;
+    }
     const comboApplication = buildComboApplication(combo, sellableInventoryOptions, choices);
     if (!comboApplication) {
       window.alert("Select all required combo choices before applying this combo.");
@@ -4750,7 +4759,7 @@ export default function App() {
       return;
     }
     const appliedAt = comboApplication.appliedAt;
-    commitOperationalChange(createOperationalMutation(
+    const mutation = createOperationalMutation(
       "applyCustomerTabCombo",
       "Applying customer tab combo",
       "customer_tab",
@@ -4769,7 +4778,20 @@ export default function App() {
           userId: activeUser.id
         }
       }
-    ));
+    );
+    if (!mutation) return;
+    if (backendConfigured && BACKEND_FEATURE_FLAGS.normalizedTabRejection) {
+      const venue = getCachedNormalizedOrganizationId();
+      if (!venue) {
+        showLiveSyncAlert("Refresh this venue before applying the combo.");
+        return;
+      }
+      mutation.organizationId = venue;
+      mutation.confirmTabCombo = true;
+      mutation.tabComboBaseRevision = targetTab.remoteRevision;
+      mutation.retryPolicy = "manual";
+    }
+    commitOperationalChange(mutation);
   }
 
   function updateCustomerTabItemQuantity(customerTabId: string, lineId: string, quantity: number) {
@@ -5346,8 +5368,8 @@ export default function App() {
         mutation.retryPolicy === "manual" &&
         mutation.status === "failed"
     );
-    if (hasPendingOperationalForCustomerTab(customerTabId) && !retryMutation) {
-      window.alert("This customer tab has pending sync changes. Please wait for sync to finish before rejecting it.");
+    if (hasPendingOperationalMutationForEntity(pendingOperationalMutationsRef.current.filter(entry => entry.id !== retryMutation?.id), "customer_tab", customerTabId)) {
+      showLiveSyncAlert("This customer tab has pending sync changes. Please wait for sync to finish before rejecting it.");
       scheduleOperationalSync(0);
       return;
     }
@@ -5362,6 +5384,12 @@ export default function App() {
         return;
       }
       finishReject();
+      return;
+    }
+    const latestTab = appDataRef.current.customerTabs.find(entry => entry.id === customerTabId);
+    if (BACKEND_FEATURE_FLAGS.normalizedTabRejection && (!latestTab || latestTab.status !== "open" ||
+        tabRevisionToken(latestTab.remoteRevision) !== tabRevisionToken(tab.remoteRevision))) {
+      showLiveSyncAlert("The tab changed. Review the updated tab before rejecting it.");
       return;
     }
     const reason = window.prompt("Enter reason for rejecting this consumables tab:");
