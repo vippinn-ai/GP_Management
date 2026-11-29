@@ -7,24 +7,158 @@ declare
   target oid:='public.f07_check_combo_application()'::regprocedure;
   body text;
   definition text;
-  anchor text:='  if not definition.definition_owned then return null; end if;';
-  guard text:='  if not definition.active or (definition.availability_owned and new.raw_data->''definitionRevision'' is distinct from to_jsonb(definition.definition_revision)) then perform public.raise_operational_rpc_error(''combo_definition_changed'',''Combo availability changed. Refresh before applying.'', ''{}''::jsonb); end if;';
   legacy oid:='public.f07_guard_legacy_combos(text,jsonb,jsonb,text)'::regprocedure;
   old_condition text:='if found and prior.definition_owned then';
   new_condition text:='if found and (prior.definition_owned or prior.availability_owned) then';
 begin
   select replace(prosrc,chr(13),''),replace(pg_get_functiondef(oid),chr(13),'')
     into strict body,definition from pg_proc where oid=target and prosecdef;
-  if md5(replace(body,guard||chr(10),'')) <> '4fa7b566c5a297430e92ed2fb882cab7' or strpos(body,anchor)=0 then
-    raise exception 'Unrecognized F07 application gate';
-  end if;
-  if strpos(body,guard)=0 then execute replace(definition,anchor,guard||chr(10)||anchor); end if;
+  if md5(body) not in ('4fa7b566c5a297430e92ed2fb882cab7', '228d6dc519cea0f4e393a328f5790574', '97cf4090ea88cba62fa727f7847b53f5') then raise exception 'Unrecognized F07 application gate'; end if;
   select replace(prosrc,chr(13),''),replace(pg_get_functiondef(oid),chr(13),'')
     into strict body,definition from pg_proc where oid=legacy;
   if md5(replace(body,new_condition,old_condition)) <> 'ff17554cb48de9c1466bfa7463553623' then raise exception 'Unrecognized F07 legacy combo guard'; end if;
   if strpos(body,old_condition)>0 then execute replace(definition,old_condition,new_condition); end if;
 end;
 $adapter$;
+
+-- Historical JSON used the UI mapper's quantity default, excluded blank IDs
+-- and kept array order. These pure functions read only their argument.
+create or replace function public.f07_combo_legacy_quantity(v jsonb)
+returns numeric language sql immutable set search_path=pg_catalog as $$
+  select case when jsonb_typeof(v) in ('number','string')
+    and btrim(v#>>'{}') ~ '^[+-]?([0-9]+([.][0-9]*)?|[.][0-9]+)([Ee][+-]?[0-9]+)?$'
+    and pg_input_is_valid(btrim(v#>>'{}'),'numeric')
+    then greatest(1,trunc((v#>>'{}')::numeric)) else 1 end;
+$$;
+create or replace function public.f07_combo_legacy_ids(v jsonb)
+returns jsonb language sql immutable set search_path=pg_catalog as $$
+  select coalesce(jsonb_agg(btrim(x#>>'{}') order by ord),'[]'::jsonb)
+    from jsonb_array_elements(case when jsonb_typeof(v)='array' then v else '[]'::jsonb end) with ordinality as elements(x,ord)
+    where jsonb_typeof(x)='string' and btrim(x#>>'{}')<>'';
+$$;
+create or replace function public.f07_combo_legacy_recipe(v jsonb)
+returns jsonb language sql immutable set search_path=pg_catalog as $$
+  select v||jsonb_build_object('stationIds',public.f07_combo_legacy_ids(v->'stationIds'),
+    'fixedItems',coalesce((select jsonb_agg(jsonb_build_object('id',f->>'id','sellableOptionId',
+      case when jsonb_typeof(f->'sellableOptionId')='string' and btrim(f->>'sellableOptionId')<>'' then f->>'sellableOptionId' else '' end,
+      'quantity',public.f07_combo_legacy_quantity(f->'quantity')) order by ord)
+      from jsonb_array_elements(case when jsonb_typeof(v->'fixedItems')='array' then v->'fixedItems' else '[]'::jsonb end) with ordinality as fixed(f,ord)
+      where jsonb_typeof(f->'id')='string' and btrim(f->>'id')<>''),'[]'::jsonb),
+    'choiceGroups',coalesce((select jsonb_agg(jsonb_build_object('id',g->>'id','label',
+      case when jsonb_typeof(g->'label')='string' and btrim(g->>'label')<>'' then g->>'label' else 'Choice group' end,
+      'requiredQuantity',public.f07_combo_legacy_quantity(g->'requiredQuantity'),'optionIds',public.f07_combo_legacy_ids(g->'optionIds')) order by ord)
+      from jsonb_array_elements(case when jsonb_typeof(v->'choiceGroups')='array' then v->'choiceGroups' else '[]'::jsonb end) with ordinality as groups(g,ord)
+      where jsonb_typeof(g->'id')='string' and btrim(g->>'id')<>''),'[]'::jsonb));
+$$;
+revoke all on function public.f07_combo_legacy_quantity(jsonb),public.f07_combo_legacy_ids(jsonb),public.f07_combo_legacy_recipe(jsonb) from public,anon;
+grant execute on function public.f07_combo_legacy_quantity(jsonb),public.f07_combo_legacy_ids(jsonb),public.f07_combo_legacy_recipe(jsonb) to authenticated;
+
+-- The aggregate returns complete child arrays inside each parent row, including
+-- archived options and each legacy raw fallback. It shares the parent revision's
+-- statement snapshot and avoids PostgREST's per-relationship response row cap.
+create or replace function public.read_combo_availability_recipes(p_organization_id text,p_ids text[])
+returns setof public.combos language plpgsql stable security invoker set search_path=public as $$
+begin
+  if auth.uid() is null or public.current_user_has_org_access(p_organization_id) is not true then
+    raise exception 'This organization is unavailable.' using errcode='42501', detail='{"code":"organization_access_denied"}';
+  end if;
+  if p_ids is null or cardinality(p_ids)>100 then
+    raise exception 'Request at most 100 combo IDs.' using errcode='22023', detail='{"code":"invalid_payload"}';
+  end if;
+  return query
+    select resolved.* from public.combos c
+    cross join lateral jsonb_populate_record(c, jsonb_build_object('raw_data',
+      case when c.definition_owned then c.raw_data else public.f07_combo_legacy_recipe(c.raw_data||jsonb_build_object(
+        'stationIds', coalesce((select jsonb_agg(st.station_id order by st.station_id) from public.combo_station_targets st
+          where st.organization_id=c.organization_id and st.combo_id=c.id),c.raw_data->'stationIds','[]'::jsonb),
+        'fixedItems', coalesce((select jsonb_agg(jsonb_build_object('id',f.id,'sellableOptionId',f.sellable_option_id,'quantity',f.quantity) order by f.created_at,f.id)
+          from public.combo_fixed_items f where f.organization_id=c.organization_id and f.combo_id=c.id),c.raw_data->'fixedItems','[]'::jsonb),
+        'choiceGroups', coalesce((select jsonb_agg(jsonb_build_object('id',g.id,'label',g.label,'requiredQuantity',g.required_quantity,
+          'optionIds',coalesce((select jsonb_agg(o.option_id order by o.option_id) from public.combo_choice_options o
+            where o.organization_id=g.organization_id and o.combo_id=g.combo_id and o.choice_group_id=g.id),g.raw_data->'optionIds','[]'::jsonb))
+          order by g.created_at,g.id) from public.combo_choice_groups g where g.organization_id=c.organization_id and g.combo_id=c.id),c.raw_data->'choiceGroups','[]'::jsonb)
+      )) end)) resolved
+    where c.organization_id=p_organization_id and c.id=any(p_ids) order by c.id;
+end;
+$$;
+revoke all on function public.read_combo_availability_recipes(text,text[]) from public,anon;
+grant execute on function public.read_combo_availability_recipes(text,text[]) to authenticated;
+
+create or replace function public.f07_check_combo_application()
+returns trigger language plpgsql security definer set search_path=public as $$
+declare
+  recipe jsonb; group_definition jsonb; definition public.combos%rowtype; grp jsonb; selection jsonb; option_key text; expected jsonb;
+  all_selections jsonb; expected_fixed jsonb; actual_fixed jsonb; actual_lines jsonb; expected_lines jsonb; station text;
+begin
+  select * into definition from public.combos where organization_id=new.organization_id and id=new.combo_id for share;
+  if not found then perform public.raise_operational_rpc_error('combo_definition_changed','The combo is unavailable in this organization.', '{}'::jsonb); end if;
+  if not definition.active then perform public.raise_operational_rpc_error('combo_definition_changed','This combo has been archived.', '{}'::jsonb); end if;
+  if not (definition.definition_owned or definition.availability_owned) then return null; end if;
+  if definition.definition_owned then recipe:=definition.raw_data;
+  else select r.raw_data into strict recipe from public.read_combo_availability_recipes(new.organization_id,array[new.combo_id]) r;
+  end if;
+  if jsonb_typeof(recipe->'fixedItems') is distinct from 'array' or jsonb_typeof(recipe->'choiceGroups') is distinct from 'array'
+    or jsonb_typeof(recipe->'stationIds') is distinct from 'array' or new.raw_data->'definitionRevision' is distinct from to_jsonb(definition.definition_revision)
+    or new.combo_name<>definition.name or new.price<>definition.price or new.included_minutes<>definition.included_minutes
+    or jsonb_typeof(new.fixed_items) is distinct from 'array' or jsonb_typeof(new.choices) is distinct from 'array'
+  then perform public.raise_operational_rpc_error('combo_definition_changed','Refresh the combo and its selections before applying.', '{}'::jsonb); end if;
+  if tg_table_name='session_combo_applications' then
+    select station_id into station from public.sessions where organization_id=new.organization_id and id=new.session_id;
+    if definition.type<>'game' or ((recipe->'stationIds') ? station) is not true
+    then perform public.raise_operational_rpc_error('combo_definition_changed','This combo is unavailable on the selected station.', '{}'::jsonb); end if;
+  elsif definition.type<>'consumables' then
+    perform public.raise_operational_rpc_error('combo_definition_changed','This combo is unavailable on a customer tab.', '{}'::jsonb);
+  end if;
+
+  select coalesce(jsonb_agg(jsonb_build_array(f->>'sellableOptionId',f->'quantity') order by f->>'sellableOptionId',f->'quantity'),'[]') into expected_fixed
+    from jsonb_array_elements(recipe->'fixedItems') f;
+  select coalesce(jsonb_agg(jsonb_build_array(k,v->'quantity') order by k,v->'quantity'),'[]') into actual_fixed
+    from jsonb_array_elements(new.fixed_items) v cross join lateral
+      (select (v->>'inventoryItemId')||coalesce('::variant::'||(v->>'saleVariantId'),'') k) key;
+  if actual_fixed<>expected_fixed or jsonb_array_length(new.choices)<>jsonb_array_length(recipe->'choiceGroups')
+    or exists(select 1 from jsonb_array_elements(new.choices) ch group by ch->>'groupId' having count(*)>1)
+  then perform public.raise_operational_rpc_error('combo_definition_changed','The included items or choice groups have changed.', '{}'::jsonb); end if;
+  all_selections:=new.fixed_items;
+  for grp in select value from jsonb_array_elements(new.choices) loop
+    if jsonb_typeof(grp->'selections') is distinct from 'array' then
+      perform public.raise_operational_rpc_error('combo_definition_changed','Review the combo choices before applying.', '{}'::jsonb);
+    end if;
+    select g into group_definition from jsonb_array_elements(recipe->'choiceGroups') g where g->>'id'=grp->>'groupId';
+    if not found or group_definition->>'label' is distinct from grp->>'groupLabel'
+      or jsonb_typeof(group_definition->'optionIds') is distinct from 'array'
+      or (group_definition->>'requiredQuantity')::numeric is distinct from (
+        select sum(case when jsonb_typeof(s->'quantity')='number' then (s->>'quantity')::numeric end) from jsonb_array_elements(grp->'selections') s)
+      or exists(select 1 from jsonb_array_elements(grp->'selections') s where not ((group_definition->'optionIds') ?
+        ((s->>'inventoryItemId')||coalesce('::variant::'||(s->>'saleVariantId'),''))))
+    then perform public.raise_operational_rpc_error('combo_definition_changed','The selected choices no longer match this combo.', '{}'::jsonb); end if;
+    all_selections:=all_selections||(grp->'selections');
+  end loop;
+  for selection in select value from jsonb_array_elements(all_selections) loop
+    option_key:=(selection->>'inventoryItemId')||coalesce('::variant::'||(selection->>'saleVariantId'),'');
+    expected:=public.f07_combo_option(new.organization_id,option_key);
+    if expected is null or selection-'quantity'<>expected or jsonb_typeof(selection->'quantity') is distinct from 'number'
+      or selection->>'quantity' !~ '^[1-9][0-9]{0,8}$' then
+      perform public.raise_operational_rpc_error('combo_definition_changed','An included inventory option changed. Review the combo.', '{}'::jsonb);
+    end if;
+  end loop;
+
+  select coalesce(jsonb_agg(snap order by snap),'[]') into expected_lines from (
+    select jsonb_build_array(s->>'inventoryItemId',s->>'saleVariantId',s->>'name',s->'quantity',s->'stockUnitsPerSale',0,new.combo_id) snap
+    from jsonb_array_elements(all_selections) s) expected_items;
+  if tg_table_name='session_combo_applications' then
+    select coalesce(jsonb_agg(snap order by snap),'[]') into actual_lines from (
+      select jsonb_build_array(inventory_item_id,sale_variant_id,name,quantity,stock_units_per_sale,unit_price,combo_id) snap from public.session_items
+      where organization_id=new.organization_id and session_id=new.session_id and combo_application_id=new.id) lines;
+  else
+    select coalesce(jsonb_agg(snap order by snap),'[]') into actual_lines from (
+      select jsonb_build_array(inventory_item_id,sale_variant_id,name,quantity,stock_units_per_sale,unit_price,combo_id) snap from public.customer_tab_items
+      where organization_id=new.organization_id and customer_tab_id=new.customer_tab_id and combo_application_id=new.id) lines;
+  end if;
+  if actual_lines<>expected_lines then perform public.raise_operational_rpc_error('combo_definition_changed','The included sale lines do not match the combo.', '{}'::jsonb); end if;
+  return null;
+end;
+$$;
+revoke all on function public.f07_check_combo_application() from public,anon,authenticated;
 
 create or replace function public.commit_combo_availability(payload jsonb)
 returns jsonb language plpgsql security definer set search_path=public as $$
