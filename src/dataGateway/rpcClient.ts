@@ -1,5 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { isExpenseCommand, type ExpenseCreatePayload, type ExpenseDeletePayload } from "../operationalSync";
+import type { ExpenseTemplate } from "../types";
+import { isExpenseTemplateCommand, type TemplatePayload, isExpenseCommand, type ExpenseCreatePayload, type ExpenseDeletePayload } from "../operationalSync";
 import { tabRevisionToken } from "./tabComboReceipt";
 import { getSupabaseClient } from "../backend";
 import type { ComboAvailabilityPayload, ComboDefinitionPayload, CatalogItemEditPayload, InventoryItemCreationPayload, InventoryItemAvailabilityPayload, InventoryStockMovementPayload, OperationalMutation, OperationalMutationKind } from "../operationalSync";
@@ -11,6 +12,9 @@ import type { OperationalRpcCommitResult } from "./types";
 const OPERATIONAL_RPC_TIMEOUT_MS = 15_000;
 
 export const OPERATIONAL_RPC_FUNCTION_NAMES: Record<OperationalMutationKind, string> = Object.freeze({
+  createExpenseTemplate: "commit_recurring_expense_template",
+  editExpenseTemplate: "commit_recurring_expense_template",
+  backfillExpenseTemplate: "commit_recurring_expense_template",
   createExpense: "commit_one_off_expense",
   deleteExpense: "commit_one_off_expense",
   setComboAvailability: "commit_combo_availability",
@@ -234,7 +238,8 @@ export async function invokeOperationalMutationRpc(
 ): Promise<OperationalRpcCommitResult> {
   const client = options.client ?? getSupabaseClient();
   const organizationId = options.organizationId ?? (await resolveNormalizedOrganizationId(client));
-  const expenseCommand = isExpenseCommand(mutation.kind);
+  const templateCommand = isExpenseTemplateCommand(mutation.kind);
+  const expenseCommand = isExpenseCommand(mutation.kind) || templateCommand;
   const comboCommand = mutation.kind === "saveComboDefinition" || mutation.kind === "setComboAvailability";
   if ((expenseCommand || comboCommand || mutation.kind === "createInventoryItem" || mutation.confirmTabCombo) && (!mutation.organizationId || mutation.organizationId !== organizationId)) {
     throw new Error("This command belongs to a different or unverified venue. Restore the original venue before retrying.");
@@ -292,7 +297,34 @@ export async function invokeOperationalMutationRpc(
   if (mutation.kind === "applyCustomerTabCombo" && mutation.confirmTabCombo) {
     mapped.tabComboCommit = readTabComboReceipt(mutation, organizationId, toRecord(result.data), mapped.changedRows ?? {});
   }
-  if (expenseCommand) {
+  if (isExpenseTemplateCommand(mutation.kind)) {
+    const row = toRecord(result.data);
+    const template = toRecord(row.template);
+    const audit = toRecord(row.audit_log);
+    const command = mutation.payload as TemplatePayload;
+    const action = { createExpenseTemplate: "expense_template_created", editExpenseTemplate: "expense_template_updated",
+      backfillExpenseTemplate: "expense_template_backfilled" }[mutation.kind];
+    const changed = (key: string, id: string) => {
+      const ids = mapped.changedRows?.[key];
+      return Array.isArray(ids) && ids.length === 1 && ids[0] === id;
+    };
+    if (!mapped.eventId || row.organization_id !== organizationId || row.actor_id !== mutation.userId ||
+        row.mutation_kind !== mutation.kind || row.entity_type !== "expense_template" ||
+        row.entity_id !== mutation.entityId || row.mutation_id !== mutation.id ||
+        !changed("expense_templates", mutation.entityId) || !changed("audit_logs", command.audit_log_id) ||
+        !changed("operational_events", mapped.eventId) || audit.id !== command.audit_log_id ||
+        audit.entityType !== "expense_template" || audit.entityId !== mutation.entityId ||
+        audit.action !== action || audit.userId !== mutation.userId || template.id !== mutation.entityId ||
+        template.remoteOrganizationId !== organizationId || !tabRevisionToken(template.remoteRevision) ||
+        (mutation.kind === "createExpenseTemplate" && template.createdByUserId !== mutation.userId) ||
+        ("template" in command
+          ? Object.entries(command.template).some(([key, value]) => (template[key] ?? undefined) !== value)
+          : template.startMonth !== command.january_month)) {
+      throw new Error("The recurring template receipt could not be verified. Recover the original action in Live actions.");
+    }
+    mapped.confirmedTemplate = template as unknown as ExpenseTemplate;
+  }
+  if (isExpenseCommand(mutation.kind)) {
     const row = toRecord(result.data);
     const audit = toRecord(row.audit_log);
     const command = mutation.payload as ExpenseCreatePayload | ExpenseDeletePayload;

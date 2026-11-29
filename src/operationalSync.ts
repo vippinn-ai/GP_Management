@@ -6,6 +6,7 @@ import type {
   CustomerTab,
   CustomerTabItem,
   Expense,
+  ExpenseTemplate,
   InventoryItem,
   Session,
   SessionComboApplication,
@@ -26,6 +27,9 @@ import {
 export const PENDING_OPERATION_STORAGE_KEY = "game-parlour-management-system/pending-operations/v1";
 
 export type OperationalMutationKind =
+  | "createExpenseTemplate"
+  | "editExpenseTemplate"
+  | "backfillExpenseTemplate"
   | "createExpense"
   | "deleteExpense"
   | "editInventoryItem"
@@ -321,6 +325,15 @@ export type ExpenseCreatePayload = {
 };
 export type ExpenseDeletePayload = { expected_revision: string; audit_log_id: string };
 
+export type TemplateKind = "createExpenseTemplate" | "editExpenseTemplate" | "backfillExpenseTemplate";
+export type TemplateFields = Pick<ExpenseTemplate, "title" | "category" | "amount" | "frequency" | "startMonth" | "active" | "notes">;
+export type TemplatePayload = { audit_log_id: string; expected_revision?: string; template: TemplateFields } |
+  { audit_log_id: string; expected_revision: string; january_month: string };
+
+export function isExpenseTemplateCommand(kind: OperationalMutationKind): kind is TemplateKind {
+  return kind === "createExpenseTemplate" || kind === "editExpenseTemplate" || kind === "backfillExpenseTemplate";
+}
+
 export function isExpenseCommand(kind: OperationalMutationKind) {
   return kind === "createExpense" || kind === "deleteExpense";
 }
@@ -328,11 +341,12 @@ export function isExpenseCommand(kind: OperationalMutationKind) {
 export function getOperationalConflictRefresh(conflicts: OperationalMutation[]) {
   return {
     expenses: conflicts.some(mutation => isExpenseCommand(mutation.kind)),
-    snapshot: conflicts.some(mutation => !isExpenseCommand(mutation.kind))
+    snapshot: conflicts.some(mutation => !isExpenseCommand(mutation.kind) && !isExpenseTemplateCommand(mutation.kind))
   };
 }
 
 export type OperationalMutationPayload =
+  | TemplatePayload
   | ExpenseCreatePayload
   | ExpenseDeletePayload
   | ComboAvailabilityPayload
@@ -375,7 +389,8 @@ export interface OperationalMutation {
   createdAt: string;
   baseVersion: number;
   status: OperationalSyncStatus;
-  entityType: "session" | "customer_tab" | "inventory_item" | "combo" | "expense";
+  templateOfferMonth?: string;
+  entityType: "expense_template" | "session" | "customer_tab" | "inventory_item" | "combo" | "expense";
   entityId: string;
   payload: OperationalMutationPayload;
   failureReason?: string;
@@ -466,7 +481,7 @@ export function findPendingInventoryCreation(
 }
 
 export function hasPinnedOperationalCommand(mutation: OperationalMutation): boolean {
-  return isExpenseCommand(mutation.kind) || (mutation.kind === "applyCustomerTabCombo" && mutation.confirmTabCombo === true) || mutation.kind === "setComboAvailability" || mutation.kind === "saveComboDefinition" || mutation.kind === "createInventoryItem" || mutation.kind === "setInventoryItemAvailability" || mutation.kind === "recordInventoryStockMovement" || mutation.kind === "editInventoryItem" || (mutation.kind === "hopSession" && Boolean(mutation.hopRevision)) ||
+  return isExpenseTemplateCommand(mutation.kind) || isExpenseCommand(mutation.kind) || (mutation.kind === "applyCustomerTabCombo" && mutation.confirmTabCombo === true) || mutation.kind === "setComboAvailability" || mutation.kind === "saveComboDefinition" || mutation.kind === "createInventoryItem" || mutation.kind === "setInventoryItemAvailability" || mutation.kind === "recordInventoryStockMovement" || mutation.kind === "editInventoryItem" || (mutation.kind === "hopSession" && Boolean(mutation.hopRevision)) ||
     ((mutation.kind === "rejectSession" || mutation.kind === "rejectCustomerTab") && Boolean(mutation.rejectionRevision));
 }
 
@@ -662,6 +677,9 @@ function getSessionPayload(mutation: OperationalMutation): StartSessionPayload {
 export function validateOperationalMutation(appData: AppData, mutation: OperationalMutation): OperationalValidationResult {
   switch (mutation.kind) {
     case "setComboAvailability":
+    case "createExpenseTemplate":
+    case "editExpenseTemplate":
+    case "backfillExpenseTemplate":
     case "createExpense":
     case "deleteExpense":
     case "saveComboDefinition":
@@ -857,7 +875,7 @@ export function applyOperationalMutation(
   options?: { skipValidation?: boolean }
 ): AppData {
   // The report and Realtime read the committed row. A receipt may predate a peer delete.
-  if (isExpenseCommand(mutation.kind)) return source;
+  if (isExpenseCommand(mutation.kind) || isExpenseTemplateCommand(mutation.kind)) return source;
   const appData = cloneValue(source);
   if (!options?.skipValidation) {
     const validation = validateOperationalMutation(appData, mutation);
@@ -1149,7 +1167,7 @@ export function applyOperationalMutation(
 type OperationalViewer = { userId?: string | null; organizationId?: string };
 
 export function canViewPendingMutation(mutation: OperationalMutation, viewer?: OperationalViewer) {
-  if (!isExpenseCommand(mutation.kind) && !(mutation.kind === "applyCustomerTabCombo" && mutation.confirmTabCombo)) return true;
+  if (!isExpenseTemplateCommand(mutation.kind) && !isExpenseCommand(mutation.kind) && !(mutation.kind === "applyCustomerTabCombo" && mutation.confirmTabCombo)) return true;
   return Boolean(viewer?.userId && viewer.organizationId &&
     mutation.userId === viewer.userId && mutation.organizationId === viewer.organizationId);
 }
@@ -1244,13 +1262,14 @@ export function loadPendingOperationalMutations(): OperationalMutation[] {
   }
 }
 
-export function savePendingOperationalMutations(mutations: OperationalMutation[]) {
+export function savePendingOperationalMutations(mutations: OperationalMutation[], durable = false) {
   if (typeof window === "undefined") {
     return;
   }
   try {
     window.localStorage.setItem(PENDING_OPERATION_STORAGE_KEY, JSON.stringify(mutations));
   } catch (error) {
+    if (durable) throw new Error("Browser storage is unavailable. Free space or allow site storage before submitting the template.");
     console.warn("Unable to cache pending operational mutations locally.", error);
   }
 }

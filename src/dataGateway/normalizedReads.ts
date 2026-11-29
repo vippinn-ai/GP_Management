@@ -253,6 +253,8 @@ interface ExpenseRow {
 }
 
 interface ExpenseTemplateRow {
+  organization_id?: string;
+  updated_at?: string;
   id: string;
   title: string;
   category: string | null;
@@ -889,6 +891,8 @@ export function mapNormalizedExpenseTemplate(row: ExpenseTemplateRow): ExpenseTe
   const raw = toRecord(row.raw_data);
   return {
     id: row.id,
+    remoteOrganizationId: row.organization_id,
+    remoteRevision: row.updated_at,
     title: toStringValue(raw.title, row.title),
     category: toStringValue(raw.category, row.category ?? "Miscellaneous"),
     amount: toNumberValue(raw.amount, row.amount),
@@ -1304,33 +1308,46 @@ export async function loadExpenseById(organizationId: string, id: string, client
   return rows.length ? mapNormalizedExpense(rows[0]) : null;
 }
 
+const TEMPLATE_COLUMNS = "id, organization_id, updated_at, title, category, amount, frequency, start_month, active, notes, created_by_user_id, raw_data";
+const OVERRIDE_COLUMNS = "id, template_id, month_key, amount, skip_reason, notes, created_by_user_id, updated_at_source, raw_data";
+
+export async function loadExpenseTemplateById(org: string, id: string, client: SupabaseClient) {
+  const rows = await readMany<ExpenseTemplateRow>(client.from("expense_templates").select(TEMPLATE_COLUMNS)
+    .eq("organization_id", org).eq("id", id), "refreshing the recurring expense template");
+  return rows.length ? mapNormalizedExpenseTemplate(rows[0]) : null;
+}
+
+async function loadAllRecurringRows<T extends { id: string }>(client: SupabaseClient, org: string,
+  table: string, columns: string): Promise<T[]> {
+  const rows: T[] = [];
+  let cursor = "";
+  for (;;) {
+    let query = client.from(table).select(columns).eq("organization_id", org).order("id").limit(500);
+    if (cursor) query = query.gt("id", cursor);
+    const page = await readMany<T>(query as unknown as PromiseLike<NormalizedQueryResult<T[]>>, "loading " + table);
+    if (!page.length) return rows;
+    const next = page[page.length - 1].id;
+    if (!next || next === cursor) throw new Error("Unable to advance the recurring expense page.");
+    rows.push(...page);
+    cursor = next;
+  }
+}
+
+export async function loadRecurringExpenseData(org: string, client: SupabaseClient) {
+  const [templates, overrides] = await Promise.all([
+    loadAllRecurringRows<ExpenseTemplateRow>(client, org, "expense_templates", TEMPLATE_COLUMNS),
+    loadAllRecurringRows<ExpenseTemplateOverrideRow>(client, org, "expense_template_overrides", OVERRIDE_COLUMNS)
+  ]);
+  return { expenseTemplates: templates.map(mapNormalizedExpenseTemplate).sort((a, b) => a.title.localeCompare(b.title)),
+    expenseTemplateOverrides: overrides.map(mapNormalizedExpenseTemplateOverride).sort((a, b) => b.monthKey.localeCompare(a.monthKey)) };
+}
+
 export async function loadNormalizedExpenseAdminData(
   organizationId: string,
   client: SupabaseClient = getSupabaseClient()
 ): Promise<NormalizedExpenseAdminData> {
-  const [expenses, expenseTemplates, expenseTemplateOverrides] = await Promise.all([
-    loadRecentExpenseRows(organizationId, client),
-    readMany<ExpenseTemplateRow>(
-      client
-        .from("expense_templates")
-        .select("id, title, category, amount, frequency, start_month, active, notes, created_by_user_id, raw_data")
-        .eq("organization_id", organizationId)
-        .order("title", { ascending: true })
-        .order("id", { ascending: true }),
-      "loading normalized expense templates"
-    ),
-    readMany<ExpenseTemplateOverrideRow>(
-      client
-        .from("expense_template_overrides")
-        .select("id, template_id, month_key, amount, skip_reason, notes, created_by_user_id, updated_at_source, raw_data")
-        .eq("organization_id", organizationId)
-        .order("month_key", { ascending: false })
-        .order("id", { ascending: true }),
-      "loading normalized expense template overrides"
-    )
-  ]);
-
-  return buildNormalizedExpenseAdminData({ expenses, expenseTemplates, expenseTemplateOverrides });
+  const [expenses, recurring] = await Promise.all([loadRecentExpenseRows(organizationId, client), loadRecurringExpenseData(organizationId, client)]);
+  return { expenses: expenses.map(mapNormalizedExpense), ...recurring };
 }
 
 export async function loadNormalizedStockMovements(

@@ -20,6 +20,8 @@ import type {
 } from "../types";
 
 export interface OperationalRpcCommitResult {
+  confirmedTemplate?: ExpenseTemplate;
+  currentTemplate?: ExpenseTemplate | null;
   tabComboCommit?: { before: string; after: string; requiresCoherentRead?: boolean; applied: ApplyCustomerTabComboPayload };
   savedCombo?: ComboPackage;
   editedCatalogItem?: InventoryItem;
@@ -187,6 +189,8 @@ export interface RemoteDataGateway {
     expectedVersion: number,
     telemetryOptions?: SaveRemoteTelemetryOptions
   ): Promise<number>;
+  getRecurringExpenseData?(org: string | undefined): Pick<AppData, "expenseTemplates" | "expenseTemplateOverrides"> | undefined;
+  refreshExpenseTemplate?(organizationId: string, id: string): Promise<ExpenseTemplate | null>;
   commitOperationalMutation?(mutation: OperationalMutation): Promise<OperationalRpcCommitResult>;
   commitFinancialCheckout?(patch: FinancialCheckoutPatch): Promise<FinancialCheckoutCommitResult>;
   commitFinancialAdjustment?(patch: FinancialAdjustmentPatch): Promise<FinancialAdjustmentCommitResult>;

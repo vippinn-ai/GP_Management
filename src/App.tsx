@@ -1,4 +1,5 @@
 import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { canBackfillReviewedStart, dismissBackfillOffer, offeredJanuary, readBackfillOffers, reconcileLegacyRecurringPatch, rememberBackfillOffer, replaceExpenseTemplate } from "./recurringTemplate";
 import { useClock } from "./hooks/useClock";
 import { useAppSync, type RemoteRestoreState } from "./hooks/useAppSync";
 import { RepeatComboAction } from "./components/RepeatComboAction";
@@ -112,7 +113,6 @@ import type {
   InventoryState,
   SaleVariant,
   ExpenseTemplate,
-  ExpenseTemplateOverride,
   SellableInventoryOption,
   LtpOutcome,
   PendingSettlementDraft,
@@ -228,7 +228,7 @@ import {
   savePendingOperationalMutations,
   shouldReapplyAcknowledgedOperationalMutation,
   type ComboDefinitionPayload,
-  isExpenseCommand,
+  isExpenseCommand, isExpenseTemplateCommand, type TemplateKind, type TemplatePayload, type TemplateFields,
   getOperationalConflictRefresh,
   type ExpenseCreatePayload,
   type ExpenseDeletePayload,
@@ -721,7 +721,23 @@ export default function App() {
     notes: "",
     createdByUserId: ""
   });
-  const [pendingBackfillTemplate, setPendingBackfillTemplate] = useState<ExpenseTemplateOverride["templateId"] | null>(null);
+  const [pendingBackfillTemplate, setPendingBackfillTemplate] = useState<{ templateId: string; january: string; userId: string; venue?: string; startMonth: string } | null>(null);
+  const templateDraftRef = useRef<{ id: string; form: ExpenseTemplate } | null>(null);
+  const [offerVersion, setOfferVersion] = useState(0);
+  const displayedVenue = displayedOrganizationRef.current;
+  const backfillOffers = useMemo(() => readBackfillOffers(window.localStorage, activeUserId, displayedVenue),
+    [offerVersion, activeUserId, displayedVenue]);
+  useEffect(() => {
+    const changed = () => setOfferVersion(n => n + 1);
+    window.addEventListener("storage", changed);
+    return () => window.removeEventListener("storage", changed);
+  }, []);
+  const legacyOffer = pendingBackfillTemplate?.userId === activeUserId && pendingBackfillTemplate?.venue === displayedVenue ? pendingBackfillTemplate : null;
+  const backfillOffer = backfillOffers.find(offer => appData.expenseTemplates.some(row =>
+    row.id === offer.templateId && row.remoteOrganizationId === offer.organizationId &&
+    tabRevisionToken(row.remoteRevision) === tabRevisionToken(offer.revision)) &&
+    !pendingOperationalMutations.some(mutation => mutation.kind === "backfillExpenseTemplate" &&
+      mutation.entityId === offer.templateId && canViewPendingMutation(mutation, operationalViewer())));
   const [editingPauseLogId, setEditingPauseLogId] = useState<string | null>(null);
   const [pauseLogEditDraft, setPauseLogEditDraft] = useState<{ pausedAt: string; resumedAt: string }>({ pausedAt: "", resumedAt: "" });
   const [pauseLogDeleteConfirmId, setPauseLogDeleteConfirmId] = useState<string | null>(null);
@@ -766,15 +782,16 @@ export default function App() {
   function updatePendingOperationalMutations(
     nextValue:
       | OperationalMutation[]
-      | ((previous: OperationalMutation[]) => OperationalMutation[])
+      | ((previous: OperationalMutation[]) => OperationalMutation[]),
+    durable = false
   ) {
     const nextMutations =
       typeof nextValue === "function"
         ? (nextValue as (previous: OperationalMutation[]) => OperationalMutation[])(pendingOperationalMutationsRef.current)
         : nextValue;
+    savePendingOperationalMutations(nextMutations, durable);
     pendingOperationalMutationsRef.current = nextMutations;
     setPendingOperationalMutations(nextMutations);
-    savePendingOperationalMutations(nextMutations);
   }
 
   function dedupeOperationalMutations(mutations: OperationalMutation[]) {
@@ -924,6 +941,7 @@ export default function App() {
     );
     const normalizedRemoteData = normalizeAppDataCustomers({
       ...snapshot.appData,
+      ...defaultRemoteDataGateway.getRecurringExpenseData?.(snapshot.organizationId),
       inventoryItems: sameVenue ? keepNewerInventoryRows(snapshot.appData.inventoryItems, appDataRef.current.inventoryItems) : snapshot.appData.inventoryItems
     });
     const rebased = rebasePendingMutations(normalizedRemoteData, activePending, { userId: viewerId, organizationId: snapshot.organizationId });
@@ -2191,6 +2209,7 @@ export default function App() {
             handledByAdminDataRpc = true;
           }
           if (handledByAdminDataRpc) {
+            Object.assign(nextAppData, reconcileLegacyRecurringPatch(appData, appDataRef.current, patch));
             skipRemotePersistRef.current = true;
           }
         }
@@ -2490,12 +2509,41 @@ export default function App() {
               throw new Error("Sign in as the operator who submitted this action to recover it.");
             }
             const result = await defaultRemoteDataGateway.commitOperationalMutation(mutation);
+            // A queued peer event may already have advanced the ordered gateway cache since this GET.
+            if (result.currentTemplate !== undefined) {
+              const observed = defaultRemoteDataGateway.getRecurringExpenseData?.(mutation.organizationId);
+              if (observed) result.currentTemplate = observed.expenseTemplates.find(row => row.id === mutation.entityId) ?? null;
+            }
+            if (result.confirmedTemplate && mutation.organizationId) {
+              const receipt = result.confirmedTemplate;
+              const january = offeredJanuary(mutation.templateOfferMonth, receipt.startMonth);
+              if (mutation.kind === "createExpenseTemplate" && january && receipt.remoteRevision &&
+                  tabRevisionToken(receipt.remoteRevision) === tabRevisionToken(result.currentTemplate?.remoteRevision)) {
+                rememberBackfillOffer(window.localStorage, { templateId: receipt.id, userId: mutation.userId,
+                  organizationId: mutation.organizationId, revision: receipt.remoteRevision, january });
+                setOfferVersion(n => n + 1);
+              }
+              if (mutation.kind === "backfillExpenseTemplate") {
+                const offer = readBackfillOffers(window.localStorage, mutation.userId, mutation.organizationId)
+                  .find(entry => entry.templateId === mutation.entityId);
+                if (offer) dismissBackfillOffer(window.localStorage, offer);
+                setOfferVersion(n => n + 1);
+              }
+            }
             if (!canViewPendingMutation(mutation, operationalViewer())) {
               syncedIds.add(mutation.id);
               continue;
             }
             const lineReconciliation = getCustomerTabLineIdReconciliation(mutation, result);
             let reconciledData = reconcileOperationalRpcResult(appDataRef.current, mutation, result);
+            if (result.currentTemplate !== undefined) {
+              reconciledData = replaceExpenseTemplate(reconciledData, mutation.entityId, result.currentTemplate);
+              const draft = templateDraftRef.current;
+              if (draft?.id === mutation.id) {
+                templateDraftRef.current = null;
+                setExpenseTemplateForm(current => current === draft.form ? blankTemplateForm() : current);
+              }
+            }
             if (result.tabComboCommit) {
               reconciledData = applyConfirmedTabCombo(reconciledData, result.tabComboCommit);
             }
@@ -2571,6 +2619,23 @@ export default function App() {
           }
         }
         const refresh = getOperationalConflictRefresh(conflictMutations);
+        for (const conflict of conflictMutations.filter(entry => isExpenseTemplateCommand(entry.kind))) {
+          if (!canViewPendingMutation(conflict, operationalViewer()) || !conflict.organizationId || !defaultRemoteDataGateway.refreshExpenseTemplate) continue;
+          try {
+            const current = await defaultRemoteDataGateway.refreshExpenseTemplate(conflict.organizationId, conflict.entityId);
+            if (canViewPendingMutation(conflict, operationalViewer())) {
+              const observed = defaultRemoteDataGateway.getRecurringExpenseData?.(conflict.organizationId);
+              const next = replaceExpenseTemplate(appDataRef.current, conflict.entityId,
+                observed ? observed.expenseTemplates.find(row => row.id === conflict.entityId) ?? null : current);
+              skipRemotePersistRef.current = true;
+              appDataRef.current = next;
+              setAppData(next);
+              saveAppData(next);
+            }
+          } catch (error) {
+            conflict.failureReason += " " + getOperationalErrorMessage(error);
+          }
+        }
         if (refresh.expenses) setNormalizedReportRefreshSignal(previous => previous + 1);
         if (refresh.snapshot) {
           const conflictIds = new Set(conflictMutations.map((mutation) => mutation.id));
@@ -2852,7 +2917,7 @@ export default function App() {
         saveAppData(nextAppData);
       }
       if (backendConfigured) {
-        updatePendingOperationalMutations((previous) => appendPendingOperationalMutation(previous, mutation));
+        updatePendingOperationalMutations((previous) => appendPendingOperationalMutation(previous, mutation), isExpenseTemplateCommand(mutation.kind));
         scheduleOperationalSync();
       }
       onSuccess?.(nextAppData);
@@ -2914,7 +2979,7 @@ export default function App() {
         operationalMutationAcknowledgementsRef.current?.discard(mutation.id);
         return {
           status: "failed" as const,
-          failureReason: remoteError || "Unable to queue this action."
+          failureReason: isExpenseTemplateCommand(mutation.kind) ? "Unable to queue this template. Check site storage and your connection." : remoteError || "Unable to queue this action."
         };
       }
 
@@ -7238,11 +7303,57 @@ export default function App() {
     }, () => setExpenseForm(blankExpenseForm()));
   }
 
+  function blankTemplateForm(): ExpenseTemplate {
+    return { id: "", title: "", category: "Rent", amount: 0, frequency: "monthly", startMonth: reportToDate.slice(0, 7),
+      active: true, notes: "", createdByUserId: "" };
+  }
+
+  async function submitTemplateCommand(kind: TemplateKind, id: string, payload: TemplatePayload) {
+    const venue = getCachedNormalizedOrganizationId();
+    if (!venue || venue !== displayedOrganizationRef.current) {
+      showLiveSyncAlert("Refresh this venue before changing a recurring template.");
+      return;
+    }
+    const labels = { createExpenseTemplate: "Creating recurring template", editExpenseTemplate: "Editing recurring template",
+      backfillExpenseTemplate: "Applying template from January" };
+    const mutation = createOperationalMutation(kind, labels[kind], "expense_template", id, payload,
+      { retryPolicy: "manual", optimistic: false, acknowledgementRequired: true });
+    if (!mutation) return;
+    mutation.organizationId = venue;
+    if (kind === "createExpenseTemplate") mutation.templateOfferMonth = toBusinessDayKey(new Date()).slice(0, 7);
+    if (kind !== "backfillExpenseTemplate") templateDraftRef.current = { id: mutation.id, form: expenseTemplateForm };
+    const outcome = await commitCriticalOperationalChange(mutation, kind + ":" + id);
+    if (outcome.status !== "synced" && canViewPendingMutation(mutation, operationalViewer())) {
+      showLiveSyncAlert(outcome.failureReason + " Review the original template action in Live actions.");
+    }
+  }
+
   function saveExpenseTemplate(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!activeUser || !canManageExpenseTemplates || expenseTemplateForm.amount <= 0 || !expenseTemplateForm.title.trim()) {
       return;
     }
+    const fields: TemplateFields = { title: expenseTemplateForm.title.trim(), category: expenseTemplateForm.category.trim(),
+      amount: expenseTemplateForm.amount, frequency: "monthly", active: expenseTemplateForm.active,
+      startMonth: expenseTemplateForm.startMonth, notes: expenseTemplateForm.notes?.trim() || undefined };
+    const editing = Boolean(expenseTemplateForm.id);
+    if (backendConfigured && pendingOperationalMutationsRef.current.some(entry => isExpenseTemplateCommand(entry.kind) &&
+        canViewPendingMutation(entry, operationalViewer()) && (editing ? entry.entityId === expenseTemplateForm.id :
+          entry.kind === "createExpenseTemplate" && JSON.stringify((entry.payload as { template: TemplateFields }).template) === JSON.stringify(fields)))) {
+      showLiveSyncAlert("This template is awaiting confirmation. Review the original action in Live actions.");
+      return;
+    }
+    if (backendConfigured && BACKEND_FEATURE_FLAGS.normalizedExpenseTemplates) {
+      if (editing && (!tabRevisionToken(expenseTemplateForm.remoteRevision) ||
+          expenseTemplateForm.remoteOrganizationId !== displayedOrganizationRef.current)) {
+        showLiveSyncAlert("Refresh the recurring templates and reopen this edit.");
+        return;
+      }
+      void submitTemplateCommand(editing ? "editExpenseTemplate" : "createExpenseTemplate", expenseTemplateForm.id || createId("expense-template"),
+        { template: fields, ...(editing ? { expected_revision: expenseTemplateForm.remoteRevision } : {}), audit_log_id: createId("audit") });
+      return;
+    }
+    const submissionMonth = toBusinessDayKey(new Date()).slice(0, 7);
     let newTemplateId: string | null = null;
     void commitAppDataChange(expenseTemplateForm.id ? "Updating expense template..." : "Saving expense template...", (draft) => {
       if (expenseTemplateForm.id) {
@@ -7283,9 +7394,9 @@ export default function App() {
         createdByUserId: ""
       });
       if (newTemplateId) {
-        const currentMonth = todayDateKey.slice(5, 7);
-        if (currentMonth !== "01") {
-          setPendingBackfillTemplate(newTemplateId);
+        const january = offeredJanuary(submissionMonth, expenseTemplateForm.startMonth);
+        if (january) {
+          setPendingBackfillTemplate({ templateId: newTemplateId, january, userId: activeUser.id, venue: displayedVenue, startMonth: expenseTemplateForm.startMonth });
         }
       }
     });
@@ -7293,13 +7404,25 @@ export default function App() {
 
   function resolveBackfillPrompt(templateId: string, backfill: boolean) {
     if (!activeUser || !canManageExpenseTemplates) return;
+    if (backfillOffer?.templateId === templateId) {
+      if (backfill) {
+        void submitTemplateCommand("backfillExpenseTemplate", templateId, { expected_revision: backfillOffer.revision,
+          january_month: backfillOffer.january, audit_log_id: createId("audit") });
+      } else {
+        dismissBackfillOffer(window.localStorage, backfillOffer);
+        setOfferVersion(n => n + 1);
+      }
+      return;
+    }
+    if (!legacyOffer || legacyOffer.templateId !== templateId) return;
     if (backfill) {
-      const year = todayDateKey.slice(0, 4);
       void commitAppDataChange("Updating expense template...", (draft) => {
         const template = draft.expenseTemplates.find((t) => t.id === templateId);
-        if (template) {
-          template.startMonth = `${year}-01`;
+        if (!template || !canBackfillReviewedStart(template.startMonth, legacyOffer.startMonth, legacyOffer.january)) {
+          setPendingBackfillTemplate(null);
+          return false;
         }
+        template.startMonth = legacyOffer.january;
       }, () => setPendingBackfillTemplate(null));
       return;
     }
@@ -7355,8 +7478,10 @@ export default function App() {
     if (!activeUser || !canManageExpenseTemplates) {
       return;
     }
+    const reviewed = appData.expenseTemplates.find(row => row.id === templateId);
     void commitAppDataChange("Updating expense template...", (draft) => {
       const template = draft.expenseTemplates.find((entry) => entry.id === templateId);
+      if (template?.remoteRevision !== reviewed?.remoteRevision) return false;
       if (!template) {
         return false;
       }
@@ -7369,12 +7494,15 @@ export default function App() {
     if (!activeUser || !canManageExpenseTemplates) {
       return;
     }
+    const reviewed = appData.expenseTemplates.find(row => row.id === templateId);
     void commitAppDataChange("Deleting expense template...", (draft) => {
       const template = draft.expenseTemplates.find((entry) => entry.id === templateId);
+      if (template?.remoteRevision !== reviewed?.remoteRevision) return false;
       draft.expenseTemplates = draft.expenseTemplates.filter((entry) => entry.id !== templateId);
       draft.expenseTemplateOverrides = draft.expenseTemplateOverrides.filter((o) => o.templateId !== templateId);
       if (template) {
         addAuditLog(draft, activeUser.id, "expense_template_deleted", "expense_template", templateId, `Deleted monthly template ${template.title}.`);
+        if (reviewed?.remoteRevision) draft.auditLogs[0].expectedRevision = reviewed.remoteRevision;
       }
     }, () => {
       if (expenseTemplateForm.id === templateId) {
@@ -8469,7 +8597,8 @@ export default function App() {
             filteredExpenses={filteredExpenses}
             expenseTemplates={appData.expenseTemplates}
             expenseTemplateOverrides={appData.expenseTemplateOverrides}
-            pendingBackfillTemplateId={pendingBackfillTemplate}
+            pendingBackfillTemplateId={backfillOffer?.templateId ?? legacyOffer?.templateId ?? null}
+            backfillJanuary={backfillOffer?.january ?? legacyOffer?.january}
             reportRows={reportRows}
             summary={{
               grossRevenue,

@@ -7,6 +7,7 @@ import {
   loadNormalizedInventoryItemsByIds,
   loadInventoryCategoryNames,
   loadExpenseById,
+  loadExpenseTemplateById,
   loadNormalizedCombosByIds,
   loadNormalizedAppDataOverlay,
   loadNormalizedAuditLogsByIds,
@@ -30,6 +31,7 @@ export interface OperationalEventRow {
 export interface NormalizedRealtimeOverlay {
   appData: Partial<AppData>;
   savedCombo?: AppData["combos"][number];
+  templateChange?: { id: string; current: AppData["expenseTemplates"][number] | null };
   expenseChange?: { id: string; current: AppData["expenses"][number] | null };
   editedCatalogItem?: AppData["inventoryItems"][number];
   refreshedSlices: string[];
@@ -204,6 +206,13 @@ export async function loadNormalizedRealtimeOverlay(
   const sourceMutationId = toOptionalString(metadata.mutation_id);
   const refreshedSlices: string[] = [];
   const appData: Partial<AppData> = {};
+
+  if (event.entity_type === "expense_template" && ["create_expense_template", "edit_expense_template", "backfill_expense_template"].includes(event.event_type)) {
+    const [current, audits] = await Promise.all([loadExpenseTemplateById(event.organization_id, event.entity_id, client),
+      loadNormalizedAuditLogsByIds(event.organization_id, plan.auditLogIds, client)]);
+    return { appData: { auditLogs: audits }, templateChange: { id: event.entity_id, current },
+      sourceMutationId, refreshedSlices: ["expense_templates", "audit_logs"], requiresFullRefresh: false };
+  }
 
   // Re-read the current row: a delayed create event can arrive after deletion.
   if (event.entity_type === "expense" && ["create_one_off_expense", "delete_one_off_expense"].includes(event.event_type)) {

@@ -62,6 +62,7 @@ export function ReportsPanel(props: {
   filteredExpenses: Expense[];
   expenseTemplates: ExpenseTemplate[];
   expenseTemplateOverrides: ExpenseTemplateOverride[];
+  backfillJanuary?: string;
   pendingBackfillTemplateId: string | null;
   reportRows: ReportRow[];
   summary: ReportSummary;
@@ -643,19 +644,18 @@ export function ReportsPanel(props: {
           {props.pendingBackfillTemplateId && (() => {
             const template = expenseTemplates.find((t) => t.id === props.pendingBackfillTemplateId);
             if (!template) return null;
-            const year = new Date().getFullYear();
-            const currentMonthName = monthNames[new Date().getMonth()];
+            const year = props.backfillJanuary?.slice(0, 4) ?? new Date().getFullYear();
             return (
               <div className="modal-overlay">
                 <div className="modal-box">
                   <h3>Apply Template From When?</h3>
-                  <p>You created <strong>{template.title}</strong> mid-year. Should it apply to all months this year, or only from this month onwards?</p>
+                  <p>You created <strong>{template.title}</strong> with a start month of {formatMonthLabel(template.startMonth)}. Apply it from January {year} or keep the selected start?</p>
                   <div className="button-row">
                     <button className="primary-button" type="button" onClick={() => props.onResolveBackfillPrompt(template.id, true)}>
                       From January {year}
                     </button>
                     <button className="secondary-button" type="button" onClick={() => props.onResolveBackfillPrompt(template.id, false)}>
-                      From {currentMonthName} {year}
+                      From {formatMonthLabel(template.startMonth)}
                     </button>
                   </div>
                 </div>

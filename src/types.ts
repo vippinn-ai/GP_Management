@@ -339,6 +339,7 @@ export interface Payment {
 }
 
 export interface AuditLog {
+  expectedRevision?: string;
   id: string;
   action: string;
   entityType: string;
@@ -364,6 +365,8 @@ export interface Expense {
 }
 
 export interface ExpenseTemplate {
+  remoteRevision?: string;
+  remoteOrganizationId?: string;
   id: string;
   title: string;
   category: string;

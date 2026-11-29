@@ -10,6 +10,8 @@ const reads = vi.hoisted(() => ({
   missedCatalog: vi.fn(),
   floor: vi.fn(),
   coherentTab: vi.fn(),
+  recurring: vi.fn(),
+  templateById: vi.fn(),
   overlay: vi.fn(),
   subscribe: vi.fn()
 }));
@@ -30,6 +32,8 @@ vi.mock("./normalizedReads", () => ({
   loadNormalizedLiveData: reads.floor,
   readCoherentCustomerTab: reads.coherentTab,
   loadNormalizedLiveDataByIds: async () => ({ sessions: [], customerTabs: [], sessionPauseLogs: [] }),
+  loadRecurringExpenseData: reads.recurring,
+  loadExpenseTemplateById: reads.templateById,
   loadNormalizedExpenseAdminData: async () => ({}),
   loadNormalizedStockMovements: async () => [],
   loadNormalizedAuditLogs: async () => []
@@ -72,7 +76,42 @@ describe("normalized game floor recovery", () => {
     reads.subscribe.mockReturnValue(() => undefined);
     reads.bootstrap.mockResolvedValue(published("At startup"));
     reads.floor.mockResolvedValue(emptyFloor);
+    reads.recurring.mockResolvedValue({ expenseTemplates: [], expenseTemplateOverrides: [] });
     reads.overlay.mockResolvedValue({ appData: {}, refreshedSlices: [], requiresFullRefresh: false });
+  });
+
+  it.each([true, false])("recovers templates and overrides on first join with the writer set to %s", async enabled => {
+    const gateway = createNormalizedRemoteDataGateway({ ...flags, normalizedExpenseTemplates: enabled });
+    await gateway.loadAppDataSnapshot();
+    const slice = { expenseTemplates: [{ id: "t", title: "Peer edit" }], expenseTemplateOverrides: [{ id: "skip", templateId: "t" }] };
+    reads.recurring.mockResolvedValue(slice);
+    const changed = vi.fn<(s: RemoteAppDataSnapshot) => void>();
+    const dispose = gateway.subscribeToAppData(changed);
+    transport().joined();
+    await vi.waitFor(() => expect(changed.mock.lastCall?.[0].appData).toMatchObject(slice));
+    dispose();
+  });
+
+  it("orders a delayed receipt read before a queued peer deletion and removes its overrides", async () => {
+    const gateway = createNormalizedRemoteDataGateway({ ...flags, rpcOperationalWrites: true });
+    await gateway.loadAppDataSnapshot();
+    const changed = vi.fn<(s: RemoteAppDataSnapshot) => void>();
+    const dispose = gateway.subscribeToAppData(changed);
+    reads.recurring.mockResolvedValue({ expenseTemplates: [{ id: "t" }], expenseTemplateOverrides: [{ id: "skip", templateId: "t" }] });
+    transport().joined();
+    await vi.waitFor(() => expect(changed).toHaveBeenCalled());
+    let release!: (value: unknown) => void;
+    reads.templateById.mockReturnValue(new Promise(resolve => { release = resolve; }));
+    reads.commit.mockResolvedValue({ organizationId: "org-primary", confirmedTemplate: { id: "t" } });
+    const ack = gateway.commitOperationalMutation!({ id: "m", entityId: "t", kind: "editExpenseTemplate" } as never);
+    await vi.waitFor(() => expect(reads.templateById).toHaveBeenCalled());
+    reads.overlay.mockResolvedValue({ appData: {}, templateChange: { id: "t", current: null }, refreshedSlices: ["expense_templates"] });
+    const peer = transport().receive({ ...event, entity_type: "expense_template", entity_id: "t" });
+    release({ id: "t", title: "Receipt" });
+    await Promise.all([ack, peer]);
+    expect(gateway.getRecurringExpenseData!("org-primary")).toEqual({ expenseTemplates: [], expenseTemplateOverrides: [] });
+    expect(changed.mock.lastCall?.[0].appData.expenseTemplates).toEqual([]);
+    dispose();
   });
 
   it("applies an item edit missed between bootstrap and the first subscription", async () => {
