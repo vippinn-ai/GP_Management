@@ -51,3 +51,9 @@ This exercised lossless venue recovery and the legacy fence/release mechanism se
 ## Post-snapshot printer witness
 
 At 23:43 IST an independent read-only query to the normalized staging bill and payment tables found exactly one `BILL-20261129-019`. It was pending, with ₹5.00 billed, ₹0 received, ₹5.00 outstanding and zero associated payments. This bill was created after the 2,529-bill migration snapshot above and is excluded from its totals. This query verifies the ledger record; physical copies are verified separately at the printer.
+
+## Retained-history load and printer timing
+
+In a separate synthetic test, three authenticated HTTP clients ran synchronized reads, cash checkouts and exact retries against 2,529 previously issued venue sales. The nine fresh sales and nine retries ended with 2,538 bills, 2,538 payments, 5,076 original copy jobs, ₹253,800 in sales and collections, and zero due. Median checkout was 3.6 ms (maximum 8.1 ms). The median full-state response took 811 ms and transferred 4.81 MB per till. These localhost readings exclude physical printing and browser rendering.
+
+The supervised Mac USB witness armed before bill -019 was issued from shared staging. It read the committed normalized bill, rendered the existing branded receipt template twice and sent the customer and venue copies with distinct cut commands. Measured from first observation of the committed bill, USB accepted the customer copy after 1,082 ms and the venue copy after 2,722 ms. USB transmission itself took 779 ms and 1,533 ms respectively. Bill -018 used manually initiated text-only printing. CUT TEST 03 physically verified full separation with ESC i; the first two cutter variants left the full paper width attached. The stage witness runs once for a labelled checkout. Shared staging still hosts the legacy cash desk.
