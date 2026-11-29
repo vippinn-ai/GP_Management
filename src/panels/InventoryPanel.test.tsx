@@ -83,7 +83,7 @@ describe("InventoryPanel", () => {
       onComboDraftChange: vi.fn(),
       onSaveCombo: vi.fn(),
       onEditCombo: vi.fn(),
-      onToggleComboActive: vi.fn(),
+      onSetComboAvailability: vi.fn(),
       onArchiveDraftReasonChange: vi.fn(),
       onUpsertInventoryItem: vi.fn(),
       onSaveEditedInventoryItem: vi.fn(),
@@ -163,6 +163,23 @@ describe("InventoryPanel", () => {
     rerender(<InventoryPanel {...props} itemForm={itemForm} itemCreationError="Recover the original item in Live actions." />);
     expect(screen.getByDisplayValue("Tea leaves")).toBeEnabled();
     expect(screen.getByRole("alert")).toHaveTextContent("Recover the original item");
+  });
+
+  it("submits the displayed combo revision and explicit archive or restore intent", () => {
+    const props = panelProps();
+    const combo = { ...props.comboDraft, id: "combo", name: "Drinks", active: true, definitionRevision: 7 };
+    const renderProps = { ...props, combos: [combo] };
+    const { rerender } = render(<InventoryPanel {...renderProps} />);
+    fireEvent.click(screen.getByRole("button", { name: "Combos" }));
+    fireEvent.click(screen.getByRole("button", { name: "Archive" }));
+    expect(props.onSetComboAvailability).toHaveBeenCalledWith(combo, "archive");
+    rerender(<InventoryPanel {...renderProps} comboAvailabilitySaving={[combo.id]} />);
+    expect(screen.getByRole("button", { name: "Archive" })).toBeDisabled();
+    const archived = { ...combo, active: false, definitionRevision: 8 };
+    rerender(<InventoryPanel {...renderProps} combos={[archived]} comboAvailabilityErrors={{ combo: "Review the conflict." }} />);
+    expect(screen.getByRole("alert")).toHaveTextContent("Review the conflict.");
+    fireEvent.click(screen.getByRole("button", { name: "Restore" }));
+    expect(props.onSetComboAvailability).toHaveBeenCalledWith(archived, "restore");
   });
 
   it("fails closed and retries without rendering cached stock totals or rows", () => {

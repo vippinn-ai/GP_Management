@@ -16,6 +16,7 @@ export interface BackendFeatureFlags {
   normalizedGameHop: boolean;
   normalizedSessionRejection: boolean;
   normalizedCatalogEdit: boolean;
+  normalizedComboAvailability: boolean;
   normalizedComboDefinition: boolean;
   normalizedInventoryCreation: boolean;
   normalizedInventoryAvailability: boolean;
@@ -42,6 +43,7 @@ export const DEFAULT_BACKEND_FEATURE_FLAGS: BackendFeatureFlags = Object.freeze(
   normalizedGameHop: false,
   normalizedSessionRejection: false,
   normalizedCatalogEdit: false,
+  normalizedComboAvailability: false,
   normalizedComboDefinition: false,
   normalizedInventoryCreation: false,
   normalizedInventoryAvailability: false,
@@ -70,6 +72,7 @@ const ENV_FLAG_NAMES: Record<BackendFeatureFlagKey, keyof ImportMetaEnv> = {
   normalizedGameHop: "VITE_BACKEND_NORMALIZED_GAME_HOP",
   normalizedSessionRejection: "VITE_BACKEND_NORMALIZED_SESSION_REJECTION",
   normalizedCatalogEdit: "VITE_BACKEND_NORMALIZED_CATALOG_EDIT",
+  normalizedComboAvailability: "VITE_BACKEND_NORMALIZED_COMBO_AVAILABILITY",
   normalizedComboDefinition: "VITE_BACKEND_NORMALIZED_COMBO_DEFINITION",
   normalizedInventoryCreation: "VITE_BACKEND_NORMALIZED_INVENTORY_CREATION",
   normalizedInventoryAvailability: "VITE_BACKEND_NORMALIZED_INVENTORY_AVAILABILITY",
@@ -102,6 +105,9 @@ export function resolveBackendFeatureFlags(
   }
   if ((merged.normalizedSessionRejection || merged.normalizedTabRejection) && !merged.normalizedGameHop) {
     throw new Error("Normalized rejection requires the normalized game hop and its realtime recovery path.");
+  }
+  if (merged.normalizedComboAvailability && !merged.normalizedComboDefinition) {
+    throw new Error("Normalized combo availability requires normalized combo definition recovery.");
   }
   if (merged.normalizedComboDefinition && !(merged.normalizedCatalogEdit && merged.normalizedComboReads)) {
     throw new Error("Normalized combo definitions require combo reads and catalog recovery.");

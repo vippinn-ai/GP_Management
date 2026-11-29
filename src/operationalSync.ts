@@ -26,6 +26,7 @@ export const PENDING_OPERATION_STORAGE_KEY = "game-parlour-management-system/pen
 
 export type OperationalMutationKind =
   | "editInventoryItem"
+  | "setComboAvailability"
   | "saveComboDefinition"
   | "createInventoryItem"
   | "setInventoryItemAvailability"
@@ -269,6 +270,12 @@ interface SaveLiveCustomerTabDetailsPayload {
   auditLog?: AuditLog;
 }
 
+export interface ComboAvailabilityPayload {
+  action: "archive" | "restore";
+  expected_revision: number;
+  audit_log_id: string;
+}
+
 export interface ComboDefinitionPayload {
   action: "create" | "edit";
   expected_revision?: number;
@@ -306,6 +313,7 @@ export interface CatalogItemEditPayload {
 }
 
 export type OperationalMutationPayload =
+  | ComboAvailabilityPayload
   | ComboDefinitionPayload
   | InventoryItemCreationPayload
   | InventoryItemAvailabilityPayload
@@ -434,7 +442,7 @@ export function findPendingInventoryCreation(
 }
 
 export function hasPinnedOperationalCommand(mutation: OperationalMutation): boolean {
-  return mutation.kind === "saveComboDefinition" || mutation.kind === "createInventoryItem" || mutation.kind === "setInventoryItemAvailability" || mutation.kind === "recordInventoryStockMovement" || mutation.kind === "editInventoryItem" || (mutation.kind === "hopSession" && Boolean(mutation.hopRevision)) ||
+  return mutation.kind === "setComboAvailability" || mutation.kind === "saveComboDefinition" || mutation.kind === "createInventoryItem" || mutation.kind === "setInventoryItemAvailability" || mutation.kind === "recordInventoryStockMovement" || mutation.kind === "editInventoryItem" || (mutation.kind === "hopSession" && Boolean(mutation.hopRevision)) ||
     ((mutation.kind === "rejectSession" || mutation.kind === "rejectCustomerTab") && Boolean(mutation.rejectionRevision));
 }
 
@@ -629,6 +637,7 @@ function getSessionPayload(mutation: OperationalMutation): StartSessionPayload {
 
 export function validateOperationalMutation(appData: AppData, mutation: OperationalMutation): OperationalValidationResult {
   switch (mutation.kind) {
+    case "setComboAvailability":
     case "saveComboDefinition":
     case "createInventoryItem":
     case "setInventoryItemAvailability":

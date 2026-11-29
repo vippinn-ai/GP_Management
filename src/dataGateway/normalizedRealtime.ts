@@ -203,11 +203,14 @@ export async function loadNormalizedRealtimeOverlay(
   const refreshedSlices: string[] = [];
   const appData: Partial<AppData> = {};
 
-  if (event.event_type === "combo_definition_saved" && event.entity_type === "combo" && _flags.normalizedComboReads) {
+  if ((event.event_type === "combo_definition_saved" || event.event_type === "combo_availability_changed") && event.entity_type === "combo" && _flags.normalizedComboReads) {
     const [combos, audits] = await Promise.all([loadNormalizedCombosByIds(event.organization_id, [event.entity_id], client),
       loadNormalizedAuditLogsByIds(event.organization_id, plan.auditLogIds, client)]);
     if (combos.length !== 1 || combos[0].id !== event.entity_id || audits.length !== 1 ||
-        audits[0].entityType !== "combo" || audits[0].entityId !== event.entity_id) throw new Error("Unable to refresh the saved combo.");
+        audits[0].entityType !== "combo" || audits[0].entityId !== event.entity_id ||
+        (event.event_type === "combo_availability_changed" && !["combo_archived", "combo_restored"].includes(audits[0].action))) {
+      throw new Error("Unable to refresh the saved combo.");
+    }
     return { appData: { auditLogs: audits }, savedCombo: combos[0], refreshedSlices: ["combos", "audit_logs"],
       sourceMutationId, requiresFullRefresh: false };
   }

@@ -214,7 +214,9 @@ export function InventoryPanel(props: {
   onComboDraftChange: (next: ComboPackage) => void;
   onSaveCombo: (event: FormEvent<HTMLFormElement>) => void;
   onEditCombo: (combo: ComboPackage) => void;
-  onToggleComboActive: (comboId: string) => void;
+  comboAvailabilitySaving?: string[];
+  comboAvailabilityErrors?: Record<string, string>;
+  onSetComboAvailability: (combo: ComboPackage, action: "archive" | "restore") => void;
   onArchiveDraftReasonChange: (value: string) => void;
   onUpsertInventoryItem: (event: FormEvent<HTMLFormElement>) => void;
   onSaveEditedInventoryItem: (event: FormEvent<HTMLFormElement>) => void;
@@ -515,8 +517,9 @@ export function InventoryPanel(props: {
                   <div className="button-row compact-actions">
                     <span className={`inventory-badge ${combo.active ? "is-available" : "is-archived"}`}>{combo.active ? "Active" : "Archived"}</span>
                     {canEditInventory && <button className="ghost-button" type="button" onClick={() => props.onEditCombo(combo)}>Edit</button>}
-                    {canEditInventory && <button className="ghost-button danger" type="button" onClick={() => props.onToggleComboActive(combo.id)}>{combo.active ? "Archive" : "Restore"}</button>}
+                    {canEditInventory && <button className="ghost-button danger" type="button" disabled={props.comboAvailabilitySaving?.includes(combo.id)} onClick={() => props.onSetComboAvailability(combo, combo.active ? "archive" : "restore")}>{combo.active ? "Archive" : "Restore"}</button>}
                   </div>
+                  {props.comboAvailabilityErrors?.[combo.id] && <div role="alert" className="warning-banner">{props.comboAvailabilityErrors[combo.id]}</div>}
                 </div>
               ))}
             </div>

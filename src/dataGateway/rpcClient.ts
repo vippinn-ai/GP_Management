@@ -1,6 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { getSupabaseClient } from "../backend";
-import type { ComboDefinitionPayload, CatalogItemEditPayload, InventoryItemCreationPayload, InventoryItemAvailabilityPayload, InventoryStockMovementPayload, OperationalMutation, OperationalMutationKind } from "../operationalSync";
+import type { ComboAvailabilityPayload, ComboDefinitionPayload, CatalogItemEditPayload, InventoryItemCreationPayload, InventoryItemAvailabilityPayload, InventoryStockMovementPayload, OperationalMutation, OperationalMutationKind } from "../operationalSync";
 import { loadNormalizedCombosByIds, loadNormalizedLiveDataByIds, loadNormalizedAuditLogsByIds, loadNormalizedInventoryItemsByIds, loadNormalizedStockMovementsByIds } from "./normalizedReads";
 import { resolveNormalizedOrganizationId } from "./normalizedOrganization";
 import type { OperationalRpcCommitResult } from "./types";
@@ -8,6 +8,7 @@ import type { OperationalRpcCommitResult } from "./types";
 const OPERATIONAL_RPC_TIMEOUT_MS = 15_000;
 
 export const OPERATIONAL_RPC_FUNCTION_NAMES: Record<OperationalMutationKind, string> = Object.freeze({
+  setComboAvailability: "commit_combo_availability",
   saveComboDefinition: "commit_combo_definition",
   createInventoryItem: "commit_inventory_item_creation",
   setInventoryItemAvailability: "commit_inventory_item_availability",
@@ -228,7 +229,7 @@ export async function invokeOperationalMutationRpc(
 ): Promise<OperationalRpcCommitResult> {
   const client = options.client ?? getSupabaseClient();
   const organizationId = options.organizationId ?? (await resolveNormalizedOrganizationId(client));
-  const comboCommand = mutation.kind === "saveComboDefinition";
+  const comboCommand = mutation.kind === "saveComboDefinition" || mutation.kind === "setComboAvailability";
   if ((comboCommand || mutation.kind === "createInventoryItem") && (!mutation.organizationId || mutation.organizationId !== organizationId)) {
     throw new Error("This command belongs to a different or unverified venue. Restore the original venue before retrying.");
   }
@@ -284,11 +285,13 @@ export async function invokeOperationalMutationRpc(
   });
   if (comboCommand) {
     const row = toRecord(result.data);
-    const command = mutation.payload as ComboDefinitionPayload;
+    const command = mutation.payload as ComboDefinitionPayload | ComboAvailabilityPayload;
+    const desiredActive = "combo" in command ? command.combo.active : command.action === "restore";
+    const auditAction = { create: "combo_created", edit: "combo_updated", archive: "combo_archived", restore: "combo_restored" }[command.action];
     const revision = command.action === "create" ? 1 : (command.expected_revision ?? NaN) + 1;
     if (row.organization_id !== organizationId || row.entity_id !== mutation.entityId || row.entity_type !== "combo" ||
         row.mutation_id !== mutation.id || row.mutation_kind !== mutation.kind || !mapped.eventId ||
-        row.action !== command.action || row.definition_revision !== revision || row.active !== command.combo.active) {
+        row.action !== command.action || row.definition_revision !== revision || row.active !== desiredActive) {
       throw new Error("The combo save receipt could not be verified. Recover it in Live actions.");
     }
     const [combos, audits] = await Promise.all([loadNormalizedCombosByIds(organizationId, [mutation.entityId], client),
@@ -298,7 +301,7 @@ export async function invokeOperationalMutationRpc(
         combo.definitionRevision < revision || (combo.definitionRevision === revision && combo.active !== row.active) ||
         audits.length !== 1 || audits[0].id !== command.audit_log_id || audits[0].userId !== mutation.userId ||
         audits[0].entityType !== "combo" || audits[0].entityId !== combo.id ||
-        audits[0].action !== (command.action === "create" ? "combo_created" : "combo_updated")) {
+        audits[0].action !== auditAction) {
       throw new Error("The saved combo and audit could not be verified. Recover them in Live actions.");
     }
     mapped.savedCombo = combo;

@@ -532,6 +532,9 @@ export default function App() {
   const [debouncedInventoryReportSearch, setDebouncedInventoryReportSearch] = useState("");
   const comboSaveInFlightRef = useRef(false);
   const comboDraftMutationIdRef = useRef<string | null>(null);
+  const comboAvailabilityInFlightRef = useRef(new Set<string>());
+  const [comboAvailabilitySaving, setComboAvailabilitySaving] = useState<string[]>([]);
+  const [comboAvailabilityErrors, setComboAvailabilityErrors] = useState<Record<string, string>>({});
   const [comboSaveError, setComboSaveError] = useState("");
   const [comboSaving, setComboSaving] = useState(false);
   const [comboDraft, setComboDraft] = useState<ComboPackage>(() => createComboDraft());
@@ -2507,6 +2510,9 @@ export default function App() {
               itemCreationDraftIdRef.current = null;
               setItemCreationError("");
               resetItemForm();
+            }
+            if (mutation.kind === "setComboAvailability") {
+              setComboAvailabilityErrors(errors => ({ ...errors, [mutation.entityId]: "" }));
             }
             if (mutation.kind === "saveComboDefinition" && comboDraftMutationIdRef.current === mutation.id) {
               changeComboDraft(createComboDraft());
@@ -6660,6 +6666,10 @@ export default function App() {
       createdAt: comboDraft.createdAt || new Date().toISOString(),
       updatedAt: new Date().toISOString()
     };
+    if (comboAvailabilityInFlightRef.current.has(comboDraft.id)) {
+      setComboSaveError("Wait for the availability change to finish, then reopen the combo.");
+      return;
+    }
     const action = comboDraft.id ? "edit" : "create";
     comboSaveInFlightRef.current = true;
     setComboSaving(true);
@@ -6667,10 +6677,12 @@ export default function App() {
     try {
       let organizationId: string | undefined;
       if (backendConfigured && (BACKEND_FEATURE_FLAGS.normalizedComboDefinition ||
-          pendingOperationalMutationsRef.current.some(entry => entry.kind === "saveComboDefinition" && entry.userId === activeUser.id))) {
+          pendingOperationalMutationsRef.current.some(entry => entry.entityType === "combo" && entry.userId === activeUser.id))) {
         organizationId = await resolveNormalizedOrganizationId();
         const previous = pendingOperationalMutationsRef.current.find(entry => {
-          if (entry.kind !== "saveComboDefinition" || entry.userId !== activeUser.id || entry.organizationId !== organizationId) return false;
+          if (entry.userId !== activeUser.id || entry.organizationId !== organizationId) return false;
+          if (entry.kind === "setComboAvailability") return action === "edit" && entry.entityId === comboDraft.id;
+          if (entry.kind !== "saveComboDefinition") return false;
           const command = entry.payload as ComboDefinitionPayload;
           return entry.id === comboDraftMutationIdRef.current || (action === "edit" ? entry.entityId === comboDraft.id :
             command.action === "create" && command.combo.name.toLowerCase() === name.toLowerCase());
@@ -6732,17 +6744,67 @@ export default function App() {
     setActiveTab("inventory");
   }
 
-  function toggleComboActive(comboId: string) {
-    if (!activeUser || !canEditInventory) {
+  async function setComboAvailability(displayed: ComboPackage, action: "archive" | "restore") {
+    if (!activeUser || !canEditInventory || comboAvailabilityInFlightRef.current.has(displayed.id)) return;
+    const report = (message: string) => setComboAvailabilityErrors(errors => ({ ...errors, [displayed.id]: message }));
+    if (comboSaveInFlightRef.current && comboDraft.id === displayed.id) {
+      report("Wait for the combo edit to finish, then review its availability.");
       return;
     }
-    void commitAppDataChange("Updating combo status...", (draft) => {
-      const combo = draft.combos.find((entry) => entry.id === comboId);
-      if (!combo) return false;
-      combo.active = !combo.active;
-      combo.updatedAt = new Date().toISOString();
-      addAuditLog(draft, activeUser.id, combo.active ? "combo_restored" : "combo_archived", "combo", combo.id, `${combo.active ? "Restored" : "Archived"} combo ${combo.name}.`);
-    });
+    const active = action === "restore";
+    comboAvailabilityInFlightRef.current.add(displayed.id);
+    setComboAvailabilitySaving([...comboAvailabilityInFlightRef.current]);
+    report("");
+    try {
+      const queue = pendingOperationalMutationsRef.current;
+      let organizationId: string | undefined;
+      if (backendConfigured && (BACKEND_FEATURE_FLAGS.normalizedComboAvailability ||
+          queue.some(entry => entry.entityType === "combo" && entry.entityId === displayed.id && entry.userId === activeUser.id))) {
+        organizationId = await resolveNormalizedOrganizationId();
+        const pending = pendingOperationalMutationsRef.current.find(entry => entry.entityType === "combo" &&
+          entry.entityId === displayed.id && entry.userId === activeUser.id && (!entry.organizationId || entry.organizationId === organizationId));
+        if (pending) {
+          report(pending.status === "conflict" ? "Review and clear the combo conflict in Live actions before trying again."
+            : "A change to this combo is unconfirmed. Recover the original change in Live actions.");
+          return;
+        }
+      }
+      const current = appDataRef.current.combos.find(combo => combo.id === displayed.id);
+      if (!current || current.active === active || current.definitionRevision !== displayed.definitionRevision) {
+        report("The combo changed. Review its current state before trying again.");
+        return;
+      }
+      if (backendConfigured && BACKEND_FEATURE_FLAGS.normalizedComboAvailability) {
+        if (!organizationId || displayed.definitionRevision === undefined) {
+          report("Refresh the venue before changing combo availability.");
+          return;
+        }
+        const command = createOperationalMutation("setComboAvailability", active ? "Restoring combo" : "Archiving combo",
+          "combo", displayed.id, { action, expected_revision: displayed.definitionRevision, audit_log_id: createId("audit") },
+          { optimistic: false, retryPolicy: "manual", acknowledgementRequired: true });
+        if (!command) return;
+        command.organizationId = organizationId;
+        const outcome = await commitCriticalOperationalChange(command, `combo-availability:${displayed.id}`);
+        if (outcome.status !== "synced") report(`${outcome.failureReason} Check Live actions before submitting another change.`);
+        return;
+      }
+      await commitAppDataChange("Updating combo status...", (draft) => {
+        const combo = draft.combos.find(entry => entry.id === displayed.id);
+        if (!combo || combo.active === active || combo.definitionRevision !== displayed.definitionRevision) {
+          report("The combo changed. Review its current state before trying again.");
+          return false;
+        }
+        combo.active = active;
+        combo.updatedAt = new Date().toISOString();
+        addAuditLog(draft, activeUser.id, active ? "combo_restored" : "combo_archived", "combo", combo.id,
+          `${active ? "Restored" : "Archived"} combo ${combo.name}.`);
+      });
+    } catch (error) {
+      report(getOperationalErrorMessage(error));
+    } finally {
+      comboAvailabilityInFlightRef.current.delete(displayed.id);
+      setComboAvailabilitySaving([...comboAvailabilityInFlightRef.current]);
+    }
   }
 
   function upsertStation(event: FormEvent<HTMLFormElement>) {
@@ -8249,7 +8311,9 @@ export default function App() {
             onComboDraftChange={changeComboDraft}
             onSaveCombo={saveComboDraft}
             onEditCombo={editCombo}
-            onToggleComboActive={toggleComboActive}
+            comboAvailabilitySaving={comboAvailabilitySaving}
+            comboAvailabilityErrors={comboAvailabilityErrors}
+            onSetComboAvailability={setComboAvailability}
             onArchiveDraftReasonChange={(reason) => {
               setInventoryArchiveDraft((draft) => draft ? { ...draft, reason } : draft);
             }}
