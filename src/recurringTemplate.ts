@@ -32,6 +32,25 @@ export function reconcileLegacyRecurringPatch(base: RecurringData, current: Recu
   return { expenseTemplates, expenseTemplateOverrides };
 }
 
+export interface RecurringChanges {
+  templateIds: string[];
+  overrideIds: string[];
+  templates: AppData["expenseTemplates"];
+  overrides: AppData["expenseTemplateOverrides"];
+}
+
+export function applyRecurringChanges(data: AppData, changed: RecurringChanges): AppData {
+  const templates = new Set(changed.templateIds);
+  const overrides = new Set(changed.overrideIds);
+  const deleted = new Set(templates);
+  changed.templates.forEach(template => deleted.delete(template.id));
+  return { ...data,
+    expenseTemplates: [...data.expenseTemplates.filter(row => !templates.has(row.id)), ...changed.templates]
+      .sort((a, b) => a.title.localeCompare(b.title)),
+    expenseTemplateOverrides: [...data.expenseTemplateOverrides.filter(row => !overrides.has(row.id)), ...changed.overrides]
+      .filter(row => !deleted.has(row.templateId)).sort((a, b) => b.monthKey.localeCompare(a.monthKey)) };
+}
+
 export interface BackfillOffer {
   templateId: string;
   organizationId: string;

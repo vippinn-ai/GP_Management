@@ -1,4 +1,4 @@
-import { replaceExpenseTemplate } from "../recurringTemplate";
+import { applyRecurringChanges, replaceExpenseTemplate } from "../recurringTemplate";
 import { overlayTabComboReceipt, hasObservedTabCombo, tabRevisionToken } from "./tabComboReceipt";
 import type { BackendFeatureFlags } from "./featureFlags";
 import { invokeAdminDataChangeRpc } from "./adminDataRpcClient";
@@ -566,7 +566,8 @@ export function createNormalizedRemoteDataGateway(_flags: BackendFeatureFlags): 
             // A staff member can receive events from more than one organization.
             // Apply changes only to the organization selected by this snapshot.
             if ((_flags.normalizedCatalogEdit || event.entity_type === "expense" || event.entity_type === "expense_template") && event.organization_id !== await resolveNormalizedOrganizationId(client)) return;
-            const overlay = await loadNormalizedRealtimeOverlay(event, _flags, client);
+            if (_flags.normalizedBootstrap && lastSnapshot.organizationId !== event.organization_id) return;
+            const overlay = await loadNormalizedRealtimeOverlay(event, _flags, client, needsFullRecovery ? undefined : lastSnapshot.version);
             if (!active) return;
             if (overlay.requiresFullRefresh) {
               lastSnapshot = {
@@ -575,6 +576,7 @@ export function createNormalizedRemoteDataGateway(_flags: BackendFeatureFlags): 
               };
             } else {
               let appData = mergeNormalizedAppDataOverlay(lastSnapshot.appData, overlay.appData, overlay.editedCatalogItem, overlay.savedCombo);
+              if (overlay.recurringChanges) appData = applyRecurringChanges(appData, overlay.recurringChanges);
               if (overlay.templateChange) appData = replaceExpenseTemplate(appData, overlay.templateChange.id, overlay.templateChange.current);
               if (overlay.expenseChange) {
                 const { id, current } = overlay.expenseChange;

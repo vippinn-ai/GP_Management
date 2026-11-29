@@ -1317,18 +1317,29 @@ export async function loadExpenseTemplateById(org: string, id: string, client: S
   return rows.length ? mapNormalizedExpenseTemplate(rows[0]) : null;
 }
 
+export async function loadRecurringChangesByIds(org: string, templateIds: string[], overrideIds: string[], client: SupabaseClient) {
+  const [templates, overrides] = await Promise.all([
+    loadAllRecurringRows<ExpenseTemplateRow>(client, org, "expense_templates", TEMPLATE_COLUMNS, templateIds),
+    loadAllRecurringRows<ExpenseTemplateOverrideRow>(client, org, "expense_template_overrides", OVERRIDE_COLUMNS, overrideIds)
+  ]);
+  return { templateIds, overrideIds, templates: templates.map(mapNormalizedExpenseTemplate), overrides: overrides.map(mapNormalizedExpenseTemplateOverride) };
+}
+
 async function loadAllRecurringRows<T extends { id: string }>(client: SupabaseClient, org: string,
-  table: string, columns: string): Promise<T[]> {
+  table: string, columns: string, ids?: string[]): Promise<T[]> {
+  if (ids && !ids.length) return [];
   const rows: T[] = [];
   let cursor = "";
   for (;;) {
     let query = client.from(table).select(columns).eq("organization_id", org).order("id").limit(500);
+    if (ids) query = query.in("id", ids);
     if (cursor) query = query.gt("id", cursor);
     const page = await readMany<T>(query as unknown as PromiseLike<NormalizedQueryResult<T[]>>, "loading " + table);
     if (!page.length) return rows;
     const next = page[page.length - 1].id;
     if (!next || next === cursor) throw new Error("Unable to advance the recurring expense page.");
     rows.push(...page);
+    if (ids && rows.length === ids.length) return rows;
     cursor = next;
   }
 }

@@ -1,9 +1,11 @@
 import { createClient } from "@supabase/supabase-js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { savePendingOperationalMutations, canRetryFromSyncPanel, canViewPendingMutation, type OperationalMutation, type TemplatePayload } from "../operationalSync";
-import type { ExpenseTemplateOverride } from "../types";
-import { reconcileLegacyRecurringPatch, canBackfillReviewedStart, dismissBackfillOffer, offeredJanuary, readBackfillOffers, rememberBackfillOffer } from "../recurringTemplate";
+import type { AppData, ExpenseTemplateOverride } from "../types";
+import { applyRecurringChanges, reconcileLegacyRecurringPatch, canBackfillReviewedStart, dismissBackfillOffer, offeredJanuary, readBackfillOffers, rememberBackfillOffer } from "../recurringTemplate";
 import { loadRecurringExpenseData } from "./normalizedReads";
+import { loadNormalizedRealtimeOverlay } from "./normalizedRealtime";
+import { DEFAULT_BACKEND_FEATURE_FLAGS } from "./featureFlags";
 import { invokeOperationalMutationRpc } from "./rpcClient";
 
 const revision = "2026-11-29T12:00:00.123456+00:00";
@@ -107,5 +109,55 @@ describe("January choice", () => {
     dismissBackfillOffer(localStorage, offer);
     rememberBackfillOffer(localStorage, offer);
     expect(readBackfillOffers(localStorage, "admin", "venue")).toEqual([]);
+  });
+});
+
+describe("legacy recurring realtime events", () => {
+  const flags = { ...DEFAULT_BACKEND_FEATURE_FLAGS, normalizedBootstrap: true };
+  const event = { id: "event", event_type: "admin_data_committed", entity_type: "admin_data", entity_id: "Delete",
+    organization_id: "venue", created_at: revision, metadata: { requires_full_refresh: true, app_state_version: 819,
+      mutation_id: "delete", changed_rows: { expense_templates: ["t"], audit_logs: ["audit"] } } };
+  it("retries a failed target read and removes the deleted template with its overrides", async () => {
+    let attempts = 0;
+    const client = createClient("https://example.invalid", "anon", { global: { fetch: async input => {
+      const url = new URL(String(input));
+      expect(url.searchParams.get("organization_id")).toBe("eq.venue");
+      if (url.pathname === "/rest/v1/expense_templates") {
+        expect(url.searchParams.get("id")).toBe("in.(t)");
+        if (++attempts === 1) return new Response('{"message":"read failed"}', { status: 400 });
+        return reply([]);
+      }
+      expect(url.pathname).toBe("/rest/v1/audit_logs");
+      return reply([{ id: "audit", action: "expense_template_deleted" }]);
+    } } });
+    const overlay = await loadNormalizedRealtimeOverlay(event, flags, client, 818);
+    expect(overlay.requiresFullRefresh).toBe(false);
+    expect(overlay.appStateVersion).toBe(819);
+    expect(attempts).toBe(2);
+    const data = { expenseTemplates: [{ id: "t", title: "Deleted" }, { id: "other", title: "Other" }],
+      expenseTemplateOverrides: [{ id: "skip", templateId: "t" }, { id: "keep", templateId: "other" }] } as AppData;
+    const current = applyRecurringChanges(data, overlay.recurringChanges!);
+    expect(current.expenseTemplates.map(row => row.id)).toEqual(["other"]);
+    expect(current.expenseTemplateOverrides.map(row => row.id)).toEqual(["keep"]);
+  });
+
+  it("requests immediate snapshot recovery after both scoped reads fail", async () => {
+    const fetch = vi.fn(async () => new Response('{"message":"read failed"}', { status: 400 }));
+    const client = createClient("https://example.invalid", "anon", { global: { fetch } });
+    const result = await loadNormalizedRealtimeOverlay({ ...event, metadata: { ...event.metadata, changed_rows: { expense_templates: ["t"] } } }, flags, client, 818);
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(result.requiresFullRefresh).toBe(true);
+  });
+  it("uses full recovery for missed versions, excess IDs, mixed or malformed payloads", async () => {
+    const fetch = vi.fn();
+    const client = createClient("https://example.invalid", "anon", { global: { fetch } });
+    for (const [version, changed] of [[816, event.metadata.changed_rows], [818, { expense_templates: ["t"], stations: ["s"] }],
+      [818, { expense_templates: ["t", 22] }], [818, { expense_templates: Array(51).fill("t") }]] as const) {
+      const overlay = await loadNormalizedRealtimeOverlay({ ...event, metadata: { ...event.metadata, changed_rows: changed } }, flags, client, version);
+      expect(overlay.requiresFullRefresh).toBe(true);
+    }
+    const malformed = { ...event, metadata: { ...event.metadata, requires_full_refresh: false } };
+    expect((await loadNormalizedRealtimeOverlay(malformed, flags, client, 818)).requiresFullRefresh).toBe(true);
+    expect(fetch).not.toHaveBeenCalled();
   });
 });

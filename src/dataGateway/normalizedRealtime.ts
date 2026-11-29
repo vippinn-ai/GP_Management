@@ -7,6 +7,7 @@ import {
   loadNormalizedInventoryItemsByIds,
   loadInventoryCategoryNames,
   loadExpenseById,
+  loadRecurringChangesByIds,
   loadExpenseTemplateById,
   loadNormalizedCombosByIds,
   loadNormalizedAppDataOverlay,
@@ -31,6 +32,7 @@ export interface OperationalEventRow {
 export interface NormalizedRealtimeOverlay {
   appData: Partial<AppData>;
   savedCombo?: AppData["combos"][number];
+  recurringChanges?: Awaited<ReturnType<typeof loadRecurringChangesByIds>>;
   templateChange?: { id: string; current: AppData["expenseTemplates"][number] | null };
   expenseChange?: { id: string; current: AppData["expenses"][number] | null };
   editedCatalogItem?: AppData["inventoryItems"][number];
@@ -166,6 +168,7 @@ export function getNormalizedRealtimeRefreshPlan(event: OperationalEventRow): {
   const canPatchChangedLiveRows = changedSessionIds.length > 0 || changedCustomerTabIds.length > 0;
   const requiresFullRefresh =
     metadata.requires_full_refresh === true ||
+    (event.event_type === "admin_data_committed" && event.entity_type === "admin_data") ||
     event.entity_type === "app_state" ||
     changedRowsHasAny(changedRows, CONFIG_COLLECTIONS);
 
@@ -198,7 +201,8 @@ function mergeById<T extends { id: string }>(base: T[] | undefined, overlay: T[]
 export async function loadNormalizedRealtimeOverlay(
   event: OperationalEventRow,
   _flags: BackendFeatureFlags,
-  client: SupabaseClient
+  client: SupabaseClient,
+  previousVersion?: number
 ): Promise<NormalizedRealtimeOverlay> {
   const metadata = getOperationalEventMetadata(event);
   const plan = getNormalizedRealtimeRefreshPlan(event);
@@ -206,6 +210,37 @@ export async function loadNormalizedRealtimeOverlay(
   const sourceMutationId = toOptionalString(metadata.mutation_id);
   const refreshedSlices: string[] = [];
   const appData: Partial<AppData> = {};
+
+  const changedRows = getOperationalEventChangedRows(event);
+  const recurringCollections = ["expense_templates", "expense_template_overrides", "audit_logs"];
+  const templateIds = changedRowIds(changedRows, "expense_templates");
+  const overrideIds = changedRowIds(changedRows, "expense_template_overrides");
+  // The legacy writer always sets requires_full_refresh. Its complete changed_rows and
+  // consecutive version let us repair a template-only commit without reloading unrelated reports.
+  if (_flags.normalizedBootstrap && metadata.requires_full_refresh === true && event.event_type === "admin_data_committed" && event.entity_type === "admin_data" &&
+      previousVersion !== undefined && Number.isSafeInteger(previousVersion) && appStateVersion === previousVersion + 1 && Number.isSafeInteger(appStateVersion) &&
+      (templateIds.length || overrideIds.length) && Object.entries(changedRows).every(([key, ids]) =>
+        recurringCollections.includes(key) && Array.isArray(ids) && ids.length <= 50 && ids.every(id => typeof id === "string" && id.length > 0 && id === id.trim()))) {
+    const read = async () => {
+      const [recurringChanges, audits] = await Promise.all([
+        loadRecurringChangesByIds(event.organization_id, templateIds, overrideIds, client),
+        loadNormalizedAuditLogsByIds(event.organization_id, plan.auditLogIds, client)
+      ]);
+      if (audits.length !== new Set(plan.auditLogIds).size) throw new Error("Unable to refresh the recurring expense audit.");
+      return { appData: { auditLogs: audits }, recurringChanges, refreshedSlices: Object.keys(changedRows),
+        appStateVersion, sourceMutationId, requiresFullRefresh: false };
+    };
+    try {
+      return await read();
+    } catch {
+      try {
+        return await read();
+      } catch {
+        // Recover immediately even when the open channel receives no further events.
+        return { appData, refreshedSlices: ["full_app_state"], appStateVersion, sourceMutationId, requiresFullRefresh: true };
+      }
+    }
+  }
 
   if (event.entity_type === "expense_template" && ["create_expense_template", "edit_expense_template", "backfill_expense_template"].includes(event.event_type)) {
     const [current, audits] = await Promise.all([loadExpenseTemplateById(event.organization_id, event.entity_id, client),
