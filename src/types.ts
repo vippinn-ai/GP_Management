@@ -307,6 +307,7 @@ export interface Bill {
   amountDue: number;
   /** Legacy balances which were defaulted or conflict with the stored source. */
   receiptBalanceUnverified?: true;
+  receiptPaymentModeUnverified?: true;
   subtotal: number;
   totalDiscountAmount: number;
   billDiscountAmount: number;

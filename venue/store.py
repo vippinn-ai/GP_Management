@@ -403,6 +403,24 @@ def document(
                     "reference": pay["ref"],
                 }
             )
+    elif kind in ("bill", "paid_bill") and paid > 0:
+        # Group collections, transfers and refunds can leave only part of a payment on this tab.
+        legs = db.execute(
+            """SELECT id,tender,ref FROM payments WHERE id IN (
+                SELECT payment FROM allocations WHERE tab=?1 UNION SELECT payment FROM transfers WHERE dst=?1
+            ) ORDER BY at,id""", (t["id"],)
+        )
+        body["tenders"] = []
+        for leg in legs:
+            allocated = adjustments.leg_balance(db, leg["id"], t["id"])
+            if allocated > 0:
+                body["tenders"].append({
+                    "payment_id": leg["id"], "tender": leg["tender"], "amount_paise": allocated,
+                    "reference": leg["ref"],
+                })
+        if sum(leg["amount_paise"] for leg in body["tenders"]) != paid:
+            # A legacy opening balance may include money collected before this ledger.
+            body["tender_incomplete"] = True
     if payment_request:
         require(kind == "payment_request", "Invalid payment request document")
         body.update(payment_request)

@@ -60,6 +60,8 @@ export type Doc = {
   due_paise: number;
   received_paise: number;
   tender?: string;
+  tender_incomplete?: boolean;
+  tenders?: { payment_id: string; tender: Tender; amount_paise: number }[];
   reference?: string;
   revision?: number;
   payment_uri?: string;

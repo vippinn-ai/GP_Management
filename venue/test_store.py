@@ -76,7 +76,7 @@ class LedgerTest(unittest.TestCase):
         (advance,) = docs(self.cmd("collect", billId=bill, amountPaise=40000, tender="cash", verified=True))
         self.assertEqual(advance["print_copies"], ["customer"])
         command = dict(
-            id=s.uid("cmd"), action="collect", billId=bill, amountPaise=44900, tender="cash", verified=True
+            id=s.uid("cmd"), action="collect", billId=bill, amountPaise=44900, tender="upi", reference="merchant-qa", verified=True
         )
         settled = s.command(self.db, self.admin, command)
         self.assertEqual(s.command(self.db, self.admin, command), settled)
@@ -88,6 +88,8 @@ class LedgerTest(unittest.TestCase):
             (original["bill_number"], original["id"], bill, original["lines"]),
         )
         self.assertEqual((venue["paid_paise"], venue["due_paise"], venue["received_paise"]), (84900, 0, 0))
+        self.assertEqual(sorted((leg["tender"], leg["amount_paise"]) for leg in venue["tenders"]),
+                         [("cash", 40000), ("upi", 44900)])
         self.assertEqual(self.db.execute("SELECT COUNT(*) FROM bills").fetchone()[0], 1)
         self.assertFalse(reconcile.check_ledger(self.db, "2000-01-01", "2099-01-01")["exceptions"])
         self.cmd(

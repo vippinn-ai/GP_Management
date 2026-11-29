@@ -358,6 +358,9 @@ export function mapNormalizedBill(row: BillRow, params: {
     customerName: toOptionalString(raw.customerName) ?? toOptionalString(row.customer_name),
     customerPhone: toOptionalString(raw.customerPhone) ?? toOptionalString(row.customer_phone),
     paymentMode: toStringValue(raw.paymentMode, row.payment_mode ?? "cash") as BillPaymentMode,
+    ...(!toOptionalString(raw.paymentMode) && !toOptionalString(row.payment_mode) || raw.receiptPaymentModeUnverified === true
+      ? { receiptPaymentModeUnverified: true as const }
+      : {}),
     stationId: toOptionalString(raw.stationId) ?? toOptionalString(row.station_id),
     sessionId: toOptionalString(raw.sessionId) ?? toOptionalString(row.session_id),
     ...(raw.receiptBalanceUnverified === true ||

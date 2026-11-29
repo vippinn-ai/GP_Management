@@ -284,6 +284,12 @@ export function Records({ page, state, session, run }: Props) {
                   Transaction {money(doc.received_paise)} · {doc.tender} {doc.reference}
                 </p>
               )}
+              {doc.tenders?.map(part => (
+                <p key={part.payment_id}>{part.tender.toUpperCase()} · {money(part.amount_paise)}</p>
+              ))}
+              {(doc.tender_incomplete || (doc.kind === "paid_bill" && !doc.tenders?.length && !doc.tender)) && (
+                <p>Payment method unavailable for the full paid amount.</p>
+              )}
               <button onClick={() => exportFile(doc.id + ".json", doc)}>Export saved document</button>
               <h3>Print history</h3>
               <label>

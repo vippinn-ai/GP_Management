@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { pdfSafeText, receiptBalanceRows, receiptCopyLabels } from "./exporters";
+import { pdfSafeText, receiptBalanceRows, receiptCopyLabels, receiptPaymentRows } from "./exporters";
 
 describe("pdfSafeText", () => {
   it("uses a Helvetica-safe rupee label for PDF receipt amounts", () => {
@@ -36,5 +36,25 @@ describe("receipt balance disclosure", () => {
   it("identifies a refunded document even when historical amounts remain", () => {
     expect(receiptBalanceRows({ status: "refunded", amountPaid: 850, amountDue: 0 }))
       .toEqual([{ label: "Bill status", value: "REFUNDED" }]);
+  });
+});
+
+
+describe("tender on a deferred receipt", () => {
+  const bill = { id: "b", paymentMode: "deferred" as const, amountPaid: 12 };
+  const leg = (id: string, mode: "cash" | "upi", amount: number, billId = "b") =>
+    ({ id, billId, mode, amount, createdAt: "", receivedByUserId: "cashier" });
+  it("uses only payments allocated to the printed bill", () => {
+    expect(receiptPaymentRows(bill, [leg("1", "upi", 12), leg("2", "cash", 5, "old")])[0].value).toBe("UPI");
+    expect(receiptPaymentRows(bill, [leg("1", "cash", 3), leg("2", "upi", 9)]).map(r => r.value))
+      .toEqual(["SPLIT (CASH + UPI)", "₹3.00", "₹9.00"]);
+  });
+  it("preserves unpaid credit and avoids guessing missing or incomplete legacy evidence", () => {
+    expect(receiptPaymentRows({...bill, amountPaid: 0})[0].value).toBe("DEFERRED");
+    expect(receiptPaymentRows(bill)[0].value).toBe("METHOD UNAVAILABLE");
+    expect(receiptPaymentRows({...bill, paymentMode: "cash", receiptPaymentModeUnverified: true})[0].value)
+      .toBe("METHOD UNAVAILABLE");
+    expect(receiptPaymentRows(bill, [leg("one", "upi", 10)])[0].value).toBe("METHOD UNAVAILABLE");
+    expect(receiptPaymentRows(bill, [leg("one", "upi", 6), leg("one", "upi", 6)])[0].value).toBe("METHOD UNAVAILABLE");
   });
 });

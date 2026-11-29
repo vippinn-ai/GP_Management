@@ -81,10 +81,16 @@ def receipt(job):
             add("Issued document", doc["issued_document_id"])
     if doc.get("customer"):
         add("Customer", doc["customer"])
-    tender = doc.get("tender") or " + ".join(dict.fromkeys(p["tender"] for p in doc.get("tenders", [])))
-    payment = (
-        tender.upper() if tender else ("DEFERRED" if kind == "bill" and doc["paid_paise"] == 0 else "")
-    )
+    methods = list(dict.fromkeys(part["tender"].upper() for part in doc.get("tenders", [])))
+    payment = (doc.get("tender") or "").upper()
+    if doc.get("tender_incomplete"):
+        payment = "METHOD UNAVAILABLE"
+    elif methods:
+        payment = methods[0] if len(methods) == 1 else "SPLIT (" + " + ".join(methods) + ")"
+    elif kind in ("bill", "paid_bill") and doc["paid_paise"] > 0 and payment in ("", "DEFERRED"):
+        payment = "METHOD UNAVAILABLE"
+    elif kind == "bill" and doc["paid_paise"] == 0 and not payment:
+        payment = "DEFERRED"
     if payment:
         add("Payment", payment)
     if copy == "venue":

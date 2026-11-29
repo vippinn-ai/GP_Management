@@ -126,6 +126,16 @@ class WorkerTests(unittest.TestCase):
         self.assertIn("Settled: 29 Nov 2026, 05:30 PM IST", texts)
         self.assertIn("Issued document: doc-original", texts)
 
+    def test_tender_on_retained_paid_copy_uses_bill_evidence(self):
+        def payment(**fields):
+            page = receipt(job("venue", "paid_bill", **fields))
+            return next(row["text"] for row in page["rows"] if row["text"].startswith("Payment:"))
+        parts = [{"tender": "card", "amount_paise": 100}, {"tender": "upi", "amount_paise": 350}]
+        self.assertEqual(payment(tender="", tenders=parts), "Payment: SPLIT (CARD + UPI)")
+        self.assertEqual(payment(tender="", tenders=parts[:1]), "Payment: CARD")
+        self.assertEqual(payment(tender="deferred"), "Payment: METHOD UNAVAILABLE")
+        self.assertEqual(payment(tender="", tenders=parts, tender_incomplete=True), "Payment: METHOD UNAVAILABLE")
+
     def test_archived_amount_is_retained_and_obsolete_qr_suppressed(self):
         j = job(qr_payload="upi://pay?pa=mock%40upi&am=450.00&cu=INR")
         j["qr_obsolete"] = True
