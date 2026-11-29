@@ -143,6 +143,13 @@ describe("inventory archive behavior", () => {
     expect(usage.tabMatches).toEqual([{ label: "Amit", quantity: 3 }]);
   });
 
+  it("holds unbilled hopped quantities until billed and excludes rejected sessions", () => {
+    const hopped = makeSession({ id: "hopped", status: "closed", closeDisposition: "hopped",
+      items: [{ id: "line", inventoryItemId: "item-1", name: "Water", quantity: 2, unitPrice: 10, addedAt: NOW }] });
+    expect(getInventoryItemOpenUsage("item-1", [hopped, { ...hopped, id: "billed", closedBillId: "bill" },
+      { ...hopped, id: "rejected", closeDisposition: "rejected" }], [], true).totalQuantity).toBe(2);
+  });
+
   it("keeps historical bill descriptions after the source item is archived", () => {
     const bill: Bill = {
       id: "bill-1",

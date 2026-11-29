@@ -1,5 +1,6 @@
-import { Fragment, useEffect, useState, useMemo } from "react";
+import { Fragment, useDeferredValue, useEffect, useState, useMemo } from "react";
 import type { Bill, BillStatus, BillPaymentMode, Payment, PendingReceivableGroup, Station } from "../types";
+import type { NormalizedBillRegisterQuery } from "../dataGateway";
 import type { ReceiptPreviewModel } from "../exporters";
 import { openReceiptWindow, downloadReceiptPdf } from "../exporters";
 import { currency, formatDateTime, toBusinessDayKey, toLocalDateKey, addDays } from "../utils";
@@ -7,6 +8,7 @@ import brandLogo from "../../Branding/Logo.png";
 
 type QuickFilter = "all" | "pending" | "today" | "yesterday" | "this_week" | "issued" | "voided";
 type RegisterView = "bills" | "receivables";
+type BillRegisterServerQuery = Omit<NormalizedBillRegisterQuery, "cursor" | "limit" | "organizationId">;
 
 function currentBusinessDayKey(): string {
   return toBusinessDayKey(new Date());
@@ -39,6 +41,15 @@ function paymentModeLabel(mode: BillPaymentMode): string {
   return mode;
 }
 
+function useDebouncedValue<T>(value: T, delayMs: number): T {
+  const [debouncedValue, setDebouncedValue] = useState(value);
+  useEffect(() => {
+    const timeoutId = window.setTimeout(() => setDebouncedValue(value), delayMs);
+    return () => window.clearTimeout(timeoutId);
+  }, [delayMs, value]);
+  return debouncedValue;
+}
+
 export function BillRegisterPanel(props: {
   bills: Bill[];
   billBusinessDates: Record<string, string>;
@@ -56,6 +67,18 @@ export function BillRegisterPanel(props: {
   canReplaceIssuedBills: boolean;
   canVoidRefundBills: boolean;
   canSettlePendingBills: boolean;
+  normalizedHistory?: {
+    enabled: boolean;
+    initialized: boolean;
+    ready: boolean;
+    loading: boolean;
+    loadingMore: boolean;
+    error: string;
+    hasMore: boolean;
+    onQueryChange: (query: BillRegisterServerQuery) => void;
+    onLoadMore: () => void;
+    onRefresh: () => void;
+  };
   onSelectReceiptBill: (billId: string | null) => void;
   onSettlePendingBill: (billId: string) => void;
   onSettlePendingBills: (billIds: string[]) => void;
@@ -74,6 +97,10 @@ export function BillRegisterPanel(props: {
   const [filterTo, setFilterTo] = useState("");
   const [expandedReceivableGroupId, setExpandedReceivableGroupId] = useState<string | null>(null);
   const [selectedReceivableBillIds, setSelectedReceivableBillIds] = useState<Record<string, string[]>>({});
+  const deferredSearch = useDeferredValue(search);
+  const debouncedServerSearch = useDebouncedValue(search.trim(), 250);
+  const normalizedHistoryEnabled = props.normalizedHistory?.enabled ?? false;
+  const onNormalizedHistoryQueryChange = props.normalizedHistory?.onQueryChange;
 
   const today = currentBusinessDayKey();
   const yesterday = businessYesterdayKey();
@@ -127,8 +154,8 @@ export function BillRegisterPanel(props: {
     if (filterMode)    list = list.filter((b) => b.paymentMode === filterMode);
     if (filterStation) list = list.filter((b) => b.stationId === filterStation || (!b.stationId && filterStation === "__tab__"));
 
-    if (search.trim()) {
-      const q = search.trim().toLowerCase();
+    if (deferredSearch.trim()) {
+      const q = deferredSearch.trim().toLowerCase();
       list = list.filter((b) =>
         b.billNumber.toLowerCase().includes(q) ||
         (b.customerName ?? "").toLowerCase().includes(q) ||
@@ -137,7 +164,57 @@ export function BillRegisterPanel(props: {
     }
 
     return list;
-  }, [props.bills, props.billBusinessDates, props.billPaymentBusinessDates, quickFilter, search, filterStatus, filterMode, filterStation, filterFrom, filterTo, today, yesterday, weekAgo]);
+  }, [props.bills, props.billBusinessDates, props.billPaymentBusinessDates, quickFilter, deferredSearch, filterStatus, filterMode, filterStation, filterFrom, filterTo, today, yesterday, weekAgo]);
+
+  const normalizedServerQuery = useMemo<BillRegisterServerQuery>(() => {
+    const query: BillRegisterServerQuery = {};
+    if (debouncedServerSearch) {
+      query.search = debouncedServerSearch;
+    }
+    if (filterMode) {
+      query.paymentMode = filterMode;
+    }
+    if (filterStation === "__tab__") {
+      query.customerTabOnly = true;
+    } else if (filterStation) {
+      query.stationId = filterStation;
+    }
+
+    if (quickFilter === "pending") {
+      query.status = "pending";
+    } else if (quickFilter === "issued") {
+      query.status = "issued";
+    } else if (quickFilter === "voided") {
+      query.status = "voided";
+    } else if (quickFilter === "today") {
+      query.businessDateFrom = today;
+      query.businessDateTo = today;
+    } else if (quickFilter === "yesterday") {
+      query.businessDateFrom = yesterday;
+      query.businessDateTo = yesterday;
+    } else if (quickFilter === "this_week") {
+      query.businessDateFrom = weekAgo;
+      query.businessDateTo = today;
+    } else {
+      if (filterStatus) {
+        query.status = filterStatus;
+      }
+      if (filterFrom || filterTo) {
+        query.businessDateFrom = filterFrom || filterTo;
+        query.businessDateTo = filterTo || filterFrom;
+      }
+    }
+    return query;
+  }, [debouncedServerSearch, filterFrom, filterMode, filterStation, filterStatus, filterTo, quickFilter, today, weekAgo, yesterday]);
+
+  const normalizedServerQueryKey = useMemo(() => JSON.stringify(normalizedServerQuery), [normalizedServerQuery]);
+
+  useEffect(() => {
+    if (!normalizedHistoryEnabled || !onNormalizedHistoryQueryChange || registerView !== "bills") {
+      return;
+    }
+    onNormalizedHistoryQueryChange(normalizedServerQuery);
+  }, [normalizedHistoryEnabled, onNormalizedHistoryQueryChange, normalizedServerQuery, normalizedServerQueryKey, registerView]);
 
   const filteredReceivableGroups = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -208,6 +285,30 @@ export function BillRegisterPanel(props: {
       [group.id]: checked ? group.bills.map((bill) => bill.id) : []
     }));
   }
+
+  if (props.normalizedHistory?.enabled && !props.normalizedHistory.initialized) {
+    return (
+      <div className="bill-register-page">
+        <div className={`read-only-banner ${props.normalizedHistory.error ? "is-warning" : ""}`}>
+          <span>
+            {props.normalizedHistory.loading
+              ? "Loading bill register data from the backend..."
+              : `Bill register data is temporarily unavailable. ${props.normalizedHistory.error || "Please retry."}`}
+          </span>
+          <button
+            className="secondary-button"
+            type="button"
+            onClick={props.normalizedHistory.onRefresh}
+            disabled={props.normalizedHistory.loading}
+          >
+            Retry
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  const normalizedRowsActionable = !props.normalizedHistory?.enabled || props.normalizedHistory.ready;
 
   if (registerView === "receivables") {
     return (
@@ -397,6 +498,23 @@ export function BillRegisterPanel(props: {
         )}
       </div>
 
+      {props.normalizedHistory?.enabled && (
+        <div className="bill-register-filter-bar">
+          <span className="muted">
+            Normalized history {props.normalizedHistory.loading ? "refreshing..." : props.normalizedHistory.ready ? "active" : "read-only"}
+            {props.normalizedHistory.error ? ` - ${props.normalizedHistory.error}` : ""}
+          </span>
+          <button
+            className="ghost-button"
+            type="button"
+            disabled={props.normalizedHistory.loading || props.normalizedHistory.loadingMore}
+            onClick={props.normalizedHistory.onRefresh}
+          >
+            Refresh
+          </button>
+        </div>
+      )}
+
       {/* Split workspace */}
       <div className="bill-register-workspace">
 
@@ -419,8 +537,11 @@ export function BillRegisterPanel(props: {
                 </tr>
               </thead>
               <tbody>
-                {filteredBills.length === 0 && (
-                  <tr><td colSpan={10}><div className="bill-register-empty">{props.bills.length === 0 ? "No bills have been recorded yet." : "No bills match the current filters."}</div></td></tr>
+                {props.normalizedHistory?.loading && filteredBills.length === 0 && (
+                  <tr><td colSpan={10}><div className="bill-register-empty">Loading bill history...</div></td></tr>
+                )}
+                {!props.normalizedHistory?.loading && filteredBills.length === 0 && (
+                  <tr><td colSpan={10}><div className="bill-register-empty">{props.bills.length === 0 && !props.normalizedHistory?.loading ? "No bills have been recorded yet." : "No bills match the current filters."}</div></td></tr>
                 )}
                 {filteredBills.map((bill) => (
                   <tr
@@ -440,16 +561,16 @@ export function BillRegisterPanel(props: {
                     <td>
                       <div className="button-row dense" onClick={(e) => e.stopPropagation()}>
                         {bill.status === "pending" && props.canSettlePendingBills && (
-                          <button className="ghost-button" type="button" onClick={() => props.onSettlePendingBill(bill.id)}>Settle</button>
+                          <button className="ghost-button" type="button" disabled={!normalizedRowsActionable} onClick={() => props.onSettlePendingBill(bill.id)}>Settle</button>
                         )}
                         {bill.status === "pending" && props.canVoidRefundBills && (
-                          <button className="ghost-button danger" type="button" onClick={() => props.onVoidPendingBill(bill.id)}>Write Off</button>
+                          <button className="ghost-button danger" type="button" disabled={!normalizedRowsActionable} onClick={() => props.onVoidPendingBill(bill.id)}>Write Off</button>
                         )}
                         {bill.status === "issued" && props.canReplaceIssuedBills && (
-                          <button className="ghost-button" type="button" onClick={() => props.onOpenBillReplacement(bill.id)}>Replace</button>
+                          <button className="ghost-button" type="button" disabled={!normalizedRowsActionable} onClick={() => props.onOpenBillReplacement(bill.id)}>Replace</button>
                         )}
                         {bill.status === "issued" && props.canVoidRefundBills && (
-                          <button className="ghost-button danger" type="button" onClick={() => props.onVoidOrRefundBill(bill.id)}>Void</button>
+                          <button className="ghost-button danger" type="button" disabled={!normalizedRowsActionable} onClick={() => props.onVoidOrRefundBill(bill.id)}>Void</button>
                         )}
                       </div>
                     </td>
@@ -457,6 +578,18 @@ export function BillRegisterPanel(props: {
                 ))}
               </tbody>
             </table>
+            {props.normalizedHistory?.enabled && (
+              <div className="button-row dense" style={{ justifyContent: "center", padding: "0.75rem" }}>
+                <button
+                  className="secondary-button"
+                  type="button"
+                  disabled={!props.normalizedHistory.hasMore || props.normalizedHistory.loading || props.normalizedHistory.loadingMore}
+                  onClick={props.normalizedHistory.onLoadMore}
+                >
+                  {props.normalizedHistory.loadingMore ? "Loading..." : props.normalizedHistory.hasMore ? "Load More Bills" : "No More Bills"}
+                </button>
+              </div>
+            )}
           </div>
         </div>
 
@@ -556,22 +689,22 @@ export function BillRegisterPanel(props: {
                 Download PDF
               </button>
               {selected.status === "pending" && props.canSettlePendingBills && (
-                <button className="primary-button" type="button" onClick={() => props.onSettlePendingBill(selected.id)}>
+                <button className="primary-button" type="button" disabled={!normalizedRowsActionable} onClick={() => props.onSettlePendingBill(selected.id)}>
                   Settle Bill
                 </button>
               )}
               {selected.status === "pending" && props.canVoidRefundBills && (
-                <button className="danger-button" type="button" onClick={() => props.onVoidPendingBill(selected.id)}>
+                <button className="danger-button" type="button" disabled={!normalizedRowsActionable} onClick={() => props.onVoidPendingBill(selected.id)}>
                   Write Off
                 </button>
               )}
               {selected.status === "issued" && props.canReplaceIssuedBills && (
-                <button className="secondary-button" type="button" onClick={() => props.onOpenBillReplacement(selected.id)}>
+                <button className="secondary-button" type="button" disabled={!normalizedRowsActionable} onClick={() => props.onOpenBillReplacement(selected.id)}>
                   Replace Bill
                 </button>
               )}
               {selected.status === "issued" && props.canVoidRefundBills && (
-                <button className="danger-button" type="button" onClick={() => props.onVoidOrRefundBill(selected.id)}>
+                <button className="danger-button" type="button" disabled={!normalizedRowsActionable} onClick={() => props.onVoidOrRefundBill(selected.id)}>
                   Void / Refund
                 </button>
               )}

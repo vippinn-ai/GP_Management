@@ -1,0 +1,27 @@
+{
+  "observed_utc": "2026-11-27T06:37:59.901166+00:00",
+  "origin": "https://management.breakperfectgaminglounge.workers.dev",
+  "entry": "/assets/index-BATQAFhe.js",
+  "bytes": 1542399,
+  "sha256": "fd772bd187f5ceb914db8981cdd0f50e76b6298953d1d513748b8701e78e65a5",
+  "source_by_retained_exact_hash": "c0e0d2133f39372aac43e669c05e8c27ad5a255c",
+  "explicit_flags": {
+    "VITE_BACKEND_ACTIVITY_FEED": "true",
+    "VITE_BACKEND_ANALYTICS_SUMMARY_READS": "true",
+    "VITE_BACKEND_FINANCIAL_RPC_V2": "true",
+    "VITE_BACKEND_INVENTORY_REPORT_READS": "true",
+    "VITE_BACKEND_NORMALIZED_BILL_HISTORY_READS": "true",
+    "VITE_BACKEND_NORMALIZED_BOOTSTRAP": "true",
+    "VITE_BACKEND_NORMALIZED_CUSTOMER_SEARCH_READS": "true",
+    "VITE_BACKEND_NORMALIZED_LIVE_READS": "true",
+    "VITE_BACKEND_NORMALIZED_REALTIME": "true",
+    "VITE_BACKEND_NORMALIZED_REPORT_READS": "true",
+    "VITE_BACKEND_RPC_FINANCIAL_WRITES": "true",
+    "VITE_BACKEND_RPC_OPERATIONAL_WRITES": "true"
+  },
+  "rpc_symbols_present": [
+    "commit_checkout_bill_v2",
+    "commit_financial_adjustment_v2",
+    "get_financial_mutation_result"
+  ]
+}

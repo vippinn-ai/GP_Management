@@ -1,0 +1,188 @@
+{
+  "project": "tkbdyzxwwbhkpztgjjxh",
+  "servedModule": "/assets/index-BZmkZK_V.js",
+  "sha256": "96b555bc089c1765f80ef278a4f6171379815843defb4a74739b40ac50fc9000",
+  "baseline": [
+    {
+      "fixture": "F07 Reject baseline a1",
+      "sessionId": "session-8b87f9e2-42d0-4493-94c6-fa9484583ad1",
+      "startedAt": "2026-11-27T09:55:24.756Z",
+      "requestMs": 52,
+      "httpResponseMs": 776,
+      "httpStatus": 200,
+      "serverMs": 538.902,
+      "actorAvailableMs": 811,
+      "observerAvailableMs": 9384,
+      "commands": 1,
+      "versionBefore": 767,
+      "versionAfter": 768,
+      "result": "passed"
+    },
+    {
+      "fixture": "F07 Reject baseline a2",
+      "sessionId": "session-b1850029-5988-4862-9124-fc7359b32d8f",
+      "startedAt": "2026-11-27T09:56:17.095Z",
+      "requestMs": 53,
+      "httpResponseMs": 921,
+      "httpStatus": 200,
+      "serverMs": 641.234,
+      "actorAvailableMs": 1301,
+      "observerAvailableMs": 8352,
+      "commands": 1,
+      "versionBefore": 768,
+      "versionAfter": 769,
+      "result": "passed"
+    },
+    {
+      "fixture": "F07 Reject baseline a3",
+      "sessionId": "session-9ab3f26e-40d1-436c-a2e0-0832060fe417",
+      "startedAt": "2026-11-27T09:57:03.941Z",
+      "requestMs": 55,
+      "httpResponseMs": 730,
+      "httpStatus": 200,
+      "serverMs": 496.207,
+      "actorAvailableMs": 815,
+      "observerAvailableMs": 5874,
+      "commands": 1,
+      "versionBefore": 769,
+      "versionAfter": 770,
+      "result": "passed"
+    }
+  ],
+  "baselinePostflight": {
+    "at": "2026-11-27T09:58:37.723Z",
+    "fixtureCounts": [
+      {
+        "trial": "a1",
+        "sessions": 1,
+        "events": 1,
+        "audits": 1,
+        "linkedBills": 0
+      },
+      {
+        "trial": "a2",
+        "sessions": 1,
+        "events": 1,
+        "audits": 1,
+        "linkedBills": 0
+      },
+      {
+        "trial": "a3",
+        "sessions": 1,
+        "events": 1,
+        "audits": 1,
+        "linkedBills": 0
+      }
+    ],
+    "activeRoleCount": 0,
+    "credentialFileRemoved": true
+  },
+  "legacySqlProbe": {
+    "rawBodyMd5": "70e083b3bdabb55ac2d9fbef775c143a",
+    "lfNormalizedBodyMd5": "fe7f0231dfa0f6a9a4a8b2753732b3bb",
+    "snapshotVersionBeforeAndAfter": 770,
+    "snapshotMd5BeforeAndAfter": "e3a4ba70a6af85251b526f9f7c0f074b",
+    "retainedProbeSessions": 0,
+    "openSessionsAfter": 0,
+    "trials": [
+      {
+        "lockingSelectMs": 0.462,
+        "buildPatchMs": 163.099,
+        "rewriteRowMs": 121.44,
+        "serverTotalMs": 901.163
+      },
+      {
+        "lockingSelectMs": 0.413,
+        "buildPatchMs": 159.063,
+        "rewriteRowMs": 135.88,
+        "serverTotalMs": 327.906
+      },
+      {
+        "lockingSelectMs": 0.341,
+        "buildPatchMs": 149.627,
+        "rewriteRowMs": 98.449,
+        "serverTotalMs": 265.436
+      }
+    ]
+  },
+  "candidateModule": "/assets/index-ChcDIbir.js",
+  "candidateSha256": "e989735e849c6600720f6ac014ee93f625dc40bee338c19f5b1e793f843ff30e",
+  "candidate": [
+    {
+      "fixture": "F07 Reject f07-reject-cand-1127b candidate c1",
+      "sessionId": "session-02890ddd-d54d-4509-b6de-763d809e2e7d",
+      "startedAt": "2026-11-27T10:15:26.197Z",
+      "requestMs": 59,
+      "httpResponseMs": 284,
+      "httpStatus": 200,
+      "serverMs": 71.183,
+      "actorAvailableMs": 790,
+      "observerAvailableMs": 1921,
+      "commands": 1,
+      "versionBefore": 770,
+      "versionAfter": 770,
+      "rejectionEvents": 1,
+      "rejectionAudits": 1,
+      "result": "passed"
+    },
+    {
+      "fixture": "F07 Reject f07-reject-cand-1127b candidate c2",
+      "sessionId": "session-b366bed1-1895-48b2-b824-1effd0f4738e",
+      "startedAt": "2026-11-27T10:15:41.821Z",
+      "requestMs": 41,
+      "httpResponseMs": 367,
+      "httpStatus": 200,
+      "serverMs": 180.867,
+      "actorAvailableMs": 802,
+      "observerAvailableMs": 1303,
+      "commands": 1,
+      "versionBefore": 770,
+      "versionAfter": 770,
+      "rejectionEvents": 1,
+      "rejectionAudits": 1,
+      "result": "passed"
+    },
+    {
+      "fixture": "F07 Reject f07-reject-cand-1127b candidate c3",
+      "sessionId": "session-b0693692-abe1-42a9-8d33-3918d5da65b4",
+      "startedAt": "2026-11-27T10:15:53.419Z",
+      "requestMs": 46,
+      "httpResponseMs": 313,
+      "httpStatus": 200,
+      "serverMs": 109.31,
+      "actorAvailableMs": 808,
+      "observerAvailableMs": 1308,
+      "commands": 1,
+      "versionBefore": 770,
+      "versionAfter": 770,
+      "rejectionEvents": 1,
+      "rejectionAudits": 1,
+      "result": "passed"
+    }
+  ],
+  "lostResponseRecovery": {
+    "fixture": "F07 Reject f07-reject-cand-1127b recovery r1",
+    "sessionId": "session-37b6b9ec-4af7-4932-ab6e-d3d30b5c04bd",
+    "startedAt": "2026-11-27T10:16:05.256Z",
+    "commands": 2,
+    "versionBefore": 770,
+    "versionAfter": 770,
+    "rejectionEvents": 1,
+    "rejectionAudits": 1,
+    "reconnectMs": 2815,
+    "flagOffRecoverySha256": "699c12c3566e4158eba4de34c52befdc6128a2ae875b66f6f1f6a195fc05d3d4",
+    "replayedSameCommand": true,
+    "result": "passed",
+    "alertObserved": "The rejection is unconfirmed. Check Live actions and recover the same action. TypeError: Failed to fetch"
+  },
+  "candidateFinalPostflight": {
+    "fixturesReconciled": 4,
+    "fixturesTotal": 4,
+    "openSessions": 0,
+    "openCustomerTabs": 0,
+    "disabledCandidateOperators": 2,
+    "credentialFileRemoved": true,
+    "snapshotVersion": 770,
+    "snapshotMd5": "e3a4ba70a6af85251b526f9f7c0f074b"
+  }
+}

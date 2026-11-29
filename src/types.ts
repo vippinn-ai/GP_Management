@@ -100,6 +100,7 @@ export interface ComboChoiceGroup {
 }
 
 export interface ComboPackage {
+  definitionRevision?: number;
   id: string;
   name: string;
   type?: ComboType;
@@ -121,6 +122,7 @@ export interface ComboAppliedChoice {
 }
 
 export interface SessionComboApplication {
+  definitionRevision?: number;
   id: string;
   comboId: string;
   comboName: string;
@@ -132,6 +134,7 @@ export interface SessionComboApplication {
 }
 
 export interface Session {
+  remoteRevision?: string;
   id: string;
   stationId: string;
   stationNameSnapshot: string;
@@ -171,6 +174,7 @@ export interface CustomerTabItem {
 }
 
 export interface CustomerTab {
+  remoteRevision?: string;
   id: string;
   customerId?: string;
   customerName: string;
@@ -210,6 +214,8 @@ export interface SaleVariant {
 }
 
 export interface InventoryItem {
+  catalogRevision?: number;
+  catalogRowVersion?: number;
   id: string;
   name: string;
   category: string;
@@ -333,6 +339,7 @@ export interface Payment {
 }
 
 export interface AuditLog {
+  expectedRevision?: string;
   id: string;
   action: string;
   entityType: string;
@@ -343,6 +350,8 @@ export interface AuditLog {
 }
 
 export interface Expense {
+  remoteOrganizationId?: string;
+  remoteRevision?: string;
   id: string;
   title: string;
   category: string;
@@ -356,6 +365,8 @@ export interface Expense {
 }
 
 export interface ExpenseTemplate {
+  remoteRevision?: string;
+  remoteOrganizationId?: string;
   id: string;
   title: string;
   category: string;
@@ -368,6 +379,7 @@ export interface ExpenseTemplate {
 }
 
 export interface ExpenseTemplateOverride {
+  remoteRevision?: string;
   id: string;
   templateId: string;
   monthKey: string;
@@ -434,7 +446,7 @@ export interface DraftBillLine {
   comboId?: string;
 }
 
-export type TabId = "dashboard" | "sale" | "inventory" | "bills" | "reports" | "customers" | "settings" | "users";
+export type TabId = "dashboard" | "sale" | "inventory" | "bills" | "reports" | "customers" | "activity" | "settings" | "users";
 export type NumericInputMode = "integer" | "decimal";
 export type ReportPreset = "today" | "yesterday" | "last_7_days" | "this_month" | "last_month" | "this_year" | "custom";
 export type InventoryReportPreset = "today" | "yesterday" | "last_7_days" | "last_30_days" | "custom";
@@ -457,7 +469,9 @@ export interface DraftLineDiscountMap {
 }
 
 export interface CheckoutState {
+  hopRevision?: string;
   mode: "session" | "customer_tab" | "bill_replacement";
+  mutationId?: string;
   sessionId?: string;
   customerTabId?: string;
   replacementBillId?: string;
@@ -543,6 +557,8 @@ export interface InventoryReportFilterState {
   toDate?: string;
 }
 
+export type InventoryPanelView = "catalog" | "report" | "combos";
+
 export interface InventoryReportSummary {
   added: number;
   deducted: number;
@@ -586,6 +602,9 @@ export interface InventoryReportModel {
   summary: InventoryReportSummary;
   rows: InventoryReportRow[];
   details: InventoryReportMovementDetail[];
+  detailLimit?: number;
+  detailsTruncated?: boolean;
+  payloadBytes?: number;
 }
 
 export interface SettlementDraft {

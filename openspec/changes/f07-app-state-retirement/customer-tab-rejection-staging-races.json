@@ -1,0 +1,121 @@
+{
+  "runId": "f07-tab-races-1127c",
+  "project": "tkbdyzxwwbhkpztgjjxh",
+  "durationSeconds": 45.9,
+  "method": "Each ordering captured one UI-generated checkout and one UI-generated rejection from independent Manager and Receptionist Chrome contexts, then released them sequentially. The same winning command was submitted once more to verify idempotent replay. The separate local PostgreSQL proof exercised overlapping row locks.",
+  "cases": [
+    {
+      "runId": "f07-tab-races-1127c",
+      "ordering": "checkout-first",
+      "name": "F07 Tab Race f07-tab-races-1127c checkout-first",
+      "sha": "8e63ea8f6a8ed8f9eef1edf3307454aaacc88980c12557470343dd11fcf0176c",
+      "entry": "/assets/index-Dwk3lBcc.js",
+      "itemId": "inventory-5f6d8326-d071-420f-95b1-fbdd2d50a002",
+      "stage": "reconciled",
+      "tabId": "customer-tab-b0f20685-1e70-4cde-ab69-ad03aaaebbf1",
+      "billId": "bill-9019bf8c-b021-4470-b45a-25cc19e21305",
+      "checkoutMutationId": "financial-42c033f5-3922-4797-8f87-8960c804c0c2",
+      "rejectMutationId": "op-de81c5d7-f3e0-4eca-84dc-c5bea32d9ce8",
+      "passed": true,
+      "firstStatus": 200,
+      "secondStatus": 400,
+      "loserCode": "customer_tab_not_open",
+      "replayEventId": "event-aa65f55b-5502-4456-ace1-fb9d0990751d",
+      "replayMatched": true,
+      "winnerRole": "manager",
+      "actorAttributionVerified": true,
+      "price": 55,
+      "linesRetained": 1,
+      "physicalBefore": 4,
+      "physicalAfter": 3,
+      "movementsBefore": 9,
+      "movementsAfter": 10,
+      "bills": 1,
+      "payments": 1,
+      "checkoutEvents": 1,
+      "rejectionEvents": 0,
+      "checkoutAudits": 1,
+      "rejectionAudits": 0,
+      "snapshotBefore": {
+        "version": 773,
+        "updatedAt": "2026-11-27T10:28:34.512268+00:00"
+      },
+      "snapshotAfter": {
+        "version": 773,
+        "updatedAt": "2026-11-27T10:28:34.512268+00:00"
+      },
+      "bothClientsReloaded": true
+    },
+    {
+      "runId": "f07-tab-races-1127c",
+      "ordering": "reject-first",
+      "name": "F07 Tab Race f07-tab-races-1127c reject-first",
+      "sha": "8e63ea8f6a8ed8f9eef1edf3307454aaacc88980c12557470343dd11fcf0176c",
+      "entry": "/assets/index-Dwk3lBcc.js",
+      "itemId": "inventory-5f6d8326-d071-420f-95b1-fbdd2d50a002",
+      "stage": "reconciled",
+      "tabId": "customer-tab-7960c7b3-559e-4a02-be4e-3cc76325be08",
+      "billId": "bill-2141ce43-1dd2-416b-82f1-65800a317d9c",
+      "checkoutMutationId": "financial-f9625b90-ca9d-4c20-83c0-99914d8418ce",
+      "rejectMutationId": "op-06773f96-dc56-46fe-818f-c0ac2b9a3d08",
+      "passed": true,
+      "firstStatus": 200,
+      "secondStatus": 400,
+      "loserCode": "customer_tab_not_billable",
+      "replayEventId": "event-5c62244a-41c3-431c-ac1d-35222f84076a",
+      "replayMatched": true,
+      "winnerRole": "receptionist",
+      "actorAttributionVerified": true,
+      "price": 55,
+      "linesRetained": 1,
+      "physicalBefore": 3,
+      "physicalAfter": 3,
+      "movementsBefore": 10,
+      "movementsAfter": 10,
+      "bills": 0,
+      "payments": 0,
+      "checkoutEvents": 0,
+      "rejectionEvents": 1,
+      "checkoutAudits": 0,
+      "rejectionAudits": 1,
+      "snapshotBefore": {
+        "version": 773,
+        "updatedAt": "2026-11-27T10:28:34.512268+00:00"
+      },
+      "snapshotAfter": {
+        "version": 773,
+        "updatedAt": "2026-11-27T10:28:34.512268+00:00"
+      },
+      "bothClientsReloaded": true
+    }
+  ],
+  "earlierRuns": [
+    {
+      "runId": "f07-tab-races-1127a",
+      "outcome": "The COCONUT WATER catalog price was zero. The positive-price preflight stopped before creating a fixture."
+    },
+    {
+      "runId": "f07-tab-races-1127b",
+      "outcome": "Checkout won and all financial, physical-stock, event and audit assertions passed. The harness reloaded the losing browser before waiting for its local conflict to be recorded. Its post-reload UI assertion timed out. This partial run was preserved and reconciled separately.",
+      "tabId": "customer-tab-f1c0e7e0-8f7b-41ee-b60c-8ce2bd39a4fd",
+      "billId": "bill-aa96a78c-a7e4-4b14-bfbd-326c825086eb",
+      "issuedAmount": 55,
+      "payments": 1,
+      "stockMovements": 1,
+      "rejectionEvents": 0,
+      "rejectionAudits": 0
+    }
+  ],
+  "finalPostflight": {
+    "method": "Read-only staging SQL checked the exact customer names from all three runs.",
+    "matchedTabs": 3,
+    "openTabs": 0,
+    "issuedBills": 2,
+    "paidAmount": 110,
+    "payments": 2,
+    "saleMovements": 2,
+    "closedRejectedTabs": 1,
+    "paidFixturePhysicalBefore": 5,
+    "paidFixturePhysicalAfter": 3
+  }
+}

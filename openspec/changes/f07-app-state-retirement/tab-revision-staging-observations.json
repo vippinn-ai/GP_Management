@@ -1,0 +1,645 @@
+[
+  {
+    "phase": "combo-fixture",
+    "trial": "seed",
+    "run": "f07-tab-rev-1129a",
+    "name": "F07 Combo f07-tab-rev-1129a combo-fixture seed",
+    "stageRef": "tkbdyzxwwbhkpztgjjxh",
+    "startedAt": "2026-11-29T07:56:03.608Z",
+    "entry": "/assets/index-D3-rP86K.js",
+    "sha256": "e2a4a1b05862ef384c0a28063ea58ac76afcad1c9a4abfff067be9fc9197893d",
+    "actorId": "61cc2f83-69d1-46ab-9d89-9df7f7b1e497",
+    "observerId": "54dbbe30-8b36-4059-a994-0a1d7893a24e",
+    "actions": [
+      {
+        "action": "create",
+        "price": 25,
+        "quantity": 1,
+        "inventoryItemId": "inventory-c27b52ac-e1f8-47ff-acc8-bb85eeff2c77",
+        "versionBefore": 808,
+        "mutationId": "op-6f4295e3-f4ed-497e-84f3-ef1c7b964d32",
+        "auditId": "audit-d7daf760-d100-418d-8aea-5e3565290a4d",
+        "requestMs": 31,
+        "httpMs": 299,
+        "eventId": "event-4bf233a8-7123-49a5-af82-26de4aa883a3",
+        "serverMs": 114.799,
+        "actorMs": 788,
+        "observerMs": 1803,
+        "sends": 1,
+        "definitionRevision": 1,
+        "versionAfter": 808,
+        "result": "passed"
+      }
+    ],
+    "comboId": "combo-598709a9-2181-4564-a361-a6c38b0cb84f",
+    "result": "passed"
+  },
+  {
+    "phase": "creation-candidate",
+    "trial": "sku-a",
+    "run": "f07-tab-rev-1129a",
+    "name": "F07 Catalog f07-tab-rev-1129a sku-a",
+    "stageRef": "tkbdyzxwwbhkpztgjjxh",
+    "startedAt": "2026-11-29T07:55:55.145Z",
+    "entry": "/assets/index-D3-rP86K.js",
+    "sha256": "e2a4a1b05862ef384c0a28063ea58ac76afcad1c9a4abfff067be9fc9197893d",
+    "createActorId": "61cc2f83-69d1-46ab-9d89-9df7f7b1e497",
+    "observerId": "54dbbe30-8b36-4059-a994-0a1d7893a24e",
+    "versionBefore": 808,
+    "itemId": "inventory-c27b52ac-e1f8-47ff-acc8-bb85eeff2c77",
+    "mutationId": "op-869a0040-6a61-4bcf-8ee4-e8ef39518409",
+    "auditId": "audit-65c6260d-a8a8-42fc-b6d9-295444ac803e",
+    "requestMs": 178,
+    "httpMs": 499,
+    "eventId": "event-2bccc4c0-6237-43d4-874d-dd5c6bf0892e",
+    "serverMs": 159.137,
+    "actorMs": 988,
+    "observerMs": 1392,
+    "sends": 1,
+    "versionAfter": 808,
+    "result": "passed"
+  },
+  {
+    "phase": "tab-revision-baseline",
+    "trial": "b1",
+    "run": "f07-tab-rev-1129a",
+    "name": "F07 Catalog f07-tab-rev-1129a",
+    "stageRef": "tkbdyzxwwbhkpztgjjxh",
+    "startedAt": "2026-11-29T07:57:30.145Z",
+    "entry": "/assets/index-D3-rP86K.js",
+    "sha256": "e2a4a1b05862ef384c0a28063ea58ac76afcad1c9a4abfff067be9fc9197893d",
+    "tabId": "customer-tab-713c87ee-c434-4185-af95-159414f24d00",
+    "comboId": "combo-598709a9-2181-4564-a361-a6c38b0cb84f",
+    "skuId": "inventory-c27b52ac-e1f8-47ff-acc8-bb85eeff2c77",
+    "actorId": "54dbbe30-8b36-4059-a994-0a1d7893a24e",
+    "observerId": "61cc2f83-69d1-46ab-9d89-9df7f7b1e497",
+    "versionBefore": 808,
+    "dialogs": [],
+    "rejectAttempts": [],
+    "applyCommands": [],
+    "error": "locator.click: Timeout 35000ms exceeded.",
+    "result": "failed"
+  },
+  {
+    "phase": "tab-revision-baseline",
+    "trial": "b2",
+    "run": "f07-tab-rev-1129a",
+    "name": "F07 Catalog f07-tab-rev-1129a",
+    "stageRef": "tkbdyzxwwbhkpztgjjxh",
+    "startedAt": "2026-11-29T07:58:40.314Z",
+    "entry": "/assets/index-D3-rP86K.js",
+    "sha256": "e2a4a1b05862ef384c0a28063ea58ac76afcad1c9a4abfff067be9fc9197893d",
+    "tabId": "customer-tab-713c87ee-c434-4185-af95-159414f24d00",
+    "resumedEmptyTabFrom": "b1",
+    "comboId": "combo-598709a9-2181-4564-a361-a6c38b0cb84f",
+    "skuId": "inventory-c27b52ac-e1f8-47ff-acc8-bb85eeff2c77",
+    "actorId": "54dbbe30-8b36-4059-a994-0a1d7893a24e",
+    "observerId": "61cc2f83-69d1-46ab-9d89-9df7f7b1e497",
+    "versionBefore": 808,
+    "dialogs": [
+      {
+        "type": "alert",
+        "message": "This customer tab has pending sync changes. Please wait for sync to finish before rejecting it."
+      },
+      {
+        "type": "prompt",
+        "message": "Enter reason for rejecting this consumables tab:"
+      },
+      {
+        "type": "alert",
+        "message": "The previous tab rejection is still unconfirmed. Check Live actions for its status. TypeError: Failed to fetch"
+      }
+    ],
+    "rejectAttempts": [
+      {
+        "label": "without-refresh",
+        "sent": true,
+        "expected": "2026-11-29T07:57:40.049385+00:00",
+        "server": "2026-11-29T07:58:51.673118+00:00",
+        "mutationId": "op-e6abb9fe-ca2e-4ef1-a37b-4d2e4c10e689",
+        "httpMs": 364,
+        "status": 400,
+        "eventId": null,
+        "error": "The customer tab changed. Review it before rejecting."
+      },
+      {
+        "label": "after-review"
+      }
+    ],
+    "applyCommands": [
+      {
+        "actorId": "54dbbe30-8b36-4059-a994-0a1d7893a24e",
+        "serverBefore": "2026-11-29T07:57:40.049385+00:00",
+        "sends": 1,
+        "mutationId": "op-53823991-5831-4e82-84b8-dae34a11094a",
+        "applicationId": "combo-app-ff17de1f-12ce-4e70-a250-9d1b9008ce28",
+        "lineId": "customer-tab-item-3683d59d-7aaf-4d38-913d-f642eafc692d",
+        "auditId": "audit-9585c7d1-8ef2-4dbf-8d5f-a7e543009570",
+        "eventId": "event-9fa955c7-529e-452b-9500-05fc6be4ef16",
+        "serverAfter": "2026-11-29T07:58:51.673118+00:00",
+        "receiptBefore": null,
+        "receiptAfter": null,
+        "beforeReplyRejectMs": 1433,
+        "ackVisibleMs": 1599,
+        "pendingAfter": []
+      }
+    ],
+    "openingRevision": "2026-11-29T07:57:40.049385+00:00",
+    "conflictPreservedTab": true,
+    "guardError": "client attempted an unreviewed tab revision",
+    "error": "page.waitForResponse: Timeout 35000ms exceeded while waiting for event \"response\"",
+    "result": "failed"
+  },
+  {
+    "phase": "tab-revision-candidate",
+    "trial": "c1",
+    "run": "f07-tab-rev-1129a",
+    "name": "F07 Catalog f07-tab-rev-1129a",
+    "stageRef": "tkbdyzxwwbhkpztgjjxh",
+    "startedAt": "2026-11-29T08:07:38.126Z",
+    "entry": "/assets/index-7LDM61vQ.js",
+    "sha256": "c7e2938832f6d0374ba4a2cbdb17b56b5756e91e8827583513a3f72b81350005",
+    "tabId": "customer-tab-d410b420-cf37-4ab3-8ad1-bf499b747bc7",
+    "comboId": "combo-598709a9-2181-4564-a361-a6c38b0cb84f",
+    "skuId": "inventory-c27b52ac-e1f8-47ff-acc8-bb85eeff2c77",
+    "actorId": "54dbbe30-8b36-4059-a994-0a1d7893a24e",
+    "observerId": "61cc2f83-69d1-46ab-9d89-9df7f7b1e497",
+    "versionBefore": 808,
+    "dialogs": [
+      {
+        "type": "alert",
+        "message": "This customer tab has pending sync changes. Please wait for sync to finish before rejecting it."
+      },
+      {
+        "type": "prompt",
+        "message": "Enter reason for rejecting this consumables tab:"
+      }
+    ],
+    "rejectAttempts": [
+      {
+        "label": "without-refresh",
+        "proposedRevision": "2026-11-29T08:07:55.93059+00:00",
+        "server": "2026-11-29T08:07:55.93059+00:00",
+        "sent": true,
+        "expected": "2026-11-29T08:07:55.93059+00:00",
+        "mutationId": "op-2b6aabfe-b565-41b8-9177-9b4d67268c47",
+        "httpMs": 330,
+        "status": 200,
+        "eventId": "event-eb65c2d8-556e-4a7a-b5e7-0e80ced522f7",
+        "error": null
+      }
+    ],
+    "applyCommands": [
+      {
+        "actorId": "54dbbe30-8b36-4059-a994-0a1d7893a24e",
+        "serverBefore": "2026-11-29T08:07:50.261713+00:00",
+        "sends": 1,
+        "mutationId": "op-c8ee4702-107a-420d-8343-63256a9cac50",
+        "applicationId": "combo-app-883173a6-b5f9-4893-aeee-c5f442fc29d6",
+        "lineId": "customer-tab-item-19053685-6425-4e35-b41b-c6a8f5ceea4f",
+        "auditId": "audit-d7122fb6-fd14-404e-b9be-d4a753e76361",
+        "eventId": "event-93c9d415-c354-42f1-815c-5a70f686f3d1",
+        "serverAfter": "2026-11-29T08:07:55.93059+00:00",
+        "receiptBefore": "2026-11-29T08:07:50.261713+00:00",
+        "receiptAfter": "2026-11-29T08:07:55.93059+00:00",
+        "beforeReplyRejectMs": 818,
+        "ackVisibleMs": 964,
+        "pendingAfter": []
+      }
+    ],
+    "openingRevision": "2026-11-29T08:07:50.261713+00:00",
+    "actorVisibleMs": 183,
+    "observerVisibleMs": 1793,
+    "heldRealtimeFrames": 1,
+    "historyRows": 1,
+    "includedRows": 1,
+    "closedWithoutBill": true,
+    "versionAfter": 808,
+    "result": "passed"
+  },
+  {
+    "phase": "tab-revision-cleanup",
+    "trial": "k1",
+    "run": "f07-tab-rev-1129a",
+    "name": "F07 Combo f07-tab-rev-1129a combo-fixture seed",
+    "stageRef": "tkbdyzxwwbhkpztgjjxh",
+    "startedAt": "2026-11-29T08:10:15.224Z",
+    "entry": "/assets/index-7LDM61vQ.js",
+    "sha256": "c7e2938832f6d0374ba4a2cbdb17b56b5756e91e8827583513a3f72b81350005",
+    "comboId": "combo-598709a9-2181-4564-a361-a6c38b0cb84f",
+    "skuId": "inventory-c27b52ac-e1f8-47ff-acc8-bb85eeff2c77",
+    "actorId": "61cc2f83-69d1-46ab-9d89-9df7f7b1e497",
+    "observerId": "54dbbe30-8b36-4059-a994-0a1d7893a24e",
+    "actions": [
+      {
+        "action": "archive",
+        "versionBefore": 808,
+        "revisionBefore": 1,
+        "auditId": "audit-4da0a227-3922-47f8-bce8-0b908e289f3a",
+        "mutationId": "op-0c80781e-f010-4314-9b29-954cecb044cc",
+        "sends": 1,
+        "httpMs": 630,
+        "eventId": "event-325d5005-9543-4de8-9f23-6c22cf547395",
+        "serverMs": 352.251,
+        "actorMs": 792,
+        "observerMs": 1844,
+        "revisionAfter": 2,
+        "versionAfter": 808,
+        "result": "passed"
+      }
+    ],
+    "closedFailedTabs": [],
+    "versionBefore": 808,
+    "items": [
+      {
+        "id": "inventory-c27b52ac-e1f8-47ff-acc8-bb85eeff2c77",
+        "suffix": "sku-a",
+        "active": false,
+        "stock": 0,
+        "events": [
+          "event-f969ad43-6379-4ce3-9b3c-426ed1dcefda",
+          "event-408463db-b5f5-4f4f-aa54-a9372c35a817"
+        ]
+      }
+    ],
+    "versionAfter": 808,
+    "result": "passed"
+  },
+  {
+    "phase": "tab-revision-peer-before",
+    "trial": "c2",
+    "run": "f07-tab-rev-1129a",
+    "name": "F07 Catalog f07-tab-rev-1129a",
+    "stageRef": "tkbdyzxwwbhkpztgjjxh",
+    "startedAt": "2026-11-29T08:09:36.218Z",
+    "entry": "/assets/index-7LDM61vQ.js",
+    "sha256": "c7e2938832f6d0374ba4a2cbdb17b56b5756e91e8827583513a3f72b81350005",
+    "tabId": "customer-tab-f1af7e25-df2c-47f5-bae3-5830b956039b",
+    "comboId": "combo-598709a9-2181-4564-a361-a6c38b0cb84f",
+    "skuId": "inventory-c27b52ac-e1f8-47ff-acc8-bb85eeff2c77",
+    "actorId": "54dbbe30-8b36-4059-a994-0a1d7893a24e",
+    "observerId": "61cc2f83-69d1-46ab-9d89-9df7f7b1e497",
+    "versionBefore": 808,
+    "dialogs": [
+      {
+        "type": "alert",
+        "message": "This customer tab has pending sync changes. Please wait for sync to finish before rejecting it."
+      },
+      {
+        "type": "alert",
+        "message": "The tab changed. Review the updated tab before rejecting it."
+      },
+      {
+        "type": "prompt",
+        "message": "Enter reason for rejecting this consumables tab:"
+      }
+    ],
+    "rejectAttempts": [
+      {
+        "label": "without-refresh",
+        "clientRefusedMs": 177
+      },
+      {
+        "label": "after-review",
+        "proposedRevision": "2026-11-29T08:09:50.322598+00:00",
+        "server": "2026-11-29T08:09:50.322598+00:00",
+        "sent": true,
+        "expected": "2026-11-29T08:09:50.322598+00:00",
+        "mutationId": "op-d647e2e2-8ada-4f5a-b854-caae8e4f1c45",
+        "httpMs": 542,
+        "status": 200,
+        "eventId": "event-96ece27c-b58d-4ea8-828e-116affcf75e5",
+        "error": null
+      }
+    ],
+    "applyCommands": [
+      {
+        "actorId": "61cc2f83-69d1-46ab-9d89-9df7f7b1e497",
+        "serverBefore": "2026-11-29T08:09:44.789007+00:00",
+        "sends": 1,
+        "mutationId": "op-c8ef86e6-6e3b-4ba5-bb81-6650f24354d3",
+        "applicationId": "combo-app-0b5e3e22-df22-49c3-9606-bdce70f6d240",
+        "lineId": "customer-tab-item-4b15d59d-a981-488f-a51a-777f85a27550",
+        "auditId": "audit-afb03b71-4f27-471d-8568-3687fdc8a00c",
+        "eventId": "event-104327fd-627f-426f-9059-f7010ef2f49f",
+        "serverAfter": "2026-11-29T08:09:49.41548+00:00",
+        "receiptBefore": "2026-11-29T08:09:44.789007+00:00",
+        "receiptAfter": "2026-11-29T08:09:49.41548+00:00",
+        "ackVisibleMs": 819,
+        "pendingAfter": []
+      },
+      {
+        "actorId": "54dbbe30-8b36-4059-a994-0a1d7893a24e",
+        "serverBefore": "2026-11-29T08:09:49.41548+00:00",
+        "sends": 1,
+        "mutationId": "op-5f2ac737-cc41-4384-83bf-8920b0e40f7e",
+        "applicationId": "combo-app-b9d3b15d-9c7e-4786-9e4e-1842566d2561",
+        "lineId": "customer-tab-item-8080d4cb-ad08-414f-ade4-db92d0c81c4e",
+        "auditId": "audit-2e43f41e-f480-4391-aa86-2752d29b686b",
+        "eventId": "event-40a6db31-4d52-4f97-bc1a-2ab7871558fa",
+        "serverAfter": "2026-11-29T08:09:50.322598+00:00",
+        "receiptBefore": "2026-11-29T08:09:49.41548+00:00",
+        "receiptAfter": "2026-11-29T08:09:50.322598+00:00",
+        "beforeReplyRejectMs": 858,
+        "ackVisibleMs": 1000,
+        "pendingAfter": []
+      }
+    ],
+    "openingRevision": "2026-11-29T08:09:44.789007+00:00",
+    "actorVisibleMs": 183,
+    "observerVisibleMs": 1873,
+    "conflictPreservedTab": true,
+    "heldRealtimeFrames": 4,
+    "historyRows": 2,
+    "includedRows": 2,
+    "closedWithoutBill": true,
+    "versionAfter": 808,
+    "result": "passed"
+  },
+  {
+    "phase": "tab-revision-peer",
+    "trial": "c1",
+    "run": "f07-tab-rev-1129a",
+    "name": "F07 Catalog f07-tab-rev-1129a",
+    "stageRef": "tkbdyzxwwbhkpztgjjxh",
+    "startedAt": "2026-11-29T08:08:42.152Z",
+    "entry": "/assets/index-7LDM61vQ.js",
+    "sha256": "c7e2938832f6d0374ba4a2cbdb17b56b5756e91e8827583513a3f72b81350005",
+    "tabId": "customer-tab-0ccf9c91-ab46-41c0-ac47-1348a1600a81",
+    "comboId": "combo-598709a9-2181-4564-a361-a6c38b0cb84f",
+    "skuId": "inventory-c27b52ac-e1f8-47ff-acc8-bb85eeff2c77",
+    "actorId": "54dbbe30-8b36-4059-a994-0a1d7893a24e",
+    "observerId": "61cc2f83-69d1-46ab-9d89-9df7f7b1e497",
+    "versionBefore": 808,
+    "dialogs": [
+      {
+        "type": "alert",
+        "message": "This customer tab has pending sync changes. Please wait for sync to finish before rejecting it."
+      },
+      {
+        "type": "prompt",
+        "message": "Enter reason for rejecting this consumables tab:"
+      },
+      {
+        "type": "alert",
+        "message": "The server reported a conflict. Refresh and review the tab before trying again."
+      },
+      {
+        "type": "prompt",
+        "message": "Enter reason for rejecting this consumables tab:"
+      }
+    ],
+    "rejectAttempts": [
+      {
+        "label": "without-refresh",
+        "proposedRevision": "2026-11-29T08:08:56.655269+00:00",
+        "server": "2026-11-29T08:08:58.783092+00:00",
+        "sent": true,
+        "expected": "2026-11-29T08:08:56.655269+00:00",
+        "mutationId": "op-b600941b-e980-43c2-839d-2cb6ec0a48d7",
+        "httpMs": 339,
+        "status": 400,
+        "eventId": null,
+        "error": "The customer tab changed. Review it before rejecting."
+      },
+      {
+        "label": "after-review",
+        "proposedRevision": "2026-11-29T08:08:58.783092+00:00",
+        "server": "2026-11-29T08:08:58.783092+00:00",
+        "sent": true,
+        "expected": "2026-11-29T08:08:58.783092+00:00",
+        "mutationId": "op-14a862aa-acf3-4fc7-a08e-22a3dd1e17d5",
+        "httpMs": 392,
+        "status": 200,
+        "eventId": "event-7ae7295f-3406-4f87-b5ac-e6507e6e8d69",
+        "error": null
+      }
+    ],
+    "applyCommands": [
+      {
+        "actorId": "54dbbe30-8b36-4059-a994-0a1d7893a24e",
+        "serverBefore": "2026-11-29T08:08:50.459067+00:00",
+        "sends": 1,
+        "mutationId": "op-4493d142-564c-4218-947a-d1ec55addcf1",
+        "applicationId": "combo-app-c5272219-04a3-4969-be17-6ec7e09b2ab1",
+        "lineId": "customer-tab-item-a9abf2e1-9264-4dc8-87aa-ee5acf9fa25a",
+        "auditId": "audit-82649029-5dbe-430d-b8c6-d172ec0c0135",
+        "eventId": "event-96cd2b0e-40e6-430c-be60-91f28aa4b3e2",
+        "serverAfter": "2026-11-29T08:08:56.655269+00:00",
+        "receiptBefore": "2026-11-29T08:08:50.459067+00:00",
+        "receiptAfter": "2026-11-29T08:08:56.655269+00:00",
+        "beforeReplyRejectMs": 817,
+        "ackVisibleMs": 960,
+        "pendingAfter": []
+      },
+      {
+        "actorId": "61cc2f83-69d1-46ab-9d89-9df7f7b1e497",
+        "serverBefore": "2026-11-29T08:08:56.655269+00:00",
+        "sends": 1,
+        "mutationId": "op-f5335a83-a09e-4b6f-99a4-f5ee81bd1308",
+        "applicationId": "combo-app-8309c7f0-d307-45c0-9da4-b1291ed016c0",
+        "lineId": "customer-tab-item-929f752a-19b6-42d9-a5c2-f7d8061988ff",
+        "auditId": "audit-26c692e3-3d50-440e-bb72-9584b9877c0c",
+        "eventId": "event-a58f8cb8-168c-4163-8e8a-c1d1e4281563",
+        "serverAfter": "2026-11-29T08:08:58.783092+00:00",
+        "receiptBefore": "2026-11-29T08:08:56.655269+00:00",
+        "receiptAfter": "2026-11-29T08:08:58.783092+00:00",
+        "ackVisibleMs": 825,
+        "pendingAfter": []
+      }
+    ],
+    "openingRevision": "2026-11-29T08:08:50.459067+00:00",
+    "actorVisibleMs": 841,
+    "observerVisibleMs": 2413,
+    "conflictPreservedTab": true,
+    "heldRealtimeFrames": 2,
+    "historyRows": 2,
+    "includedRows": 2,
+    "closedWithoutBill": true,
+    "versionAfter": 808,
+    "result": "passed"
+  },
+  {
+    "phase": "tab-revision-recovery",
+    "trial": "c1",
+    "run": "f07-tab-rev-1129a",
+    "name": "F07 Catalog f07-tab-rev-1129a",
+    "stageRef": "tkbdyzxwwbhkpztgjjxh",
+    "startedAt": "2026-11-29T08:08:25.263Z",
+    "entry": "/assets/index-7LDM61vQ.js",
+    "sha256": "c7e2938832f6d0374ba4a2cbdb17b56b5756e91e8827583513a3f72b81350005",
+    "tabId": "customer-tab-d370fdbe-9ff9-41e4-a11d-c0467c0246cb",
+    "comboId": "combo-598709a9-2181-4564-a361-a6c38b0cb84f",
+    "skuId": "inventory-c27b52ac-e1f8-47ff-acc8-bb85eeff2c77",
+    "actorId": "54dbbe30-8b36-4059-a994-0a1d7893a24e",
+    "observerId": "61cc2f83-69d1-46ab-9d89-9df7f7b1e497",
+    "versionBefore": 808,
+    "dialogs": [
+      {
+        "type": "alert",
+        "message": "This customer tab has pending sync changes. Please wait for sync to finish before rejecting it."
+      },
+      {
+        "type": "alert",
+        "message": "Live action could not sync:\n\nApplying customer tab combo: TypeError: Failed to fetch"
+      },
+      {
+        "type": "alert",
+        "message": "This customer tab has pending sync changes. Please wait for sync to finish before rejecting it."
+      },
+      {
+        "type": "prompt",
+        "message": "Enter reason for rejecting this consumables tab:"
+      }
+    ],
+    "rejectAttempts": [
+      {
+        "label": "without-refresh",
+        "proposedRevision": "2026-11-29T08:08:39.186384+00:00",
+        "server": "2026-11-29T08:08:39.186384+00:00",
+        "sent": true,
+        "expected": "2026-11-29T08:08:39.186384+00:00",
+        "mutationId": "op-db7d1b05-52bb-4f32-84e1-1fa9c034f57e",
+        "httpMs": 327,
+        "status": 200,
+        "eventId": "event-8b95a4fe-b3a9-4020-947b-dc91d0bebf07",
+        "error": null
+      }
+    ],
+    "applyCommands": [
+      {
+        "actorId": "54dbbe30-8b36-4059-a994-0a1d7893a24e",
+        "serverBefore": "2026-11-29T08:08:34.061747+00:00",
+        "sends": 2,
+        "mutationId": "op-bd8f392a-90dd-4d02-bea8-a113785ca43b",
+        "applicationId": "combo-app-42e81ab5-c9cd-43dd-9fb1-90fe952909ce",
+        "lineId": "customer-tab-item-ce5027d8-07ba-45d3-8001-09644d56b217",
+        "auditId": "audit-587ecd4f-b0b0-422c-831f-84fd71e7e097",
+        "eventId": "event-39c5a290-cbeb-478e-b138-bccd96d1468f",
+        "serverAfter": "2026-11-29T08:08:39.186384+00:00",
+        "receiptBefore": "2026-11-29T08:08:34.061747+00:00",
+        "receiptAfter": "2026-11-29T08:08:39.186384+00:00",
+        "beforeReplyRejectMs": 763,
+        "pendingBeforeRetry": [
+          {
+            "id": "op-bd8f392a-90dd-4d02-bea8-a113785ca43b",
+            "status": "failed"
+          }
+        ],
+        "replayedOriginalRevisionAndEvent": true,
+        "ackVisibleMs": 1136,
+        "pendingAfter": []
+      }
+    ],
+    "openingRevision": "2026-11-29T08:08:34.061747+00:00",
+    "actorVisibleMs": 179,
+    "observerVisibleMs": 1381,
+    "heldRealtimeFrames": 3,
+    "historyRows": 1,
+    "includedRows": 1,
+    "closedWithoutBill": true,
+    "versionAfter": 808,
+    "result": "passed"
+  },
+  {
+    "phase": "tab-revision-repeat",
+    "trial": "c2",
+    "run": "f07-tab-rev-1129a",
+    "name": "F07 Catalog f07-tab-rev-1129a",
+    "stageRef": "tkbdyzxwwbhkpztgjjxh",
+    "startedAt": "2026-11-29T08:09:15.768Z",
+    "entry": "/assets/index-7LDM61vQ.js",
+    "sha256": "c7e2938832f6d0374ba4a2cbdb17b56b5756e91e8827583513a3f72b81350005",
+    "tabId": "customer-tab-88ff806d-8654-44cb-b8d6-9ed8a7f582f3",
+    "comboId": "combo-598709a9-2181-4564-a361-a6c38b0cb84f",
+    "skuId": "inventory-c27b52ac-e1f8-47ff-acc8-bb85eeff2c77",
+    "actorId": "54dbbe30-8b36-4059-a994-0a1d7893a24e",
+    "observerId": "61cc2f83-69d1-46ab-9d89-9df7f7b1e497",
+    "versionBefore": 808,
+    "dialogs": [
+      {
+        "type": "alert",
+        "message": "This customer tab has pending sync changes. Please wait for sync to finish before rejecting it."
+      },
+      {
+        "type": "prompt",
+        "message": "Enter reason for rejecting this consumables tab:"
+      }
+    ],
+    "rejectAttempts": [
+      {
+        "label": "without-refresh",
+        "proposedRevision": "2026-11-29T08:09:32.690305+00:00",
+        "server": "2026-11-29T08:09:32.690305+00:00",
+        "sent": true,
+        "expected": "2026-11-29T08:09:32.690305+00:00",
+        "mutationId": "op-9a192881-3a5f-412b-92e2-7139050cf2ad",
+        "httpMs": 466,
+        "status": 200,
+        "eventId": "event-ebffbe11-2dce-44c7-887a-5b12ee535b06",
+        "error": null
+      }
+    ],
+    "applyCommands": [
+      {
+        "actorId": "54dbbe30-8b36-4059-a994-0a1d7893a24e",
+        "serverBefore": "2026-11-29T08:09:25.080879+00:00",
+        "sends": 1,
+        "mutationId": "op-67c38ebf-2983-4d3b-90f4-0ca6048560f3",
+        "applicationId": "combo-app-d88b1264-6599-4c34-b057-a65fb35f3e35",
+        "lineId": "customer-tab-item-eb04bcd3-db43-41f0-85a1-43917101507d",
+        "auditId": "audit-9b5a3621-fab5-46fe-98a1-ce6f19839f6a",
+        "eventId": "event-4f14486e-c714-44db-80b7-38d6896d4e76",
+        "serverAfter": "2026-11-29T08:09:30.553995+00:00",
+        "receiptBefore": "2026-11-29T08:09:25.080879+00:00",
+        "receiptAfter": "2026-11-29T08:09:30.553995+00:00",
+        "beforeReplyRejectMs": 1022,
+        "ackVisibleMs": 1166,
+        "pendingAfter": []
+      },
+      {
+        "actorId": "54dbbe30-8b36-4059-a994-0a1d7893a24e",
+        "serverBefore": "2026-11-29T08:09:30.553995+00:00",
+        "sends": 1,
+        "mutationId": "op-ee340a25-6878-465c-b8b3-56740c69e2c6",
+        "applicationId": "combo-app-98e4bdfb-4f86-48f9-a51e-46ef8ed45289",
+        "lineId": "customer-tab-item-5455b3bd-29c3-4aac-89eb-33cef967d70c",
+        "auditId": "audit-35392504-38fa-48e8-8f9d-d6193d50f1f2",
+        "eventId": "event-3bac8c30-7d01-4bf1-8773-fd78c5834c2b",
+        "serverAfter": "2026-11-29T08:09:32.690305+00:00",
+        "receiptBefore": "2026-11-29T08:09:30.553995+00:00",
+        "receiptAfter": "2026-11-29T08:09:32.690305+00:00",
+        "ackVisibleMs": 873,
+        "pendingAfter": []
+      }
+    ],
+    "openingRevision": "2026-11-29T08:09:25.080879+00:00",
+    "actorVisibleMs": 799,
+    "observerVisibleMs": 2390,
+    "heldRealtimeFrames": 4,
+    "historyRows": 2,
+    "includedRows": 2,
+    "closedWithoutBill": true,
+    "versionAfter": 808,
+    "result": "passed"
+  },
+  {
+    "phase": "tab-revision-reviewed-close",
+    "trial": "z1",
+    "run": "f07-tab-rev-1129a",
+    "name": "F07 Catalog f07-tab-rev-1129a",
+    "stageRef": "tkbdyzxwwbhkpztgjjxh",
+    "startedAt": "2026-11-29T07:59:45.864Z",
+    "entry": "/assets/index-D3-rP86K.js",
+    "sha256": "e2a4a1b05862ef384c0a28063ea58ac76afcad1c9a4abfff067be9fc9197893d",
+    "tabId": "customer-tab-713c87ee-c434-4185-af95-159414f24d00",
+    "expected": "2026-11-29T07:58:51.673118+00:00",
+    "server": "2026-11-29T07:58:51.673118+00:00",
+    "mutationId": "op-5be71b2f-96fe-406e-bb43-1f0464e6c48f",
+    "eventId": "event-7cbe2850-7e98-49d5-8278-bc7ae8b177be",
+    "historyRows": 1,
+    "closedWithoutBill": true,
+    "versionAfter": 808,
+    "result": "passed"
+  }
+]

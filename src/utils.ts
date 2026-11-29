@@ -24,7 +24,10 @@ import type {
   ReportFilterState,
   SellableInventoryOption,
   Session,
-  SessionChargeSummary
+  SessionChargeSummary,
+  SessionComboApplication,
+  StockMovement,
+  StockMovementType
 } from "./types";
 
 export function createId(prefix: string): string {
@@ -125,10 +128,11 @@ export function getArchivedInventoryItems(inventoryItems: InventoryItem[]): Inve
 export function getInventoryItemOpenUsage(
   itemId: string,
   sessions: Session[],
-  customerTabs: CustomerTab[]
+  customerTabs: CustomerTab[],
+  includeUnbilledHops = false
 ) {
   const sessionMatches = sessions
-    .filter((session) => session.status !== "closed")
+    .filter((session) => session.status !== "closed" || (includeUnbilledHops && session.closeDisposition === "hopped" && !session.closedBillId))
     .map((session) => ({
       label: session.stationNameSnapshot,
       quantity: sumBy(
@@ -199,6 +203,149 @@ function createInventoryReportRow(item: InventoryItem): InventoryReportRow {
   };
 }
 
+function addInventoryMovementToReportRow(
+  row: InventoryReportRow,
+  movement: Pick<StockMovement, "type" | "quantity">
+) {
+  const absoluteQuantity = Math.abs(movement.quantity);
+
+  switch (movement.type) {
+    case "restock":
+      row.added += Math.max(0, movement.quantity);
+      row.netChange += movement.quantity;
+      break;
+    case "sale":
+      row.deducted += absoluteQuantity;
+      row.netChange += movement.quantity;
+      break;
+    case "adjustment":
+      row.manualAdjustments += movement.quantity;
+      row.netChange += movement.quantity;
+      break;
+    case "void_refund_reversal":
+      row.reversals += Math.max(0, movement.quantity);
+      row.netChange += movement.quantity;
+      break;
+    case "session_reservation":
+    case "session_reservation_void":
+      break;
+  }
+}
+
+function createInventoryReportRowFromExisting(row: InventoryReportRow): InventoryReportRow {
+  return {
+    itemId: row.itemId,
+    itemName: row.itemName,
+    category: row.category,
+    active: row.active,
+    added: 0,
+    deducted: 0,
+    manualAdjustments: 0,
+    reversals: 0,
+    netChange: 0,
+    currentStock: row.currentStock,
+    reserved: 0,
+    movementCount: 0
+  };
+}
+
+function getInventoryMovementTypeLabel(type: StockMovementType) {
+  switch (type) {
+    case "restock":
+      return "Restock";
+    case "sale":
+      return "Sale";
+    case "adjustment":
+      return "Adjustment";
+    case "void_refund_reversal":
+      return "Void/Refund Restore";
+    case "session_reservation":
+      return "Session Reserved";
+    case "session_reservation_void":
+      return "Reservation Released";
+  }
+}
+
+function inventoryReportTextMatches(values: Array<string | undefined>, query: string) {
+  return values.some((value) => (value ?? "").toLowerCase().includes(query));
+}
+
+export function filterInventoryReportModel(
+  report: InventoryReportModel,
+  search: string
+): InventoryReportModel {
+  const query = search.trim().toLowerCase();
+  if (!query) {
+    return report;
+  }
+
+  const baseRowsByItemId = new Map(report.rows.map((row) => [row.itemId, row]));
+  const filteredRowsByItemId = new Map<string, InventoryReportRow>();
+  const itemMatchedIds = new Set<string>();
+
+  for (const row of report.rows) {
+    if (inventoryReportTextMatches([row.itemName, row.category, row.active ? "active" : "archived"], query)) {
+      itemMatchedIds.add(row.itemId);
+      filteredRowsByItemId.set(row.itemId, { ...row });
+    }
+  }
+
+  const details = report.details.filter((detail) => {
+    if (itemMatchedIds.has(detail.itemId)) {
+      return true;
+    }
+    return inventoryReportTextMatches(
+      [
+        detail.itemName,
+        detail.category,
+        getInventoryMovementTypeLabel(detail.type),
+        detail.type,
+        detail.reason,
+        detail.relatedBillNumber,
+        detail.relatedBillId
+      ],
+      query
+    );
+  });
+
+  for (const detail of details) {
+    if (itemMatchedIds.has(detail.itemId)) {
+      continue;
+    }
+    const baseRow = baseRowsByItemId.get(detail.itemId);
+    if (!baseRow) {
+      continue;
+    }
+    const row = filteredRowsByItemId.get(detail.itemId) ?? createInventoryReportRowFromExisting(baseRow);
+    addInventoryMovementToReportRow(row, detail);
+    row.movementCount += 1;
+    filteredRowsByItemId.set(detail.itemId, row);
+  }
+
+  const rows = Array.from(filteredRowsByItemId.values()).sort((a, b) => {
+    const movementDelta = b.movementCount - a.movementCount;
+    if (movementDelta !== 0) return movementDelta;
+    return a.itemName.localeCompare(b.itemName);
+  });
+
+  return {
+    summary: {
+      added: sumBy(rows, (row) => row.added),
+      deducted: sumBy(rows, (row) => row.deducted),
+      manualAdjustments: sumBy(rows, (row) => row.manualAdjustments),
+      reversals: sumBy(rows, (row) => row.reversals),
+      netChange: sumBy(rows, (row) => row.netChange),
+      reserved: sumBy(rows, (row) => row.reserved),
+      touchedItems: rows.filter((row) => row.movementCount > 0).length
+    },
+    rows,
+    details,
+    detailLimit: report.detailLimit,
+    detailsTruncated: report.detailsTruncated,
+    payloadBytes: report.payloadBytes
+  };
+}
+
 export function buildInventoryReportModel(
   inventoryItems: InventoryItem[],
   stockMovements: AppData["stockMovements"],
@@ -235,30 +382,7 @@ export function buildInventoryReportModel(
       continue;
     }
     const row = rowsByItemId.get(item.id) ?? createInventoryReportRow(item);
-    const absoluteQuantity = Math.abs(movement.quantity);
-
-    switch (movement.type) {
-      case "restock":
-        row.added += Math.max(0, movement.quantity);
-        row.netChange += movement.quantity;
-        break;
-      case "sale":
-        row.deducted += absoluteQuantity;
-        row.netChange += movement.quantity;
-        break;
-      case "adjustment":
-        row.manualAdjustments += movement.quantity;
-        row.netChange += movement.quantity;
-        break;
-      case "void_refund_reversal":
-        row.reversals += Math.max(0, movement.quantity);
-        row.netChange += movement.quantity;
-        break;
-      case "session_reservation":
-      case "session_reservation_void":
-        break;
-    }
-
+    addInventoryMovementToReportRow(row, movement);
     row.movementCount += 1;
     rowsByItemId.set(item.id, row);
 
@@ -450,6 +574,23 @@ export function resolveComboChoiceSelections(
     });
   }
   return selections;
+}
+
+export function buildComboApplication(combo: ComboPackage, options: SellableInventoryOption[],
+  choices: Record<string, string[]> = {}): SessionComboApplication | null {
+  const fixedItems = resolveComboFixedSelections(combo, options);
+  const selections = resolveComboChoiceSelections(combo, options, choices);
+  if (!fixedItems || !selections) return null;
+  return { id: createId("combo-app"), comboId: combo.id, comboName: combo.name, definitionRevision: combo.definitionRevision,
+    price: combo.price, includedMinutes: combo.type === "consumables" ? 0 : combo.includedMinutes,
+    appliedAt: new Date().toISOString(), fixedItems, choices: selections };
+}
+
+export function repeatComboChoices(previous: SessionComboApplication): Record<string, string[]> {
+  return Object.fromEntries(previous.choices.map(choice => [choice.groupId,
+    (choice.selections ?? (choice.selection ? [choice.selection] : [])).flatMap(selection =>
+      Array.from({ length: selection.quantity }, () => selection.saleVariantId
+        ? `${selection.inventoryItemId}::variant::${selection.saleVariantId}` : selection.inventoryItemId))]));
 }
 
 export function getComboInventorySelections(combo: { fixedItems: ComboInventorySelection[]; choices: ComboAppliedChoice[] }) {
@@ -720,6 +861,80 @@ export function getMostRecentHoppedSession(sessions: Session[]): Session | null 
   return [...sessions]
     .filter((s) => s.closeDisposition === "hopped" && !s.closedBillId)
     .sort((a, b) => (b.endedAt ?? b.startedAt).localeCompare(a.endedAt ?? a.startedAt))[0] ?? null;
+}
+
+export function isHoppedSessionContinuationRecoverable(
+  sessions: Session[],
+  customerTabs: CustomerTab[],
+  sessionId: string
+): boolean {
+  const source = sessions.find((session) => session.id === sessionId);
+  if (
+    !source ||
+    source.status !== "closed" ||
+    source.closeDisposition !== "hopped" ||
+    Boolean(source.closedBillId)
+  ) {
+    return false;
+  }
+  return !sessions.some(
+    (session) =>
+      !isReleasedRejectedContinuationConsumer(session) &&
+      session.continuedFromSessionIds?.includes(sessionId)
+  ) &&
+    !customerTabs.some(
+      (tab) =>
+        !isReleasedRejectedContinuationConsumer(tab) &&
+        tab.continuedFromSessionIds?.includes(sessionId)
+    );
+}
+
+export function isReleasedRejectedContinuationConsumer(
+  consumer: Pick<Session, "status" | "closeDisposition" | "closedBillId"> |
+    Pick<CustomerTab, "status" | "closeDisposition" | "closedBillId">
+): boolean {
+  return consumer.status === "closed" &&
+    consumer.closeDisposition === "rejected" &&
+    !consumer.closedBillId;
+}
+
+export function hasHoppedSessionContinuationTerminalEvidence(
+  sessions: Session[],
+  customerTabs: CustomerTab[],
+  sessionId: string
+): boolean {
+  if (isHoppedSessionContinuationRecoverable(sessions, customerTabs, sessionId)) {
+    return false;
+  }
+  const source = sessions.find((session) => session.id === sessionId);
+  const sourceTerminal = Boolean(
+    source?.status === "closed" &&
+    (source.closedBillId || source.closeDisposition === "billed" || source.closeDisposition === "rejected")
+  );
+  const continuationConsumed =
+    sessions.some(
+      (session) =>
+        !isReleasedRejectedContinuationConsumer(session) &&
+        session.continuedFromSessionIds?.includes(sessionId)
+    ) ||
+    customerTabs.some(
+      (tab) =>
+        !isReleasedRejectedContinuationConsumer(tab) &&
+        tab.continuedFromSessionIds?.includes(sessionId)
+    );
+  return sourceTerminal || continuationConsumed;
+}
+
+export function shouldClearHoppedSessionContinuation(
+  currentSessionId: string | null,
+  reconciledSessionId: string | null,
+  hasPositiveTerminalEvidence = true
+): boolean {
+  return Boolean(
+    reconciledSessionId &&
+    currentSessionId === reconciledSessionId &&
+    hasPositiveTerminalEvidence
+  );
 }
 
 export function getUnbilledHoppedSessionsForCustomer(
@@ -1031,6 +1246,27 @@ export function normalizeCustomerPhone(value?: string) {
   return digits.replace(/(?!^)\+/g, "");
 }
 
+export function getCustomerTabContinuationCandidates(
+  customerTabs: CustomerTab[],
+  customer: { customerId?: string; customerName?: string; customerPhone?: string }
+) {
+  const normalizedName = normalizeCustomerName(customer.customerName);
+  const normalizedPhone = normalizeCustomerPhone(customer.customerPhone);
+
+  return customerTabs.filter((tab) => {
+    if (tab.status !== "open") {
+      return false;
+    }
+    if (customer.customerId && tab.customerId === customer.customerId) {
+      return true;
+    }
+    if (normalizedPhone && normalizeCustomerPhone(tab.customerPhone) === normalizedPhone) {
+      return true;
+    }
+    return normalizedName !== "" && normalizeCustomerName(tab.customerName) === normalizedName;
+  });
+}
+
 export function getCustomerDisplayName(name?: string, phone?: string) {
   return name?.trim() || phone?.trim() || "Walk-in";
 }
@@ -1134,16 +1370,48 @@ export function findCustomerProfileMatch(appData: AppData, customerName?: string
   );
 }
 
+export function findExactCustomerProfileMatch(customers: Customer[], customerName?: string, customerPhone?: string) {
+  const normalizedPhone = normalizeCustomerPhone(customerPhone);
+  if (normalizedPhone) {
+    return customers.find((customer) => normalizeCustomerPhone(customer.phone) === normalizedPhone);
+  }
+  const normalizedName = normalizeCustomerName(customerName);
+  if (!normalizedName) {
+    return undefined;
+  }
+  const matches = customers.filter((customer) => normalizeCustomerName(customer.name) === normalizedName);
+  return matches.length === 1 ? matches[0] : undefined;
+}
+
 export function resolveCustomerProfile(
   appData: AppData,
   customerName?: string,
   customerPhone?: string,
-  visitAt = new Date().toISOString()
+  visitAt = new Date().toISOString(),
+  preferredCustomerId?: string
 ) {
   const trimmedName = customerName?.trim() ?? "";
   const trimmedPhone = customerPhone?.trim() ?? "";
   if (!trimmedName && !trimmedPhone) {
     return undefined;
+  }
+  if (preferredCustomerId) {
+    const preferredCustomer = appData.customers.find((customer) => customer.id === preferredCustomerId);
+    if (preferredCustomer) {
+      preferredCustomer.name = getCustomerDisplayName(trimmedName, trimmedPhone);
+      preferredCustomer.phone = trimmedPhone || preferredCustomer.phone;
+      preferredCustomer.createdAt = preferredCustomer.createdAt || preferredCustomer.lastVisitAt || visitAt;
+      preferredCustomer.lastVisitAt = visitAt;
+      return preferredCustomer.id;
+    }
+    appData.customers.unshift({
+      id: preferredCustomerId,
+      name: getCustomerDisplayName(trimmedName, trimmedPhone),
+      phone: trimmedPhone || undefined,
+      createdAt: visitAt,
+      lastVisitAt: visitAt
+    });
+    return preferredCustomerId;
   }
   const existing = findCustomerProfileMatch(appData, trimmedName, trimmedPhone);
   if (existing) {
@@ -1168,16 +1436,25 @@ export function normalizeAppDataCustomers(source: AppData) {
   const appData = cloneValue(source);
   const normalizedCustomers: Customer[] = [];
   const customerIdMap = new Map<string, string>();
+  const referencedCustomerIds = new Set(
+    [
+      ...appData.sessions.map((session) => session.customerId),
+      ...appData.customerTabs.map((tab) => tab.customerId),
+      ...appData.bills.map((bill) => bill.customerId)
+    ].filter((customerId): customerId is string => Boolean(customerId))
+  );
 
   function upsertNormalizedCustomer(rawCustomer: Customer) {
     const createdAt = rawCustomer.createdAt || rawCustomer.lastVisitAt || new Date().toISOString();
     const lastVisitAt = rawCustomer.lastVisitAt || createdAt;
     const name = getCustomerDisplayName(rawCustomer.name, rawCustomer.phone);
-    const match = findCustomerProfileMatch(
-      { ...appData, customers: normalizedCustomers },
-      name,
-      rawCustomer.phone
-    );
+    const match = referencedCustomerIds.has(rawCustomer.id)
+      ? normalizedCustomers.find((customer) => customer.id === rawCustomer.id)
+      : findCustomerProfileMatch(
+          { ...appData, customers: normalizedCustomers },
+          name,
+          rawCustomer.phone
+        );
     if (match) {
       match.name = getCustomerDisplayName(name, rawCustomer.phone);
       match.phone = rawCustomer.phone?.trim() || match.phone;
@@ -1211,11 +1488,26 @@ export function normalizeAppDataCustomers(source: AppData) {
     if (customerId && customerIdMap.has(customerId)) {
       return customerIdMap.get(customerId);
     }
+    const visitAt = fallbackVisitAt ?? new Date().toISOString();
+    if (customerId) {
+      const name = customerName?.trim() ?? "";
+      const phone = customerPhone?.trim() ?? "";
+      if (!name && !phone) {
+        return customerId;
+      }
+      return upsertNormalizedCustomer({
+        id: customerId,
+        name: getCustomerDisplayName(name, phone),
+        phone: phone || undefined,
+        createdAt: visitAt,
+        lastVisitAt: visitAt
+      });
+    }
     return resolveCustomerProfile(
       { ...appData, customers: normalizedCustomers },
       customerName,
       customerPhone,
-      fallbackVisitAt ?? new Date().toISOString()
+      visitAt
     );
   }
 

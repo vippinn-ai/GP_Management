@@ -97,6 +97,14 @@ All business-domain tables SHALL include:
 
 The first migration keeps existing string IDs such as `session-...`, `bill-...`, and `inventory-...`. A later ID cleanup can introduce time-ordered IDs, but it should not be coupled to the first data migration.
 
+The drafted Phase 1 SQL files are:
+
+- `supabase/phase1-normalized-schema.sql`: creates tenant-aware shadow tables, RLS helpers/policies, triggers, and indexes.
+- `supabase/phase1-backfill-from-app-state.sql`: resets and repopulates the default `org-primary` shadow organization from the current `app_state` JSON.
+- `supabase/phase1-parity-checks-single-result.sql`: compares JSON source counts/totals against normalized rows in one Supabase SQL Editor result grid.
+
+Most domain tables include `raw_data jsonb` in Phase 1. This preserves every current JSON field while we move toward narrower indexed reads and smaller RPC writes.
+
 ### SaaS and Identity
 
 - `organizations`
@@ -270,6 +278,57 @@ Initial operational RPCs:
 - `save_live_session_details(payload jsonb)`
 - `save_live_customer_tab_details(payload jsonb)`
 
+The frontend Phase 4 wrapper is implemented in `src/dataGateway/rpcClient.ts`. It maps the existing
+`OperationalMutationKind` values to stable Supabase RPC names, sends one compact `payload jsonb`
+envelope per operation, and returns only mutation/event metadata plus changed-row references. The
+existing operational queue selects this RPC path only when `VITE_BACKEND_RPC_OPERATIONAL_WRITES` is
+enabled; otherwise it keeps the current app-state save behavior. The individual Postgres RPC
+functions remain separate tasks under Phase 4.
+
+`start_session(payload jsonb)` is implemented in `supabase/phase4-start-session-rpc.sql`. It uses a
+transaction-scoped advisory lock for the station, validates the station is active and unoccupied,
+validates inventory availability against open session and customer-tab reservations, resolves or
+creates the customer snapshot, and writes session, session item, combo application, reservation,
+audit, and compact operational event rows in one transaction. It returns stable domain error codes
+through structured Postgres exception details, which the frontend RPC wrapper maps back to
+`OperationalRpcError.code`.
+
+`pause_session(payload jsonb)` and `resume_session(payload jsonb)` are implemented in
+`supabase/phase4-pause-resume-session-rpcs.sql`. They lock the target session row, validate that
+the session is still open, preserve idempotent retry behavior through `operational_events`, update
+session status and pause-log rows, and write audit/event rows atomically. They intentionally do not
+touch bill, payment, or stock-finalization data.
+
+`add_session_item(payload jsonb)` and `remove_session_item(payload jsonb)` are implemented in
+`supabase/phase4-session-item-rpcs.sql`. They lock the target session row, validate that the session
+is open, validate touched inventory availability for add operations, write session item and
+reservation/release movement rows, and keep audit/event rows in the same transaction. The add path
+locks the touched inventory item row before checking open reservations so concurrent stock claims
+cannot both pass validation.
+
+`open_customer_tab(payload jsonb)`, `add_customer_tab_item(payload jsonb)`,
+`update_customer_tab_item_quantity(payload jsonb)`, and `remove_customer_tab_item(payload jsonb)` are
+implemented in `supabase/phase4-customer-tab-rpcs.sql`. The open path uses a transaction-scoped
+advisory lock keyed by the normalized customer identifier to avoid duplicate live tabs for the same
+customer, resolves or creates the customer snapshot, and writes the tab/audit/event rows atomically.
+The item paths lock the target customer tab row, preserve idempotent retry behavior through
+`operational_events`, reject closed tabs and locked combo-included lines, validate stock availability
+before adding or increasing quantities, and return compact changed-row metadata.
+
+`repeat_session_combo(payload jsonb)` and `apply_customer_tab_combo(payload jsonb)` are implemented
+in `supabase/phase4-combo-rpcs.sql`. These RPCs write the combo application snapshot supplied by the
+frontend, add the included zero-priced item rows, validate included inventory against currently open
+reservations, and return compact changed-row metadata. `repeat_session_combo` also persists the
+reservation stock movements already produced by the frontend for repeated game combos. Checkout,
+bill, payment, and final stock-deduction behavior remains on the existing blocking path until the
+financial RPC phase.
+
+`save_live_session_details(payload jsonb)` and `save_live_customer_tab_details(payload jsonb)` are
+implemented in `supabase/phase4-live-detail-rpcs.sql`. These RPCs lock the target live record,
+resolve or clear the linked customer snapshot, update only live customer/start-time detail fields,
+write an optional audit row, and emit compact operational event metadata. They intentionally do not
+edit closed sessions/tabs or any bill/payment/stock-finalization data.
+
 Financial RPCs, migrated later:
 
 - `checkout_session(payload jsonb)`
@@ -328,12 +387,43 @@ Example flags:
 interface BackendFeatureFlags {
   normalizedConfigReads: boolean;
   normalizedCatalogReads: boolean;
+  normalizedComboReads: boolean;
+  normalizedCustomerSearchReads: boolean;
+  normalizedReportReads: boolean;
   normalizedBillHistoryReads: boolean;
   rpcOperationalWrites: boolean;
   rpcFinancialWrites: boolean;
   normalizedRealtime: boolean;
 }
 ```
+
+Phase 2 implements this boundary with all flags defaulting to `false`. The current runtime still uses the `app_state` gateway unless one of these explicit Vite flags is enabled:
+
+- `VITE_BACKEND_NORMALIZED_CONFIG_READS`
+- `VITE_BACKEND_NORMALIZED_CATALOG_READS`
+- `VITE_BACKEND_NORMALIZED_COMBO_READS`
+- `VITE_BACKEND_NORMALIZED_CUSTOMER_SEARCH_READS`
+- `VITE_BACKEND_NORMALIZED_REPORT_READS`
+- `VITE_BACKEND_NORMALIZED_BILL_HISTORY_READS`
+- `VITE_BACKEND_NORMALIZED_REALTIME`
+- `VITE_BACKEND_RPC_OPERATIONAL_WRITES`
+- `VITE_BACKEND_RPC_FINANCIAL_WRITES`
+
+Until Phase 3/4 adapters exist, enabling any normalized or RPC flag intentionally selects a guarded skeleton that fails with a clear "not implemented" error instead of performing a silent partial cutover.
+
+The first Phase 3 slice implements normalized config/catalog read overlays:
+
+- `VITE_BACKEND_NORMALIZED_CONFIG_READS` overlays `businessProfile`, `inventoryCategories`, `stations`, and `pricingRules` from normalized tables.
+- `VITE_BACKEND_NORMALIZED_CATALOG_READS` overlays `inventoryItems` with grouped `saleVariants`.
+- `VITE_BACKEND_NORMALIZED_COMBO_READS` overlays `combos` from the split combo package, station-target, fixed-item, choice-group, and choice-option tables. Game and consumables combo defaults match the current app hydration rules.
+- `VITE_BACKEND_NORMALIZED_CUSTOMER_SEARCH_READS` routes customer autocomplete suggestions through a small normalized `customers` query with a hard page limit. The local in-memory customer list remains the fallback when the flag is disabled or the normalized search fails.
+- `VITE_BACKEND_NORMALIZED_REPORT_READS` routes the Reports tab through date-filtered normalized reads for payments, current-range bill activity, bill lines/discounts needed for revenue allocation, and one-time expenses. It fetches the comparison-range payments needed for growth calculations in the same bounded read and falls back to the current app-state report data on error.
+
+These read adapters intentionally keep saves and realtime on `app_state`. This lets staging validate normalized row mapping under feature flags before moving screen-specific reads away from the full snapshot load.
+
+The Bill Register Phase 3 slice adds `loadNormalizedBillRegisterPage()` as a screen-specific reader instead of overlaying `appData.bills`. It uses keyset pagination on `(issued_at, id)` and loads related lines, discounts, and payments only for the returned page. The UI cutover remains separate because the current register also drives receipt preview, pending receivable actions, and settlement flows from the in-memory full `AppData` shape.
+
+The first Bill Register UI wiring uses `VITE_BACKEND_NORMALIZED_BILL_HISTORY_READS`. When enabled, the register list/receipt preview reads paginated normalized history and exposes Load More/Refresh controls. If the normalized read fails, the screen falls back to the current in-memory `appData.bills` path and shows the error in the normalized-history status strip. Settlement, void/refund, and replacement actions remain server-confirmed through the current app-state workflow.
 
 ## Migration and Rollback
 

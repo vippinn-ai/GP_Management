@@ -1,0 +1,80 @@
+{
+  "runId": "f07-reject-race-1127b",
+  "project": "tkbdyzxwwbhkpztgjjxh",
+  "buildSha256": "e989735e849c6600720f6ac014ee93f625dc40bee338c19f5b1e793f843ff30e",
+  "browser": "desktop Chrome, independent authenticated contexts",
+  "station": "Playstation",
+  "method": "The admin checkout and receptionist rejection were captured on separate terminals for each synthetic session and released in the indicated order. Each operator refreshed after the database reconciliation.",
+  "cases": [
+    {
+      "ordering": "checkout-first",
+      "customerName": "QA Checkout Reject Checkout First f07-reject-race-1127b",
+      "sessionId": "session-6a555d49-58b7-49dc-a93d-0bc503271b41",
+      "raceResolved": true,
+      "checkoutMutationId": "financial-d01515bf-17db-42c2-a6e3-ab4792f44ba5",
+      "rejectMutationId": "op-e24bf3b9-e2a0-4fd6-9b21-026ec999c941",
+      "checkoutStatus": 200,
+      "rejectStatus": 400,
+      "finalCaptureCounts": {
+        "checkout": 1,
+        "reject": 1
+      },
+      "losingRpcCode": "session_not_open",
+      "session": {
+        "id": "session-6a555d49-58b7-49dc-a93d-0bc503271b41",
+        "status": "closed",
+        "close_disposition": "billed",
+        "close_reason": null,
+        "closed_bill_id": "bill-3187dde7-0466-4aba-9c3d-2ba92c7f9cd4"
+      },
+      "billCount": 1,
+      "paymentCount": 1,
+      "checkoutAuditCount": 2,
+      "rejectAuditCount": 0,
+      "checkoutEventCount": 1,
+      "rejectEventCount": 0,
+      "appStateVersionBefore": 770,
+      "appStateVersionAfter": 770,
+      "issuedBillNumber": "BILL-QA-REJECT-f07-reject-race-1127b-C",
+      "issuedBillAmount": 30,
+      "winnerActorVerified": true,
+      "loserFeedback": "Live actions showed one conflict after reload; cleared and confirmed synced.",
+      "bothStationsAvailableAfterReload": true,
+      "uncaughtPageErrors": []
+    },
+    {
+      "ordering": "reject-first",
+      "customerName": "QA Checkout Reject Reject First f07-reject-race-1127b",
+      "sessionId": "session-7b88c4ff-0aa3-46d8-9ddc-f322ef633914",
+      "raceResolved": true,
+      "checkoutMutationId": "financial-7ea7ee23-8fc2-470c-8980-9302f25e1794",
+      "rejectMutationId": "op-f7cc8a57-abc9-4299-8f65-d3eeaada2fb5",
+      "checkoutStatus": 400,
+      "rejectStatus": 200,
+      "finalCaptureCounts": {
+        "checkout": 1,
+        "reject": 1
+      },
+      "losingRpcCode": "session_not_billable",
+      "session": {
+        "id": "session-7b88c4ff-0aa3-46d8-9ddc-f322ef633914",
+        "status": "closed",
+        "close_disposition": "rejected",
+        "close_reason": "Playwright Reject First reject race f07-reject-race-1127b",
+        "closed_bill_id": null
+      },
+      "billCount": 0,
+      "paymentCount": 0,
+      "checkoutAuditCount": 0,
+      "rejectAuditCount": 1,
+      "checkoutEventCount": 0,
+      "rejectEventCount": 1,
+      "appStateVersionBefore": 770,
+      "appStateVersionAfter": 770,
+      "winnerActorVerified": true,
+      "loserFeedback": "Checkout displayed an in-app alert that the primary session was no longer billable.",
+      "bothStationsAvailableAfterReload": true,
+      "uncaughtPageErrors": []
+    }
+  ]
+}

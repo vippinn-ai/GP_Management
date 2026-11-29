@@ -1,9 +1,14 @@
 import type {
   AppData,
   AuditLog,
+  ComboPackage,
   Customer,
   CustomerTab,
   CustomerTabItem,
+  Expense,
+  ExpenseTemplate,
+  InventoryItem,
+  LtpOutcome,
   Session,
   SessionComboApplication,
   SessionItem,
@@ -23,21 +28,124 @@ import {
 export const PENDING_OPERATION_STORAGE_KEY = "game-parlour-management-system/pending-operations/v1";
 
 export type OperationalMutationKind =
+  | "createExpenseTemplate"
+  | "editExpenseTemplate"
+  | "backfillExpenseTemplate"
+  | "createExpense"
+  | "deleteExpense"
+  | "editInventoryItem"
+  | "setComboAvailability"
+  | "saveComboDefinition"
+  | "createInventoryItem"
+  | "setInventoryItemAvailability"
+  | "recordInventoryStockMovement"
   | "startSession"
   | "pauseSession"
   | "resumeSession"
+  | "editPauseLog"
+  | "deletePauseLog"
+  | "recordSessionAudit"
   | "addSessionItem"
   | "removeSessionItem"
+  | "hopSession"
+  | "rejectSession"
   | "repeatSessionCombo"
   | "openCustomerTab"
+  | "linkCustomerTabContinuation"
   | "applyCustomerTabCombo"
   | "addCustomerTabItem"
   | "updateCustomerTabItemQuantity"
   | "removeCustomerTabItem"
+  | "rejectCustomerTab"
   | "saveLiveSessionDetails"
   | "saveLiveCustomerTabDetails";
 
 export type OperationalSyncStatus = "pending" | "syncing" | "failed" | "conflict";
+
+export function shouldReapplyAcknowledgedOperationalMutation(kind: OperationalMutationKind) {
+  return kind === "saveLiveSessionDetails" || kind === "saveLiveCustomerTabDetails";
+}
+
+export type OperationalMutationAcknowledgement =
+  | { status: "synced" }
+  | { status: "failed" | "conflict"; failureReason: string };
+
+export function createOperationalMutationAcknowledgementRegistry() {
+  const settledOutcomes = new Map<string, OperationalMutationAcknowledgement>();
+  const waiters = new Map<
+    string,
+    {
+      promise: Promise<OperationalMutationAcknowledgement>;
+      resolve: (outcome: OperationalMutationAcknowledgement) => void;
+      timeoutId?: number;
+    }
+  >();
+
+  return {
+    waitFor(mutationId: string, timeoutMs?: number): Promise<OperationalMutationAcknowledgement> {
+      const settledOutcome = settledOutcomes.get(mutationId);
+      if (settledOutcome) {
+        settledOutcomes.delete(mutationId);
+        return Promise.resolve(settledOutcome);
+      }
+      const existing = waiters.get(mutationId);
+      if (existing) {
+        return existing.promise;
+      }
+      let resolveOutcome!: (outcome: OperationalMutationAcknowledgement) => void;
+      const promise = new Promise<OperationalMutationAcknowledgement>((resolve) => {
+        resolveOutcome = resolve;
+      });
+      const timeoutId = timeoutMs === undefined
+        ? undefined
+        : window.setTimeout(() => {
+            const waiter = waiters.get(mutationId);
+            if (!waiter) {
+              return;
+            }
+            waiters.delete(mutationId);
+            waiter.resolve({
+              status: "failed",
+              failureReason: "The server did not confirm this action in time. Review the latest state before retrying."
+            });
+          }, timeoutMs);
+      waiters.set(mutationId, { promise, resolve: resolveOutcome, timeoutId });
+      return promise;
+    },
+    settle(mutationId: string, outcome: OperationalMutationAcknowledgement) {
+      const waiter = waiters.get(mutationId);
+      if (!waiter) {
+        settledOutcomes.set(mutationId, outcome);
+        if (settledOutcomes.size > 100) {
+          const oldestMutationId = settledOutcomes.keys().next().value;
+          if (oldestMutationId) {
+            settledOutcomes.delete(oldestMutationId);
+          }
+        }
+        return;
+      }
+      waiters.delete(mutationId);
+      if (waiter.timeoutId !== undefined) {
+        window.clearTimeout(waiter.timeoutId);
+      }
+      waiter.resolve(outcome);
+    },
+    discard(mutationId: string) {
+      settledOutcomes.delete(mutationId);
+      const waiter = waiters.get(mutationId);
+      if (!waiter) {
+        return;
+      }
+      waiters.delete(mutationId);
+      if (waiter.timeoutId !== undefined) {
+        window.clearTimeout(waiter.timeoutId);
+      }
+    },
+    has(mutationId: string) {
+      return waiters.has(mutationId) || settledOutcomes.has(mutationId);
+    }
+  };
+}
 
 interface OperationalCustomerPayload {
   id: string;
@@ -66,6 +174,22 @@ interface ResumeSessionPayload {
   auditLog: AuditLog;
 }
 
+interface EditPauseLogPayload {
+  sessionId: string;
+  pauseLog: SessionPauseLog;
+  auditLog: AuditLog;
+}
+
+interface DeletePauseLogPayload {
+  sessionId: string;
+  pauseLogId: string;
+  auditLog: AuditLog;
+}
+
+interface RecordSessionAuditPayload {
+  auditLog: AuditLog;
+}
+
 interface AddSessionItemPayload {
   sessionId: string;
   item: SessionItem;
@@ -78,6 +202,12 @@ interface RemoveSessionItemPayload {
   sessionItemId: string;
   stockMovement?: StockMovement;
   auditLog?: AuditLog;
+}
+
+interface RejectSessionPayload {
+  session: Session;
+  pauseLog?: SessionPauseLog;
+  auditLog: AuditLog;
 }
 
 interface RepeatSessionComboPayload {
@@ -94,7 +224,13 @@ interface OpenCustomerTabPayload {
   auditLog: AuditLog;
 }
 
-interface ApplyCustomerTabComboPayload {
+interface LinkCustomerTabContinuationPayload {
+  customerTabId: string;
+  continuedFromSessionIds: string[];
+  auditLogs: AuditLog[];
+}
+
+export interface ApplyCustomerTabComboPayload {
   customerTabId: string;
   comboApplication: SessionComboApplication;
   items: CustomerTabItem[];
@@ -120,6 +256,11 @@ interface RemoveCustomerTabItemPayload {
   auditLog?: AuditLog;
 }
 
+interface RejectCustomerTabPayload {
+  tab: CustomerTab;
+  auditLog: AuditLog;
+}
+
 interface SaveLiveSessionDetailsPayload {
   sessionId: string;
   customer?: OperationalCustomerPayload;
@@ -137,22 +278,112 @@ interface SaveLiveCustomerTabDetailsPayload {
   auditLog?: AuditLog;
 }
 
+export interface ComboAvailabilityPayload {
+  action: "archive" | "restore";
+  expected_revision: number;
+  audit_log_id: string;
+}
+
+export interface ComboDefinitionPayload {
+  action: "create" | "edit";
+  expected_revision?: number;
+  audit_log_id: string;
+  combo: Omit<ComboPackage, "id" | "definitionRevision" | "createdAt" | "updatedAt">;
+}
+
+export interface InventoryItemCreationPayload {
+  item: CatalogItemEditPayload["item"] & Pick<InventoryItem, "stockQty" | "unit">;
+  audit_log_id: string;
+}
+
+export interface InventoryItemAvailabilityPayload {
+  action: "archive" | "restore";
+  expected_catalog_revision: number;
+  reason?: string;
+  audit_log_id: string;
+}
+
+export interface InventoryStockMovementPayload {
+  movement_type: "restock" | "adjustment";
+  quantity: number;
+  reason: string;
+  stock_movement_id: string;
+  audit_log_id: string;
+  expected_catalog_revision: number;
+}
+
+export interface CatalogItemEditPayload {
+  expected_revision: number;
+  audit_log_id: string;
+  item: Pick<InventoryItem, "name" | "category" | "price" | "lowStockThreshold" | "barcode" |
+    "isReusable" | "sellBaseItem" | "cigarettePack" | "saleVariants">;
+  stock?: { expected: number; quantity: number };
+}
+
+export type ExpenseCreatePayload = {
+  expense: Required<Pick<Expense, "title" | "category" | "amount" | "paymentMode" | "cashAmount" | "upiAmount" | "spentAt">> & Pick<Expense, "notes">;
+  audit_log_id: string;
+};
+export type ExpenseDeletePayload = { expected_revision: string; audit_log_id: string };
+
+export type TemplateKind = "createExpenseTemplate" | "editExpenseTemplate" | "backfillExpenseTemplate";
+export type TemplateFields = Pick<ExpenseTemplate, "title" | "category" | "amount" | "frequency" | "startMonth" | "active" | "notes">;
+export type TemplatePayload = { audit_log_id: string; expected_revision?: string; template: TemplateFields } |
+  { audit_log_id: string; expected_revision: string; january_month: string };
+
+export function isExpenseTemplateCommand(kind: OperationalMutationKind): kind is TemplateKind {
+  return kind === "createExpenseTemplate" || kind === "editExpenseTemplate" || kind === "backfillExpenseTemplate";
+}
+
+export function isExpenseCommand(kind: OperationalMutationKind) {
+  return kind === "createExpense" || kind === "deleteExpense";
+}
+
+export function getOperationalConflictRefresh(conflicts: OperationalMutation[]) {
+  return {
+    expenses: conflicts.some(mutation => isExpenseCommand(mutation.kind)),
+    snapshot: conflicts.some(mutation => !isExpenseCommand(mutation.kind) && !isExpenseTemplateCommand(mutation.kind))
+  };
+}
+
 export type OperationalMutationPayload =
+  | TemplatePayload
+  | ExpenseCreatePayload
+  | ExpenseDeletePayload
+  | ComboAvailabilityPayload
+  | ComboDefinitionPayload
+  | InventoryItemCreationPayload
+  | InventoryItemAvailabilityPayload
+  | InventoryStockMovementPayload
+  | CatalogItemEditPayload
   | StartSessionPayload
   | PauseSessionPayload
   | ResumeSessionPayload
+  | EditPauseLogPayload
+  | DeletePauseLogPayload
+  | RecordSessionAuditPayload
   | AddSessionItemPayload
   | RemoveSessionItemPayload
+  | RejectSessionPayload
   | RepeatSessionComboPayload
   | OpenCustomerTabPayload
+  | LinkCustomerTabContinuationPayload
   | ApplyCustomerTabComboPayload
   | AddCustomerTabItemPayload
   | UpdateCustomerTabItemQuantityPayload
   | RemoveCustomerTabItemPayload
+  | RejectCustomerTabPayload
   | SaveLiveSessionDetailsPayload
   | SaveLiveCustomerTabDetailsPayload;
 
 export interface OperationalMutation {
+  organizationId?: string;
+  // Pinned when the command is created so retries retain the same server contract.
+  hopRevision?: string;
+  hopLtpOutcome?: LtpOutcome;
+  rejectionRevision?: string;
+  confirmTabCombo?: boolean;
+  tabComboBaseRevision?: string;
   id: string;
   kind: OperationalMutationKind;
   label: string;
@@ -160,10 +391,14 @@ export interface OperationalMutation {
   createdAt: string;
   baseVersion: number;
   status: OperationalSyncStatus;
-  entityType: "session" | "customer_tab";
+  templateOfferMonth?: string;
+  entityType: "expense_template" | "session" | "customer_tab" | "inventory_item" | "combo" | "expense";
   entityId: string;
   payload: OperationalMutationPayload;
   failureReason?: string;
+  retryPolicy?: "automatic" | "manual";
+  optimistic?: boolean;
+  acknowledgementRequired?: boolean;
 }
 
 export interface OperationalValidationResult {
@@ -175,6 +410,106 @@ export interface OperationalRebaseResult {
   appData: AppData;
   pendingMutations: OperationalMutation[];
   conflicts: OperationalMutation[];
+}
+
+export function reconcileOperationalServerIdentity(
+  source: AppData,
+  mutation: OperationalMutation,
+  changedRows: Record<string, unknown> = {}
+) {
+  if (mutation.kind !== "openCustomerTab") {
+    return source;
+  }
+  const payload = mutation.payload as OpenCustomerTabPayload;
+  const localCustomerId = payload.customer?.id;
+  const changedCustomerIds = changedRows.customers;
+  const serverCustomerId = Array.isArray(changedCustomerIds) && typeof changedCustomerIds[0] === "string"
+    ? changedCustomerIds[0]
+    : undefined;
+  if (!localCustomerId || !serverCustomerId || localCustomerId === serverCustomerId) {
+    return source;
+  }
+
+  const appData = cloneValue(source);
+  for (const session of appData.sessions) {
+    if (session.customerId === localCustomerId) {
+      session.customerId = serverCustomerId;
+    }
+  }
+  for (const tab of appData.customerTabs) {
+    if (tab.id === payload.tab.id || tab.customerId === localCustomerId) {
+      tab.customerId = serverCustomerId;
+    }
+  }
+  for (const bill of appData.bills) {
+    if (bill.customerId === localCustomerId) {
+      bill.customerId = serverCustomerId;
+    }
+  }
+
+  const localCustomer = appData.customers.find((customer) => customer.id === localCustomerId);
+  const serverCustomer = appData.customers.find((customer) => customer.id === serverCustomerId);
+  if (localCustomer && serverCustomer) {
+    serverCustomer.phone = serverCustomer.phone || localCustomer.phone;
+    serverCustomer.notes = serverCustomer.notes || localCustomer.notes;
+    if (new Date(localCustomer.lastVisitAt).getTime() > new Date(serverCustomer.lastVisitAt).getTime()) {
+      serverCustomer.lastVisitAt = localCustomer.lastVisitAt;
+    }
+    if (new Date(localCustomer.createdAt).getTime() < new Date(serverCustomer.createdAt).getTime()) {
+      serverCustomer.createdAt = localCustomer.createdAt;
+    }
+    appData.customers = appData.customers.filter((customer) => customer.id !== localCustomerId);
+  } else if (localCustomer) {
+    localCustomer.id = serverCustomerId;
+  } else if (!serverCustomer && payload.customer) {
+    appData.customers.unshift({
+      id: serverCustomerId,
+      name: getCustomerDisplayName(payload.customer.name, payload.customer.phone),
+      phone: payload.customer.phone?.trim() || undefined,
+      createdAt: payload.customer.visitAt,
+      lastVisitAt: payload.customer.visitAt
+    });
+  }
+  return appData;
+}
+
+export function findPendingInventoryCreation(
+  queue: OperationalMutation[], userId: string, organizationId: string, name: string, draftMutationId: string | null
+): OperationalMutation | undefined {
+  return queue.find((entry) => entry.kind === "createInventoryItem" && entry.userId === userId &&
+    (!entry.organizationId || entry.organizationId === organizationId) &&
+    (entry.id === draftMutationId ||
+      (entry.payload as InventoryItemCreationPayload).item.name.toLowerCase() === name.toLowerCase()));
+}
+
+export function hasPinnedOperationalCommand(mutation: OperationalMutation): boolean {
+  return isExpenseTemplateCommand(mutation.kind) || isExpenseCommand(mutation.kind) || (mutation.kind === "applyCustomerTabCombo" && mutation.confirmTabCombo === true) || mutation.kind === "setComboAvailability" || mutation.kind === "saveComboDefinition" || mutation.kind === "createInventoryItem" || mutation.kind === "setInventoryItemAvailability" || mutation.kind === "recordInventoryStockMovement" || mutation.kind === "editInventoryItem" || (mutation.kind === "hopSession" && Boolean(mutation.hopRevision)) ||
+    ((mutation.kind === "rejectSession" || mutation.kind === "rejectCustomerTab") && Boolean(mutation.rejectionRevision));
+}
+
+export function canRetryFromSyncPanel(mutation: OperationalMutation): boolean {
+  return mutation.status === "failed" && (mutation.retryPolicy !== "manual" || hasPinnedOperationalCommand(mutation));
+}
+
+export function isOperationalMutationSyncable(mutation: OperationalMutation) {
+  return (
+    mutation.status === "pending" ||
+    (mutation.status === "failed" && mutation.retryPolicy !== "manual")
+  );
+}
+
+export function getOperationalMutationForDispatch(
+  mutations: OperationalMutation[],
+  mutationId: string
+) {
+  const mutation = mutations.find((entry) => entry.id === mutationId);
+  if (
+    !mutation ||
+    (mutation.status !== "syncing" && !isOperationalMutationSyncable(mutation))
+  ) {
+    return undefined;
+  }
+  return mutation;
 }
 
 function insertFirstUnique<T extends { id: string }>(collection: T[], entry: T) {
@@ -202,12 +537,32 @@ function getSessionReservedQuantity(appData: AppData, itemId: string, ignoreSess
   );
 }
 
-function getCustomerTabReservedQuantity(appData: AppData, itemId: string, ignoreCustomerTabId?: string) {
+function getCustomerTabReservedQuantity(
+  appData: AppData,
+  itemId: string,
+  options?: { ignoreCustomerTabId?: string; ignoreCustomerTabItemId?: string }
+) {
   return sumBy(
-    appData.customerTabs.filter((tab) => tab.status === "open" && tab.id !== ignoreCustomerTabId),
+    appData.customerTabs.filter((tab) => {
+      if (tab.status !== "open") {
+        return false;
+      }
+      if (options?.ignoreCustomerTabItemId) {
+        return true;
+      }
+      return tab.id !== options?.ignoreCustomerTabId;
+    }),
     (tab) =>
       sumBy(
-        tab.items.filter((item) => item.inventoryItemId === itemId),
+        tab.items.filter(
+          (item) =>
+            item.inventoryItemId === itemId &&
+            !(
+              options?.ignoreCustomerTabItemId &&
+              tab.id === options.ignoreCustomerTabId &&
+              item.id === options.ignoreCustomerTabItemId
+            )
+        ),
         (item) => getLineStockQuantity(item)
       )
   );
@@ -216,7 +571,7 @@ function getCustomerTabReservedQuantity(appData: AppData, itemId: string, ignore
 function getAvailableStockFromData(
   appData: AppData,
   itemId: string,
-  options?: { ignoreSessionId?: string; ignoreCustomerTabId?: string }
+  options?: { ignoreSessionId?: string; ignoreCustomerTabId?: string; ignoreCustomerTabItemId?: string }
 ) {
   const item = appData.inventoryItems.find((entry) => entry.id === itemId);
   if (!item) {
@@ -226,7 +581,27 @@ function getAvailableStockFromData(
     0,
     item.stockQty -
       getSessionReservedQuantity(appData, itemId, options?.ignoreSessionId) -
-      getCustomerTabReservedQuantity(appData, itemId, options?.ignoreCustomerTabId)
+      getCustomerTabReservedQuantity(appData, itemId, {
+        ignoreCustomerTabId: options?.ignoreCustomerTabId,
+        ignoreCustomerTabItemId: options?.ignoreCustomerTabItemId
+      })
+  );
+}
+
+function sameOptionalValue(left: string | number | undefined, right: string | number | undefined) {
+  return (left ?? null) === (right ?? null);
+}
+
+function isSameInventorySaleLine(
+  left: Pick<CustomerTabItem | SessionItem, "inventoryItemId" | "soldAsPackOf" | "saleVariantId" | "comboApplicationId" | "comboId">,
+  right: Pick<CustomerTabItem | SessionItem, "inventoryItemId" | "soldAsPackOf" | "saleVariantId" | "comboApplicationId" | "comboId">
+) {
+  return (
+    left.inventoryItemId === right.inventoryItemId &&
+    sameOptionalValue(left.soldAsPackOf, right.soldAsPackOf) &&
+    sameOptionalValue(left.saleVariantId, right.saleVariantId) &&
+    sameOptionalValue(left.comboApplicationId, right.comboApplicationId) &&
+    sameOptionalValue(left.comboId, right.comboId)
   );
 }
 
@@ -240,7 +615,7 @@ function getRequiredStockByItem(lines: Array<{ inventoryItemId: string; quantity
 function validateStockRequirements(
   appData: AppData,
   lines: Array<{ inventoryItemId: string; quantity: number; soldAsPackOf?: number; stockUnitsPerSale?: number }>,
-  options?: { ignoreSessionId?: string; ignoreCustomerTabId?: string }
+  options?: { ignoreSessionId?: string; ignoreCustomerTabId?: string; ignoreCustomerTabItemId?: string }
 ): OperationalValidationResult {
   const requiredByItem = getRequiredStockByItem(lines);
   for (const [itemId, required] of Object.entries(requiredByItem)) {
@@ -303,6 +678,18 @@ function getSessionPayload(mutation: OperationalMutation): StartSessionPayload {
 
 export function validateOperationalMutation(appData: AppData, mutation: OperationalMutation): OperationalValidationResult {
   switch (mutation.kind) {
+    case "setComboAvailability":
+    case "createExpenseTemplate":
+    case "editExpenseTemplate":
+    case "backfillExpenseTemplate":
+    case "createExpense":
+    case "deleteExpense":
+    case "saveComboDefinition":
+    case "createInventoryItem":
+    case "setInventoryItemAvailability":
+    case "recordInventoryStockMovement":
+    case "editInventoryItem":
+      return { ok: true }; // Server verifies the captured revision before applying a non-optimistic edit.
     case "startSession": {
       const payload = getSessionPayload(mutation);
       if (appData.sessions.some((session) => session.id === payload.session.id)) {
@@ -340,6 +727,23 @@ export function validateOperationalMutation(appData: AppData, mutation: Operatio
         ? { ok: true }
         : { ok: false, reason: "The session cannot be resumed." };
     }
+    case "editPauseLog": {
+      const payload = mutation.payload as EditPauseLogPayload;
+      const session = appData.sessions.find((entry) => entry.id === payload.sessionId && entry.status !== "closed");
+      const pauseLog = appData.sessionPauseLogs.find((entry) => entry.id === payload.pauseLog.id && entry.sessionId === payload.sessionId);
+      return session && pauseLog ? { ok: true } : { ok: false, reason: "The pause log is no longer editable." };
+    }
+    case "deletePauseLog": {
+      const payload = mutation.payload as DeletePauseLogPayload;
+      const session = appData.sessions.find((entry) => entry.id === payload.sessionId && entry.status !== "closed");
+      return session ? { ok: true } : { ok: false, reason: "The pause log is no longer editable." };
+    }
+    case "recordSessionAudit": {
+      const payload = mutation.payload as RecordSessionAuditPayload;
+      return payload.auditLog.entityId === mutation.entityId
+        ? { ok: true }
+        : { ok: false, reason: "The session audit is invalid." };
+    }
     case "addSessionItem": {
       const payload = mutation.payload as AddSessionItemPayload;
       const session = appData.sessions.find((entry) => entry.id === payload.sessionId && entry.status !== "closed");
@@ -349,11 +753,21 @@ export function validateOperationalMutation(appData: AppData, mutation: Operatio
       if (session.items.some((item) => item.id === payload.item.id)) {
         return { ok: true };
       }
-      return validateStockRequirements(appData, [payload.item], { ignoreSessionId: payload.sessionId });
+      return validateStockRequirements(appData, [payload.item]);
     }
     case "removeSessionItem": {
       const payload = mutation.payload as RemoveSessionItemPayload;
       const session = appData.sessions.find((entry) => entry.id === payload.sessionId && entry.status !== "closed");
+      return session ? { ok: true } : { ok: false, reason: "The session is no longer open." };
+    }
+    case "hopSession": {
+      const payload = mutation.payload as RejectSessionPayload;
+      const session = appData.sessions.find((entry) => entry.id === payload.session.id && entry.status !== "closed");
+      return session ? { ok: true } : { ok: false, reason: "The session is no longer open." };
+    }
+    case "rejectSession": {
+      const payload = mutation.payload as RejectSessionPayload;
+      const session = appData.sessions.find((entry) => entry.id === payload.session.id && entry.status !== "closed");
       return session ? { ok: true } : { ok: false, reason: "The session is no longer open." };
     }
     case "repeatSessionCombo": {
@@ -365,7 +779,7 @@ export function validateOperationalMutation(appData: AppData, mutation: Operatio
       if ((session.comboApplications ?? []).some((combo) => combo.id === payload.comboApplication.id)) {
         return { ok: true };
       }
-      return validateStockRequirements(appData, payload.items, { ignoreSessionId: payload.sessionId });
+      return validateStockRequirements(appData, payload.items);
     }
     case "openCustomerTab": {
       const payload = mutation.payload as OpenCustomerTabPayload;
@@ -375,6 +789,28 @@ export function validateOperationalMutation(appData: AppData, mutation: Operatio
       return hasOpenMatchingCustomerTab(appData, payload.tab)
         ? { ok: false, reason: "A matching customer tab is already open." }
         : { ok: true };
+    }
+    case "linkCustomerTabContinuation": {
+      const payload = mutation.payload as LinkCustomerTabContinuationPayload;
+      const tab = appData.customerTabs.find((entry) => entry.id === payload.customerTabId && entry.status === "open");
+      if (!tab) {
+        return { ok: false, reason: "The customer tab is no longer open." };
+      }
+      const continuationIds = Array.from(new Set(payload.continuedFromSessionIds.filter(Boolean)));
+      if (continuationIds.length === 0) {
+        return { ok: false, reason: "No hopped session was selected for this customer tab." };
+      }
+      const alreadyLinked = new Set(tab.continuedFromSessionIds ?? []);
+      for (const sessionId of continuationIds) {
+        if (alreadyLinked.has(sessionId)) {
+          continue;
+        }
+        const session = appData.sessions.find((entry) => entry.id === sessionId);
+        if (!session || session.closeDisposition !== "hopped" || session.closedBillId) {
+          return { ok: false, reason: "The hopped session is no longer available for this customer tab." };
+        }
+      }
+      return { ok: true };
     }
     case "applyCustomerTabCombo": {
       const payload = mutation.payload as ApplyCustomerTabComboPayload;
@@ -406,12 +842,18 @@ export function validateOperationalMutation(appData: AppData, mutation: Operatio
         return { ok: false, reason: "The customer tab item is no longer available." };
       }
       return validateStockRequirements(appData, [{ ...line, quantity: payload.quantity }], {
-        ignoreCustomerTabId: payload.customerTabId
+        ignoreCustomerTabId: payload.customerTabId,
+        ignoreCustomerTabItemId: payload.lineId
       });
     }
     case "removeCustomerTabItem": {
       const payload = mutation.payload as RemoveCustomerTabItemPayload;
       const tab = appData.customerTabs.find((entry) => entry.id === payload.customerTabId && entry.status === "open");
+      return tab ? { ok: true } : { ok: false, reason: "The customer tab is no longer open." };
+    }
+    case "rejectCustomerTab": {
+      const payload = mutation.payload as RejectCustomerTabPayload;
+      const tab = appData.customerTabs.find((entry) => entry.id === payload.tab.id && entry.status === "open");
       return tab ? { ok: true } : { ok: false, reason: "The customer tab is no longer open." };
     }
     case "saveLiveSessionDetails": {
@@ -429,11 +871,19 @@ export function validateOperationalMutation(appData: AppData, mutation: Operatio
   }
 }
 
-export function applyOperationalMutation(source: AppData, mutation: OperationalMutation): AppData {
+export function applyOperationalMutation(
+  source: AppData,
+  mutation: OperationalMutation,
+  options?: { skipValidation?: boolean }
+): AppData {
+  // The report and Realtime read the committed row. A receipt may predate a peer delete.
+  if (isExpenseCommand(mutation.kind) || isExpenseTemplateCommand(mutation.kind)) return source;
   const appData = cloneValue(source);
-  const validation = validateOperationalMutation(appData, mutation);
-  if (!validation.ok) {
-    throw new Error(validation.reason ?? "Pending operation cannot be applied.");
+  if (!options?.skipValidation) {
+    const validation = validateOperationalMutation(appData, mutation);
+    if (!validation.ok) {
+      throw new Error(validation.reason ?? "Pending operation cannot be applied.");
+    }
   }
 
   switch (mutation.kind) {
@@ -480,6 +930,35 @@ export function applyOperationalMutation(source: AppData, mutation: OperationalM
       insertFirstUnique(appData.auditLogs, payload.auditLog);
       break;
     }
+    case "editPauseLog": {
+      const payload = mutation.payload as EditPauseLogPayload;
+      const pauseLog = appData.sessionPauseLogs.find((entry) => entry.id === payload.pauseLog.id);
+      if (pauseLog) {
+        pauseLog.pausedAt = payload.pauseLog.pausedAt;
+        pauseLog.resumedAt = payload.pauseLog.resumedAt;
+      }
+      insertFirstUnique(appData.auditLogs, payload.auditLog);
+      break;
+    }
+    case "deletePauseLog": {
+      const payload = mutation.payload as DeletePauseLogPayload;
+      const pauseLog = appData.sessionPauseLogs.find((entry) => entry.id === payload.pauseLogId);
+      appData.sessionPauseLogs = appData.sessionPauseLogs.filter((entry) => entry.id !== payload.pauseLogId);
+      const session = appData.sessions.find((entry) => entry.id === payload.sessionId);
+      if (session) {
+        session.pauseLogIds = session.pauseLogIds.filter((id) => id !== payload.pauseLogId);
+        if (pauseLog && !pauseLog.resumedAt && session.status === "paused") {
+          session.status = "active";
+        }
+      }
+      insertFirstUnique(appData.auditLogs, payload.auditLog);
+      break;
+    }
+    case "recordSessionAudit": {
+      const payload = mutation.payload as RecordSessionAuditPayload;
+      insertFirstUnique(appData.auditLogs, payload.auditLog);
+      break;
+    }
     case "addSessionItem": {
       const payload = mutation.payload as AddSessionItemPayload;
       const session = appData.sessions.find((entry) => entry.id === payload.sessionId && entry.status !== "closed");
@@ -504,6 +983,43 @@ export function applyOperationalMutation(source: AppData, mutation: OperationalM
       if (payload.auditLog) {
         insertFirstUnique(appData.auditLogs, payload.auditLog);
       }
+      break;
+    }
+    case "hopSession": {
+      const payload = mutation.payload as RejectSessionPayload;
+      const sessionIndex = appData.sessions.findIndex((entry) => entry.id === payload.session.id);
+      if (sessionIndex >= 0) {
+        appData.sessions[sessionIndex] = cloneValue(payload.session);
+      }
+      if (payload.pauseLog) {
+        const pauseIndex = appData.sessionPauseLogs.findIndex((entry) => entry.id === payload.pauseLog?.id);
+        if (pauseIndex >= 0) {
+          appData.sessionPauseLogs[pauseIndex] = cloneValue(payload.pauseLog);
+        } else {
+          pushUnique(appData.sessionPauseLogs, payload.pauseLog);
+        }
+      }
+      insertFirstUnique(appData.auditLogs, payload.auditLog);
+      break;
+    }
+    case "rejectSession": {
+      const payload = mutation.payload as RejectSessionPayload;
+      const sessionIndex = appData.sessions.findIndex((entry) => entry.id === payload.session.id);
+      if (sessionIndex >= 0) {
+        appData.sessions[sessionIndex] = {
+          ...cloneValue(payload.session),
+          continuedFromSessionIds: []
+        };
+      }
+      if (payload.pauseLog) {
+        const pauseIndex = appData.sessionPauseLogs.findIndex((entry) => entry.id === payload.pauseLog?.id);
+        if (pauseIndex >= 0) {
+          appData.sessionPauseLogs[pauseIndex] = cloneValue(payload.pauseLog);
+        } else {
+          pushUnique(appData.sessionPauseLogs, payload.pauseLog);
+        }
+      }
+      insertFirstUnique(appData.auditLogs, payload.auditLog);
       break;
     }
     case "repeatSessionCombo": {
@@ -536,6 +1052,20 @@ export function applyOperationalMutation(source: AppData, mutation: OperationalM
       insertFirstUnique(appData.auditLogs, payload.auditLog);
       break;
     }
+    case "linkCustomerTabContinuation": {
+      const payload = mutation.payload as LinkCustomerTabContinuationPayload;
+      const tab = appData.customerTabs.find((entry) => entry.id === payload.customerTabId && entry.status === "open");
+      if (tab) {
+        tab.continuedFromSessionIds = Array.from(new Set([
+          ...(tab.continuedFromSessionIds ?? []),
+          ...payload.continuedFromSessionIds.filter(Boolean)
+        ]));
+      }
+      for (const auditLog of payload.auditLogs) {
+        insertFirstUnique(appData.auditLogs, auditLog);
+      }
+      break;
+    }
     case "applyCustomerTabCombo": {
       const payload = mutation.payload as ApplyCustomerTabComboPayload;
       const tab = appData.customerTabs.find((entry) => entry.id === payload.customerTabId && entry.status === "open");
@@ -558,10 +1088,7 @@ export function applyOperationalMutation(source: AppData, mutation: OperationalM
       const tab = appData.customerTabs.find((entry) => entry.id === payload.customerTabId && entry.status === "open");
       if (tab && !tab.items.some((line) => line.id === payload.line.id)) {
         const existing = tab.items.find(
-          (line) =>
-            line.inventoryItemId === payload.line.inventoryItemId &&
-            line.soldAsPackOf === payload.line.soldAsPackOf &&
-            line.saleVariantId === payload.line.saleVariantId
+          (line) => isSameInventorySaleLine(line, payload.line)
         );
         if (existing) {
           existing.quantity += payload.quantityDelta;
@@ -591,6 +1118,18 @@ export function applyOperationalMutation(source: AppData, mutation: OperationalM
       if (payload.auditLog) {
         insertFirstUnique(appData.auditLogs, payload.auditLog);
       }
+      break;
+    }
+    case "rejectCustomerTab": {
+      const payload = mutation.payload as RejectCustomerTabPayload;
+      const tabIndex = appData.customerTabs.findIndex((entry) => entry.id === payload.tab.id);
+      if (tabIndex >= 0) {
+        appData.customerTabs[tabIndex] = {
+          ...cloneValue(payload.tab),
+          continuedFromSessionIds: []
+        };
+      }
+      insertFirstUnique(appData.auditLogs, payload.auditLog);
       break;
     }
     case "saveLiveSessionDetails": {
@@ -627,12 +1166,34 @@ export function applyOperationalMutation(source: AppData, mutation: OperationalM
   return appData;
 }
 
-export function rebasePendingMutations(remoteData: AppData, mutations: OperationalMutation[]): OperationalRebaseResult {
+type OperationalViewer = { userId?: string | null; organizationId?: string };
+
+export function canViewPendingMutation(mutation: OperationalMutation, viewer?: OperationalViewer) {
+  if (!isExpenseTemplateCommand(mutation.kind) && !isExpenseCommand(mutation.kind) && !(mutation.kind === "applyCustomerTabCombo" && mutation.confirmTabCombo)) return true;
+  return Boolean(viewer?.userId && viewer.organizationId &&
+    mutation.userId === viewer.userId && mutation.organizationId === viewer.organizationId);
+}
+
+export function rebasePendingMutations(remoteData: AppData, mutations: OperationalMutation[], viewer?: OperationalViewer): OperationalRebaseResult {
   let appData = cloneValue(remoteData);
   const pendingMutations: OperationalMutation[] = [];
   const conflicts: OperationalMutation[] = [];
 
   for (const mutation of mutations.filter((entry) => entry.status !== "conflict")) {
+    // A closed row can be the result of our own interrupted command. Only the
+    // server ledger can distinguish that outcome from another operator's action.
+    if (!canViewPendingMutation(mutation, viewer)) {
+      pendingMutations.push(mutation);
+      continue;
+    }
+    if (hasPinnedOperationalCommand(mutation)) {
+      if (mutation.kind === "applyCustomerTabCombo" && mutation.confirmTabCombo && mutation.optimistic !== false &&
+          appData.customerTabs.some(tab => tab.id === mutation.entityId && tab.status === "open") && mutation.status !== "failed") {
+        appData = applyOperationalMutation(appData, mutation, { skipValidation: true });
+      }
+      pendingMutations.push({ ...mutation, status: mutation.status === "syncing" ? "pending" : mutation.status });
+      continue;
+    }
     const validation = validateOperationalMutation(appData, mutation);
     if (!validation.ok) {
       conflicts.push({
@@ -642,11 +1203,19 @@ export function rebasePendingMutations(remoteData: AppData, mutations: Operation
       });
       continue;
     }
-    appData = applyOperationalMutation(appData, mutation);
+    if (mutation.optimistic !== false) {
+      appData = applyOperationalMutation(appData, mutation);
+    }
     pendingMutations.push({
       ...mutation,
-      status: "pending",
-      failureReason: undefined
+      status:
+        mutation.retryPolicy === "manual" && mutation.status === "failed"
+          ? "failed"
+          : "pending",
+      failureReason:
+        mutation.retryPolicy === "manual" && mutation.status === "failed"
+          ? mutation.failureReason
+          : undefined
     });
   }
 
@@ -656,13 +1225,15 @@ export function rebasePendingMutations(remoteData: AppData, mutations: Operation
 export function hasPendingOperationalMutationForEntity(
   mutations: OperationalMutation[],
   entityType: OperationalMutation["entityType"],
-  entityId?: string
+  entityId?: string,
+  viewer?: OperationalViewer
 ) {
   if (!entityId) {
     return false;
   }
   return mutations.some(
     (mutation) =>
+      canViewPendingMutation(mutation, viewer) &&
       mutation.entityType === entityType &&
       mutation.entityId === entityId &&
       (mutation.status === "pending" || mutation.status === "syncing" || mutation.status === "failed")
@@ -693,13 +1264,14 @@ export function loadPendingOperationalMutations(): OperationalMutation[] {
   }
 }
 
-export function savePendingOperationalMutations(mutations: OperationalMutation[]) {
+export function savePendingOperationalMutations(mutations: OperationalMutation[], durable = false) {
   if (typeof window === "undefined") {
     return;
   }
   try {
     window.localStorage.setItem(PENDING_OPERATION_STORAGE_KEY, JSON.stringify(mutations));
   } catch (error) {
+    if (durable) throw new Error("Browser storage is unavailable. Free space or allow site storage before submitting the template.");
     console.warn("Unable to cache pending operational mutations locally.", error);
   }
 }

@@ -13,7 +13,7 @@ interface NormalizedExpenseDetail {
   monthKey: string;
 }
 import { NumericInput } from "../components/NumericInput";
-import { type ReportRow } from "../exporters";
+import { exportRowsToCsv, exportRowsToPdf, exportRowsToXlsx, type ReportRow } from "../exporters";
 
 interface ExpenseForm {
   title: string;
@@ -62,6 +62,7 @@ export function ReportsPanel(props: {
   filteredExpenses: Expense[];
   expenseTemplates: ExpenseTemplate[];
   expenseTemplateOverrides: ExpenseTemplateOverride[];
+  backfillJanuary?: string;
   pendingBackfillTemplateId: string | null;
   reportRows: ReportRow[];
   summary: ReportSummary;
@@ -73,6 +74,13 @@ export function ReportsPanel(props: {
   canDeleteExpenses: boolean;
   canManageExpenseTemplates: boolean;
   isManagerReadOnly: boolean;
+  normalizedReports?: {
+    enabled: boolean;
+    ready: boolean;
+    loading: boolean;
+    error: string;
+    onRefresh: () => void;
+  };
   onSettlePendingBill: (billId: string) => void;
   onReportFilterChange: (next: ReportFilterState) => void;
   onExpenseFormChange: (next: ExpenseForm) => void;
@@ -89,7 +97,7 @@ export function ReportsPanel(props: {
   onResolveBackfillPrompt: (templateId: string, backfill: boolean) => void;
 }) {
   const {
-    reportFilter, reportFromDate, reportToDate, summary, expenseForm, expenseTemplateForm,
+    businessProfile, reportFilter, reportFromDate, reportToDate, reportRows, summary, expenseForm, expenseTemplateForm,
     filteredExpenses, expenseCategoryOptions, expenseTemplates, expenseTemplateOverrides,
     canCreateExpenses, canDeleteExpenses, canManageExpenseTemplates, isManagerReadOnly
   } = props;
@@ -142,6 +150,34 @@ export function ReportsPanel(props: {
     setSkippingCell(null);
   }
 
+  if (props.normalizedReports?.enabled && (!props.normalizedReports.ready || !!props.normalizedReports.error)) {
+    return (
+      <div className="panel">
+        <div className="panel-header">
+          <div>
+            <h2>Operational Reports</h2>
+            <p>Range-based revenue, expense, and profit insights for owners.</p>
+          </div>
+        </div>
+        <div className={`read-only-banner ${props.normalizedReports.error ? "is-warning" : ""}`}>
+          <span>
+            {props.normalizedReports.error
+              ? `Report data is temporarily unavailable. ${props.normalizedReports.error}`
+              : "Loading report data from the backend..."}
+          </span>
+          <button
+            className="secondary-button"
+            type="button"
+            onClick={props.normalizedReports.onRefresh}
+            disabled={!props.normalizedReports.error || props.normalizedReports.loading}
+          >
+            Retry
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <>
       <div className="reports-toolbar">
@@ -151,6 +187,20 @@ export function ReportsPanel(props: {
           {isManagerReadOnly && (
             <div className="read-only-banner compact">
               Manager view: analytics are read-only except one-time expense creation.
+            </div>
+          )}
+          {props.normalizedReports?.enabled && (
+            <div className={`read-only-banner compact ${props.normalizedReports.error ? "is-warning" : ""}`}>
+              <span>
+                {props.normalizedReports.loading
+                  ? "Loading report data from the backend..."
+                  : props.normalizedReports.error
+                    ? `Report data is temporarily unavailable: ${props.normalizedReports.error}`
+                    : "Report range is loaded from backend report data."}
+              </span>
+              <button className="secondary-button" type="button" onClick={props.normalizedReports.onRefresh} disabled={props.normalizedReports.loading}>
+                Refresh
+              </button>
             </div>
           )}
         </div>
@@ -185,6 +235,29 @@ export function ReportsPanel(props: {
               <strong>{props.resolvedReportRangeLabel}</strong>
             </div>
             <div className="muted">{reportFromDate} to {reportToDate}</div>
+          </div>
+          <div className="button-row compact-actions" aria-label="Report exports">
+            <button
+              className="secondary-button"
+              type="button"
+              onClick={() => exportRowsToCsv(reportRows, `report-${reportFromDate}-${reportToDate}.csv`)}
+            >
+              Export CSV
+            </button>
+            <button
+              className="secondary-button"
+              type="button"
+              onClick={() => exportRowsToXlsx(reportRows, `report-${reportFromDate}-${reportToDate}.xlsx`)}
+            >
+              Export Excel
+            </button>
+            <button
+              className="secondary-button"
+              type="button"
+              onClick={() => exportRowsToPdf(reportRows, `report-${reportFromDate}-${reportToDate}.pdf`, businessProfile.name)}
+            >
+              Export PDF
+            </button>
           </div>
         </div>
       </div>
@@ -415,7 +488,7 @@ export function ReportsPanel(props: {
                   )}
                   <label>
                     <span>Date</span>
-                    <input type="date" value={expenseForm.spentAt} onChange={(event) => props.onExpenseFormChange({ ...expenseForm, spentAt: event.target.value })} />
+                    <input required type="date" value={expenseForm.spentAt} onChange={(event) => props.onExpenseFormChange({ ...expenseForm, spentAt: event.target.value })} />
                   </label>
                   <label className="field-span-full">
                     <span>Notes</span>
@@ -571,19 +644,18 @@ export function ReportsPanel(props: {
           {props.pendingBackfillTemplateId && (() => {
             const template = expenseTemplates.find((t) => t.id === props.pendingBackfillTemplateId);
             if (!template) return null;
-            const year = new Date().getFullYear();
-            const currentMonthName = monthNames[new Date().getMonth()];
+            const year = props.backfillJanuary?.slice(0, 4) ?? new Date().getFullYear();
             return (
               <div className="modal-overlay">
                 <div className="modal-box">
                   <h3>Apply Template From When?</h3>
-                  <p>You created <strong>{template.title}</strong> mid-year. Should it apply to all months this year, or only from this month onwards?</p>
+                  <p>You created <strong>{template.title}</strong> with a start month of {formatMonthLabel(template.startMonth)}. Apply it from January {year} or keep the selected start?</p>
                   <div className="button-row">
                     <button className="primary-button" type="button" onClick={() => props.onResolveBackfillPrompt(template.id, true)}>
                       From January {year}
                     </button>
                     <button className="secondary-button" type="button" onClick={() => props.onResolveBackfillPrompt(template.id, false)}>
-                      From {currentMonthName} {year}
+                      From {formatMonthLabel(template.startMonth)}
                     </button>
                   </div>
                 </div>

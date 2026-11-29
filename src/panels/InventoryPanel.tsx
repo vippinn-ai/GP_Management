@@ -1,8 +1,9 @@
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useEffect, useMemo, useState } from "react";
 import type {
   InventoryItem,
   InventoryReportFilterState,
   InventoryReportModel,
+  InventoryPanelView,
   InventoryReportPreset,
   InventoryState,
   ComboPackage,
@@ -25,7 +26,14 @@ interface InventoryAction {
 }
 
 type InventoryArchiveView = "active" | "archived";
-type InventoryPanelView = "catalog" | "report" | "combos";
+
+interface InventoryReportBackendStatus {
+  enabled: boolean;
+  ready: boolean;
+  loading: boolean;
+  error: string;
+  onRefresh: () => void;
+}
 
 interface InventoryArchiveDraft {
   itemId: string;
@@ -152,24 +160,36 @@ export function InventoryPanel(props: {
   inventoryItems: InventoryItem[];
   stockMovements: StockMovement[];
   itemForm: InventoryItem;
+  itemCreationSaving?: boolean;
+  itemCreationError?: string;
   editItemForm: InventoryItem | null;
+  editItemError?: string;
+  editItemSaving?: boolean;
   useCustomItemCategory: boolean;
   customItemCategory: string;
   useCustomEditItemCategory: boolean;
   customEditItemCategory: string;
   inventoryAction: InventoryAction;
+  stockMovementSaving?: boolean;
+  stockMovementError?: string;
   inventoryItemSearch: string;
   inventoryArchiveView: InventoryArchiveView;
   activeInventoryCount: number;
   archivedInventoryCount: number;
   inventoryArchiveDraft: InventoryArchiveDraft | null;
+  availabilityError?: { itemId: string; message: string } | null;
+  availabilitySavingIds?: string[];
   inventoryReport: InventoryReportModel;
   inventoryReportFilter: InventoryReportFilterState;
   inventoryReportFromDate: string;
   inventoryReportToDate: string;
   inventoryReportRangeLabel: string;
+  inventoryReportSearch: string;
+  inventoryReportBackend?: InventoryReportBackendStatus;
   combos: ComboPackage[];
   comboDraft: ComboPackage;
+  comboSaving?: boolean;
+  comboSaveError?: string;
   stations: Station[];
   sellableOptions: SellableInventoryOption[];
   filteredInventoryItems: InventoryItem[];
@@ -189,10 +209,14 @@ export function InventoryPanel(props: {
   onInventoryItemSearchChange: (value: string) => void;
   onInventoryArchiveViewChange: (value: InventoryArchiveView) => void;
   onInventoryReportFilterChange: (next: InventoryReportFilterState) => void;
+  onInventoryReportSearchChange: (value: string) => void;
+  onInventoryPanelViewChange: (value: InventoryPanelView) => void;
   onComboDraftChange: (next: ComboPackage) => void;
   onSaveCombo: (event: FormEvent<HTMLFormElement>) => void;
   onEditCombo: (combo: ComboPackage) => void;
-  onToggleComboActive: (comboId: string) => void;
+  comboAvailabilitySaving?: string[];
+  comboAvailabilityErrors?: Record<string, string>;
+  onSetComboAvailability: (combo: ComboPackage, action: "archive" | "restore") => void;
   onArchiveDraftReasonChange: (value: string) => void;
   onUpsertInventoryItem: (event: FormEvent<HTMLFormElement>) => void;
   onSaveEditedInventoryItem: (event: FormEvent<HTMLFormElement>) => void;
@@ -201,8 +225,8 @@ export function InventoryPanel(props: {
   onBeginArchiveInventoryItem: (item: InventoryItem) => void;
   onCloseArchiveInventoryModal: () => void;
   onArchiveInventoryItem: (event: FormEvent<HTMLFormElement>) => void;
-  onRestoreInventoryItem: (itemId: string) => void;
-  onRecordStockMovement: (type: StockMovementType, quantityOverride?: number) => void;
+  onRestoreInventoryItem: (item: InventoryItem) => void;
+  onRecordStockMovement: (type: "restock" | "adjustment", quantityOverride?: number) => void;
 }) {
   const {
     itemForm, editItemForm, useCustomItemCategory, customItemCategory,
@@ -211,9 +235,15 @@ export function InventoryPanel(props: {
     canEditInventory, isManagerReadOnly, inventoryReport, inventoryReportFilter, comboDraft
   } = props;
   const [inventoryPanelView, setInventoryPanelView] = useState<InventoryPanelView>("catalog");
+  useEffect(() => {
+    props.onInventoryPanelViewChange(inventoryPanelView);
+  }, [inventoryPanelView, props.onInventoryPanelViewChange]);
   const isItemFormCigarette = itemForm.category === "Cigarettes";
   const isEditItemFormCigarette = editItemForm?.category === "Cigarettes";
   const isArchivedView = inventoryArchiveView === "archived";
+  const recentMovements = useMemo(() => [...props.stockMovements].sort((left, right) =>
+    Date.parse(right.createdAt) - Date.parse(left.createdAt) || right.id.localeCompare(left.id)
+  ).slice(0, 10), [props.stockMovements]);
   const activeMovementItems = props.inventoryItems.filter((item) => item.active);
   const comboSellableOptions = props.sellableOptions;
   const archiveDraftItem = props.inventoryArchiveDraft
@@ -263,7 +293,27 @@ export function InventoryPanel(props: {
   function updateComboDraft(patch: Partial<ComboPackage>) {
     props.onComboDraftChange({ ...comboDraft, ...patch });
   }
+
+  function changeInventoryPanelView(nextView: InventoryPanelView) {
+    setInventoryPanelView(nextView);
+  }
+
+  function inventoryReportBackendMessage() {
+    const backend = props.inventoryReportBackend;
+    if (!backend?.enabled) return "";
+    if (backend.loading) return "Loading inventory report data from the backend...";
+    if (backend.error) {
+      return `Inventory report data is temporarily unavailable: ${backend.error}`;
+    }
+    return "Inventory report range is loaded from backend report data.";
+  }
+
   const comboType = comboDraft.type ?? "game";
+  const inventoryReportSearch = props.inventoryReportSearch;
+  const hasInventoryReportSearch = inventoryReportSearch.trim().length > 0;
+  const inventoryReportUnavailable =
+    !!props.inventoryReportBackend?.enabled &&
+    (!props.inventoryReportBackend.ready || !!props.inventoryReportBackend.error);
 
   return (
     <>
@@ -271,21 +321,21 @@ export function InventoryPanel(props: {
         <button
           type="button"
           className={inventoryPanelView === "catalog" ? "is-active" : ""}
-          onClick={() => setInventoryPanelView("catalog")}
+          onClick={() => changeInventoryPanelView("catalog")}
         >
           Catalog
         </button>
         <button
           type="button"
           className={inventoryPanelView === "report" ? "is-active" : ""}
-          onClick={() => setInventoryPanelView("report")}
+          onClick={() => changeInventoryPanelView("report")}
         >
           Inventory Report
         </button>
         <button
           type="button"
           className={inventoryPanelView === "combos" ? "is-active" : ""}
-          onClick={() => setInventoryPanelView("combos")}
+          onClick={() => changeInventoryPanelView("combos")}
         >
           Combos
         </button>
@@ -302,7 +352,9 @@ export function InventoryPanel(props: {
             </div>
             {isManagerReadOnly && <div className="read-only-banner">Manager view: read-only access on this page.</div>}
             {canEditInventory && (
-              <form className="form-grid" onSubmit={props.onSaveCombo}>
+              <form onSubmit={props.onSaveCombo}>
+                {props.comboSaveError && <div className="warning-banner" role="alert">{props.comboSaveError}</div>}
+                <fieldset className="form-grid" disabled={props.comboSaving} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
                 <label>
                   <span>Combo Name</span>
                   <input required value={comboDraft.name} onChange={(event) => updateComboDraft({ name: event.target.value })} placeholder="Pool Pot Combo" />
@@ -437,8 +489,9 @@ export function InventoryPanel(props: {
                 </div>
                 <div className="button-row field-span-full">
                   <button className="secondary-button" type="button" onClick={() => props.onComboDraftChange({ id: "", name: "", type: "game", active: true, stationIds: [], price: 0, includedMinutes: 60, fixedItems: [], choiceGroups: [], createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() })}>Reset</button>
-                  <button className="primary-button" type="submit">{comboDraft.id ? "Update Combo" : "Create Combo"}</button>
+                  <button className="primary-button" type="submit">{props.comboSaving ? "Saving…" : comboDraft.id ? "Update Combo" : "Create Combo"}</button>
                 </div>
+                </fieldset>
               </form>
             )}
           </div>
@@ -464,8 +517,9 @@ export function InventoryPanel(props: {
                   <div className="button-row compact-actions">
                     <span className={`inventory-badge ${combo.active ? "is-available" : "is-archived"}`}>{combo.active ? "Active" : "Archived"}</span>
                     {canEditInventory && <button className="ghost-button" type="button" onClick={() => props.onEditCombo(combo)}>Edit</button>}
-                    {canEditInventory && <button className="ghost-button danger" type="button" onClick={() => props.onToggleComboActive(combo.id)}>{combo.active ? "Archive" : "Restore"}</button>}
+                    {canEditInventory && <button className="ghost-button danger" type="button" disabled={props.comboAvailabilitySaving?.includes(combo.id)} onClick={() => props.onSetComboAvailability(combo, combo.active ? "archive" : "restore")}>{combo.active ? "Archive" : "Restore"}</button>}
                   </div>
+                  {props.comboAvailabilityErrors?.[combo.id] && <div role="alert" className="warning-banner">{props.comboAvailabilityErrors[combo.id]}</div>}
                 </div>
               ))}
             </div>
@@ -522,9 +576,41 @@ export function InventoryPanel(props: {
                   </div>
                   <div className="muted">{props.inventoryReportFromDate} to {props.inventoryReportToDate}</div>
                 </div>
+                <label>
+                  <span>Search</span>
+                  <input
+                    type="search"
+                    value={inventoryReportSearch}
+                    onChange={(event) => props.onInventoryReportSearchChange(event.target.value)}
+                    placeholder="Item, category, bill, reason"
+                  />
+                </label>
+                {hasInventoryReportSearch && (
+                  <button
+                    className="ghost-button"
+                    type="button"
+                    onClick={() => props.onInventoryReportSearchChange("")}
+                  >
+                    Clear Search
+                  </button>
+                )}
               </div>
             </div>
+            {props.inventoryReportBackend?.enabled && (
+              <div className={`read-only-banner compact ${props.inventoryReportBackend.error ? "is-warning" : ""}`}>
+                <span>{inventoryReportBackendMessage()}</span>
+                <button
+                  className="secondary-button"
+                  type="button"
+                  onClick={props.inventoryReportBackend.onRefresh}
+                  disabled={props.inventoryReportBackend.loading}
+                >
+                  Refresh
+                </button>
+              </div>
+            )}
 
+            {!inventoryReportUnavailable && <>
             <div className="reports-kpi-grid inventory-report-kpis">
               <div className="report-kpi-card is-primary">
                 <span className="muted">Stock Added</span>
@@ -555,7 +641,10 @@ export function InventoryPanel(props: {
             <div className="section-block section-block-muted">
               <div className="section-block-header">
                 <h3>Item Summary</h3>
-                <p>{inventoryReport.summary.touchedItems} item{inventoryReport.summary.touchedItems !== 1 ? "s" : ""} with movement in this period.</p>
+                <p>
+                  {inventoryReport.summary.touchedItems} item{inventoryReport.summary.touchedItems !== 1 ? "s" : ""} with
+                  {hasInventoryReportSearch ? " matching movement or reservation in this period." : " movement in this period."}
+                </p>
               </div>
               <div className="table-wrap inventory-report-table-wrap">
                 <table>
@@ -565,7 +654,13 @@ export function InventoryPanel(props: {
                   <tbody>
                     {inventoryReport.rows.length === 0 && (
                       <tr>
-                        <td colSpan={10}><div className="empty-state">No inventory movements or open reservations found for this range.</div></td>
+                        <td colSpan={10}>
+                          <div className="empty-state">
+                            {hasInventoryReportSearch
+                              ? "No matching inventory movements or open reservations found for this range."
+                              : "No inventory movements or open reservations found for this range."}
+                          </div>
+                        </td>
                       </tr>
                     )}
                     {inventoryReport.rows.map((row) => (
@@ -590,7 +685,11 @@ export function InventoryPanel(props: {
             <div className="section-block">
               <div className="section-block-header">
                 <h3>Movement Details</h3>
-                <p>Audit trail for stock movements within the selected business-day range.</p>
+                <p>
+                  {inventoryReport.detailsTruncated
+                    ? `Showing the latest ${inventoryReport.detailLimit ?? 500} matching stock movements. Narrow the range or search for more detail.`
+                    : "Audit trail for stock movements within the selected business-day range."}
+                </p>
               </div>
               <div className="table-wrap inventory-report-table-wrap">
                 <table>
@@ -600,7 +699,13 @@ export function InventoryPanel(props: {
                   <tbody>
                     {inventoryReport.details.length === 0 && (
                       <tr>
-                        <td colSpan={7}><div className="empty-state">No movement details found for this range.</div></td>
+                        <td colSpan={7}>
+                          <div className="empty-state">
+                            {hasInventoryReportSearch
+                              ? "No matching movement details found for this range."
+                              : "No movement details found for this range."}
+                          </div>
+                        </td>
                       </tr>
                     )}
                     {inventoryReport.details.map((detail) => (
@@ -618,6 +723,7 @@ export function InventoryPanel(props: {
                 </table>
               </div>
             </div>
+            </>}
           </div>
         </section>
       ) : (
@@ -636,7 +742,9 @@ export function InventoryPanel(props: {
                 <h3>Add New Item</h3>
                 <p>Define price, opening stock, barcode, alert threshold, and reusable behavior.</p>
               </div>
-              <form className="form-grid" onSubmit={props.onUpsertInventoryItem}>
+              <form onSubmit={props.onUpsertInventoryItem}>
+                {props.itemCreationError && <div role="alert" className="warning-banner">{props.itemCreationError}</div>}
+                <fieldset className="form-grid" disabled={props.itemCreationSaving} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
                 <label>
                   <span>Item Name</span>
                   <input required value={itemForm.name} onChange={(event) => props.onItemFormChange({ ...itemForm, name: event.target.value })} />
@@ -727,8 +835,9 @@ export function InventoryPanel(props: {
                   onChange={props.onItemFormChange}
                 />
                 <div className="button-row">
-                  <button className="primary-button" type="submit">Create Item</button>
+                  <button className="primary-button" type="submit">{props.itemCreationSaving ? "Creating…" : "Create Item"}</button>
                 </div>
+                </fieldset>
               </form>
             </div>
           )}
@@ -737,6 +846,9 @@ export function InventoryPanel(props: {
               <h3>{isArchivedView ? "Archived Items" : "Active Items"}</h3>
               <p>{canEditInventory ? "Review stock position, barcode setup, and lifecycle actions." : "Review stock position, barcode setup, and alert status."}</p>
             </div>
+            {props.availabilityError && props.availabilityError.itemId !== archiveDraftItem?.id && (
+              <div className="warning-banner" role="alert">{props.availabilityError.message}</div>
+            )}
             <div className="segmented-control inventory-archive-tabs" role="tablist" aria-label="Inventory item status">
               <button
                 type="button"
@@ -817,13 +929,13 @@ export function InventoryPanel(props: {
                         {canEditInventory && (
                           <td>
                             {isArchivedView ? (
-                              <button className="secondary-button" type="button" onClick={() => props.onRestoreInventoryItem(item.id)}>
+                              <button className="secondary-button" type="button" disabled={props.availabilitySavingIds?.includes(item.id)} onClick={() => props.onRestoreInventoryItem(item)}>
                                 Restore
                               </button>
                             ) : (
                               <div className="button-row compact-actions">
                                 <button className="ghost-button" type="button" onClick={() => props.onBeginEditInventoryItem(item)}>Edit</button>
-                                <button className="ghost-button danger" type="button" onClick={() => props.onBeginArchiveInventoryItem(item)}>Archive</button>
+                                <button className="ghost-button danger" type="button" disabled={props.availabilitySavingIds?.includes(item.id)} onClick={() => props.onBeginArchiveInventoryItem(item)}>Archive</button>
                               </div>
                             )}
                           </td>
@@ -886,7 +998,7 @@ export function InventoryPanel(props: {
                     </div>
                     {canEditInventory && (
                       isArchivedView ? (
-                        <button className="secondary-button" type="button" onClick={() => props.onRestoreInventoryItem(item.id)}>
+                        <button className="secondary-button" type="button" disabled={props.availabilitySavingIds?.includes(item.id)} onClick={() => props.onRestoreInventoryItem(item)}>
                           Restore Item
                         </button>
                       ) : (
@@ -894,7 +1006,7 @@ export function InventoryPanel(props: {
                           <button className="secondary-button" type="button" onClick={() => props.onBeginEditInventoryItem(item)}>
                             Edit Item
                           </button>
-                          <button className="ghost-button danger" type="button" onClick={() => props.onBeginArchiveInventoryItem(item)}>
+                          <button className="ghost-button danger" type="button" disabled={props.availabilitySavingIds?.includes(item.id)} onClick={() => props.onBeginArchiveInventoryItem(item)}>
                             Archive
                           </button>
                         </div>
@@ -925,7 +1037,8 @@ export function InventoryPanel(props: {
                 const isCigarette = !!selectedMovementItem?.cigarettePack;
                 const packSize = selectedMovementItem?.cigarettePack?.size ?? 1;
                 return (
-                  <div className="form-grid">
+                  <fieldset className="form-grid" disabled={props.stockMovementSaving} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
+                    {props.stockMovementError && <div className="warning-banner field-span-full" role="alert">{props.stockMovementError}</div>}
                     <label>
                       <span>Item</span>
                       <select value={inventoryAction.itemId} onChange={(event) => props.onInventoryActionChange({ ...inventoryAction, itemId: event.target.value })}>
@@ -939,7 +1052,7 @@ export function InventoryPanel(props: {
                     </label>
                     {isCigarette && (
                       <div className="muted field-span-full" style={{ fontSize: "0.85em" }}>
-                        = {inventoryAction.quantity * packSize} individual cigarettes will be added to stock
+                        Restock adds {inventoryAction.quantity * packSize} individual cigarettes. Deduct removes {inventoryAction.quantity} individual cigarettes.
                       </div>
                     )}
                     <label className="field-span-full">
@@ -950,7 +1063,7 @@ export function InventoryPanel(props: {
                       <button className="primary-button" type="button" onClick={() => props.onRecordStockMovement("restock", isCigarette ? inventoryAction.quantity * packSize : undefined)}>Restock</button>
                       <button className="secondary-button" type="button" onClick={() => props.onRecordStockMovement("adjustment")}>Deduct / Adjust</button>
                     </div>
-                  </div>
+                  </fieldset>
                 );
               })()}
             </div>
@@ -961,7 +1074,7 @@ export function InventoryPanel(props: {
               <p>Latest stock deductions, sales, and manual corrections.</p>
             </div>
             <div className="activity-list">
-              {props.stockMovements.slice(0, 10).map((movement) => (
+              {recentMovements.map((movement) => (
                 <div key={movement.id} className="activity-row">
                   <strong>{props.inventoryItems.find((item) => item.id === movement.itemId)?.name || "Item"}</strong>
                   <span className="muted">{movement.type} · {movement.quantity} · {movement.reason}</span>
@@ -975,137 +1088,143 @@ export function InventoryPanel(props: {
 
       {editItemForm && (
         <Modal title={`Edit Inventory Item${editItemForm.name ? ` - ${editItemForm.name}` : ""}`} onClose={props.onCloseEditInventoryModal}>
-          <form className="form-grid" onSubmit={props.onSaveEditedInventoryItem}>
-            <label>
-              <span>Item Name</span>
-              <input
-                required
-                value={editItemForm.name}
-                onChange={(event) => props.onEditItemFormChange({ ...editItemForm, name: event.target.value })}
-              />
-            </label>
-            <label>
-              <span>Category</span>
-              <select
-                value={useCustomEditItemCategory ? "__other__" : editItemForm.category}
-                onChange={(event) => {
-                  const nextValue = event.target.value;
-                  if (nextValue === "__other__") {
-                    props.onUseCustomEditItemCategoryChange(true);
-                    props.onCustomEditItemCategoryChange(editItemForm.category);
-                    return;
-                  }
-                  props.onUseCustomEditItemCategoryChange(false);
-                  props.onCustomEditItemCategoryChange("");
-                  props.onEditItemFormChange({ ...editItemForm, category: nextValue });
-                }}
-              >
-                <option value="">Select category</option>
-                {inventoryCategoryOptions.map((category) => (
-                  <option key={category} value={category}>{category}</option>
-                ))}
-                <option value="__other__">Other</option>
-              </select>
-            </label>
-            {useCustomEditItemCategory && (
+          <form onSubmit={props.onSaveEditedInventoryItem}>
+            {props.editItemError && <div className="warning-banner" role="alert">{props.editItemError}</div>}
+            <fieldset className="form-grid" disabled={props.editItemSaving} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
               <label>
-                <span>New Category</span>
+                <span>Item Name</span>
                 <input
                   required
-                  value={customEditItemCategory}
-                  onChange={(event) => {
-                    props.onCustomEditItemCategoryChange(event.target.value);
-                    props.onEditItemFormChange({ ...editItemForm, category: event.target.value });
-                  }}
-                  placeholder="Enter new category"
+                  value={editItemForm.name}
+                  onChange={(event) => props.onEditItemFormChange({ ...editItemForm, name: event.target.value })}
                 />
               </label>
-            )}
-            <label>
-              <span>{isEditItemFormCigarette ? "Price (per single)" : "Price"}</span>
-              <NumericInput
-                required
-                mode="decimal"
-                min={0}
-                value={editItemForm.price}
-                onValueChange={(value) => props.onEditItemFormChange({ ...editItemForm, price: value })}
-              />
-            </label>
-            {isEditItemFormCigarette && (
-              <>
+              <label>
+                <span>Category</span>
+                <select
+                  value={useCustomEditItemCategory ? "__other__" : editItemForm.category}
+                  onChange={(event) => {
+                    const nextValue = event.target.value;
+                    if (nextValue === "__other__") {
+                      props.onUseCustomEditItemCategoryChange(true);
+                      props.onCustomEditItemCategoryChange(editItemForm.category);
+                      return;
+                    }
+                    props.onUseCustomEditItemCategoryChange(false);
+                    props.onCustomEditItemCategoryChange("");
+                    props.onEditItemFormChange({ ...editItemForm, category: nextValue });
+                  }}
+                >
+                  <option value="">Select category</option>
+                  {inventoryCategoryOptions.map((category) => (
+                    <option key={category} value={category}>{category}</option>
+                  ))}
+                  <option value="__other__">Other</option>
+                </select>
+              </label>
+              {useCustomEditItemCategory && (
                 <label>
-                  <span>Pack Size (cigarettes per pack)</span>
-                  <NumericInput
+                  <span>New Category</span>
+                  <input
                     required
-                    min={1}
-                    value={editItemForm.cigarettePack?.size ?? 10}
-                    onValueChange={(value) => props.onEditItemFormChange({ ...editItemForm, cigarettePack: { size: value, packPrice: editItemForm.cigarettePack?.packPrice ?? 0 } })}
+                    value={customEditItemCategory}
+                    onChange={(event) => {
+                      props.onCustomEditItemCategoryChange(event.target.value);
+                      props.onEditItemFormChange({ ...editItemForm, category: event.target.value });
+                    }}
+                    placeholder="Enter new category"
                   />
                 </label>
-                <label>
-                  <span>Pack Price</span>
-                  <NumericInput
-                    required
-                    mode="decimal"
-                    min={0}
-                    value={editItemForm.cigarettePack?.packPrice ?? 0}
-                    onValueChange={(value) => props.onEditItemFormChange({ ...editItemForm, cigarettePack: { size: editItemForm.cigarettePack?.size ?? 10, packPrice: value } })}
-                  />
-                </label>
-              </>
-            )}
-            <label>
-              <span>Opening Stock</span>
-              <NumericInput
-                required
-                min={0}
-                value={editItemForm.stockQty}
-                onValueChange={(value) => props.onEditItemFormChange({ ...editItemForm, stockQty: value })}
+              )}
+              <label>
+                <span>{isEditItemFormCigarette ? "Price (per single)" : "Price"}</span>
+                <NumericInput
+                  required
+                  mode="decimal"
+                  min={0}
+                  value={editItemForm.price}
+                  onValueChange={(value) => props.onEditItemFormChange({ ...editItemForm, price: value })}
+                />
+              </label>
+              {isEditItemFormCigarette && (
+                <>
+                  <label>
+                    <span>Pack Size (cigarettes per pack)</span>
+                    <NumericInput
+                      required
+                      min={1}
+                      value={editItemForm.cigarettePack?.size ?? 10}
+                      onValueChange={(value) => props.onEditItemFormChange({ ...editItemForm, cigarettePack: { size: value, packPrice: editItemForm.cigarettePack?.packPrice ?? 0 } })}
+                    />
+                  </label>
+                  <label>
+                    <span>Pack Price</span>
+                    <NumericInput
+                      required
+                      mode="decimal"
+                      min={0}
+                      value={editItemForm.cigarettePack?.packPrice ?? 0}
+                      onValueChange={(value) => props.onEditItemFormChange({ ...editItemForm, cigarettePack: { size: editItemForm.cigarettePack?.size ?? 10, packPrice: value } })}
+                    />
+                  </label>
+                </>
+              )}
+              <label>
+                <span>Opening Stock</span>
+                <NumericInput
+                  required
+                  min={0}
+                  value={editItemForm.stockQty}
+                  onValueChange={(value) => props.onEditItemFormChange({ ...editItemForm, stockQty: value })}
+                />
+              </label>
+              <label>
+                <span>Low Stock Threshold</span>
+                <NumericInput
+                  required
+                  min={0}
+                  value={editItemForm.lowStockThreshold}
+                  onValueChange={(value) => props.onEditItemFormChange({ ...editItemForm, lowStockThreshold: value })}
+                />
+              </label>
+              <label>
+                <span>Barcode</span>
+                <input
+                  value={editItemForm.barcode}
+                  onChange={(event) => props.onEditItemFormChange({ ...editItemForm, barcode: event.target.value })}
+                />
+              </label>
+              <label className="checkbox-field">
+                <input
+                  type="checkbox"
+                  checked={editItemForm.isReusable}
+                  onChange={(event) => props.onEditItemFormChange({ ...editItemForm, isReusable: event.target.checked })}
+                />
+                <span>Reusable item</span>
+              </label>
+              <SaleVariantsEditor
+                item={editItemForm}
+                heading="Sale Variants"
+                onChange={props.onEditItemFormChange}
               />
-            </label>
-            <label>
-              <span>Low Stock Threshold</span>
-              <NumericInput
-                required
-                min={0}
-                value={editItemForm.lowStockThreshold}
-                onValueChange={(value) => props.onEditItemFormChange({ ...editItemForm, lowStockThreshold: value })}
-              />
-            </label>
-            <label>
-              <span>Barcode</span>
-              <input
-                value={editItemForm.barcode}
-                onChange={(event) => props.onEditItemFormChange({ ...editItemForm, barcode: event.target.value })}
-              />
-            </label>
-            <label className="checkbox-field">
-              <input
-                type="checkbox"
-                checked={editItemForm.isReusable}
-                onChange={(event) => props.onEditItemFormChange({ ...editItemForm, isReusable: event.target.checked })}
-              />
-              <span>Reusable item</span>
-            </label>
-            <SaleVariantsEditor
-              item={editItemForm}
-              heading="Sale Variants"
-              onChange={props.onEditItemFormChange}
-            />
-            <div className="button-row field-span-full">
-              <button className="secondary-button" type="button" onClick={props.onCloseEditInventoryModal}>
-                Cancel
-              </button>
-              <button className="primary-button" type="submit">
-                Update Item
-              </button>
-            </div>
+              <div className="button-row field-span-full">
+                <button className="secondary-button" type="button" onClick={props.onCloseEditInventoryModal}>
+                  Cancel
+                </button>
+                <button className="primary-button" type="submit">
+                  {props.editItemSaving ? "Saving…" : "Update Item"}
+                </button>
+              </div>
+            </fieldset>
           </form>
         </Modal>
       )}
       {archiveDraftItem && props.inventoryArchiveDraft && (
         <Modal title={`Archive Inventory Item - ${archiveDraftItem.name}`} onClose={props.onCloseArchiveInventoryModal}>
           <form className="form-grid" onSubmit={props.onArchiveInventoryItem}>
+            {props.availabilityError?.itemId === archiveDraftItem.id && (
+              <div className="field-span-full warning-banner" role="alert">{props.availabilityError.message}</div>
+            )}
             <div className="field-span-full warning-banner">
               {props.inventoryArchiveDraft.remainingStock > 0
                 ? `${archiveDraftItem.name} still has ${props.inventoryArchiveDraft.remainingStock} ${archiveDraftItem.unit || "unit"} in stock. Archiving will hide it from sales and stock alerts, but the stock quantity will be preserved.`
@@ -1114,6 +1233,7 @@ export function InventoryPanel(props: {
             <label className="field-span-full">
               <span>Archive Reason (optional)</span>
               <input
+                disabled={props.availabilitySavingIds?.includes(archiveDraftItem.id)}
                 value={props.inventoryArchiveDraft.reason}
                 onChange={(event) => props.onArchiveDraftReasonChange(event.target.value)}
                 placeholder="Not restocking, duplicate item, incorrect setup..."
@@ -1123,7 +1243,7 @@ export function InventoryPanel(props: {
               <button className="secondary-button" type="button" onClick={props.onCloseArchiveInventoryModal}>
                 Cancel
               </button>
-              <button className="ghost-button danger" type="submit">
+              <button className="ghost-button danger" type="submit" disabled={props.availabilitySavingIds?.includes(archiveDraftItem.id)}>
                 Archive Item
               </button>
             </div>

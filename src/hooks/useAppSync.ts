@@ -1,12 +1,10 @@
 import { useEffect, type MutableRefObject } from "react";
 import {
-  loadRemoteAppDataSnapshot,
   resolveRemoteSessionProfile,
-  saveRemoteAppData,
-  subscribeToRemoteAppData,
   type RemoteAppDataSnapshot,
   type RemoteProfile
 } from "../backend";
+import { defaultRemoteDataGateway, type RemoteDataGateway } from "../dataGateway";
 import { saveAppData } from "../storage";
 import { normalizeAppDataCustomers } from "../utils";
 import type { AppData, TabId, User } from "../types";
@@ -21,7 +19,8 @@ function remoteProfileToUser(profile: RemoteProfile): User {
     name: profile.name,
     username: profile.username,
     role: profile.role,
-    active: profile.active
+    active: profile.active,
+    tabPermissions: Array.isArray(profile.tabPermissions) ? profile.tabPermissions : undefined
   };
 }
 
@@ -57,6 +56,7 @@ export function useAppSync(params: {
   restoreRetryDelayMs?: number;
   hasCachedAppData: boolean;
   remoteVersion: number;
+  allowFullAppDataPersist?: boolean;
   skipRemotePersistRef: MutableRefObject<boolean>;
   remoteSaveTimerRef: MutableRefObject<number | null>;
   setAppData: (data: AppData) => void;
@@ -68,7 +68,8 @@ export function useAppSync(params: {
   setRemoteRestoreState: (state: RemoteRestoreState) => void;
   setRestoreRetrySignal: (value: number | ((previous: number) => number)) => void;
   setActiveTab: (tab: TabId) => void;
-  applyRemoteSnapshot?: (snapshot: RemoteAppDataSnapshot) => void;
+  applyRemoteSnapshot?: (snapshot: RemoteAppDataSnapshot, viewerId?: string) => void;
+  dataGateway?: RemoteDataGateway;
 }): void {
   const {
     backendConfigured,
@@ -82,6 +83,7 @@ export function useAppSync(params: {
     restoreRetryDelayMs = DEFAULT_RESTORE_RETRY_DELAY_MS,
     hasCachedAppData,
     remoteVersion,
+    allowFullAppDataPersist = true,
     skipRemotePersistRef,
     remoteSaveTimerRef,
     setAppData,
@@ -93,7 +95,8 @@ export function useAppSync(params: {
     setRemoteRestoreState,
     setRestoreRetrySignal,
     setActiveTab,
-    applyRemoteSnapshot
+    applyRemoteSnapshot,
+    dataGateway = defaultRemoteDataGateway
   } = params;
 
   useEffect(() => {
@@ -134,12 +137,12 @@ export function useAppSync(params: {
         }
 
         try {
-          const snapshot = await loadRemoteAppDataSnapshot();
+          const snapshot = await dataGateway.loadAppDataSnapshot();
           if (cancelled) {
             return;
           }
           if (applyRemoteSnapshot) {
-            applyRemoteSnapshot(snapshot);
+            applyRemoteSnapshot(snapshot, sessionResult.profile.id);
           } else {
             skipRemotePersistRef.current = true;
             setAppData(normalizeAppDataCustomers(snapshot.appData));
@@ -192,7 +195,7 @@ export function useAppSync(params: {
     return () => {
       cancelled = true;
     };
-  }, [backendConfigured, restoreRetrySignal]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [backendConfigured, dataGateway, restoreRetrySignal]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (!backendConfigured || !online) {
@@ -211,7 +214,7 @@ export function useAppSync(params: {
     if (!backendConfigured || !activeUserId) {
       return;
     }
-    return subscribeToRemoteAppData((snapshot) => {
+    return dataGateway.subscribeToAppData((snapshot) => {
       if (applyRemoteSnapshot) {
         applyRemoteSnapshot(snapshot);
       } else {
@@ -219,14 +222,27 @@ export function useAppSync(params: {
         setAppData(normalizeAppDataCustomers(snapshot.appData));
         setRemoteVersion(snapshot.version);
       }
-      setRemoteError("");
+      if (remoteRestoreState !== "ready") {
+        setRemoteError("");
+      }
       setRemoteRestoreState("ready");
+    }, (error) => {
+      setRemoteError(error.message);
+      setRemoteRestoreState("stale-cache");
     });
-  }, [activeUserId, backendConfigured]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [activeUserId, backendConfigured, dataGateway, remoteRestoreState]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (!backendConfigured) {
       saveAppData(appData);
+      return;
+    }
+    if (!allowFullAppDataPersist) {
+      skipRemotePersistRef.current = false;
+      if (remoteSaveTimerRef.current) {
+        window.clearTimeout(remoteSaveTimerRef.current);
+        remoteSaveTimerRef.current = null;
+      }
       return;
     }
     if (!activeUserId || remoteLoading || remoteReadOnly) {
@@ -244,17 +260,18 @@ export function useAppSync(params: {
         return;
       }
       setRemoteSaving(true);
-      saveRemoteAppData(appData, activeUserId, remoteVersion, {
-        actionLabel: "Auto-persist app data",
-        source: "auto_persist"
-      })
+      dataGateway
+        .saveAppData(appData, activeUserId, remoteVersion, {
+          actionLabel: "Auto-persist app data",
+          source: "auto_persist"
+        })
         .then((nextVersion) => {
           setRemoteVersion(nextVersion);
           setRemoteError("");
         })
         .catch(async (error: unknown) => {
           try {
-            const snapshot = await loadRemoteAppDataSnapshot();
+            const snapshot = await dataGateway.loadAppDataSnapshot();
             skipRemotePersistRef.current = true;
             setAppData(normalizeAppDataCustomers(snapshot.appData));
             setRemoteVersion(snapshot.version);
@@ -276,5 +293,5 @@ export function useAppSync(params: {
         window.clearTimeout(remoteSaveTimerRef.current);
       }
     };
-  }, [activeUserId, appData, backendConfigured, remoteLoading, remoteReadOnly]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [activeUserId, allowFullAppDataPersist, appData, backendConfigured, dataGateway, remoteLoading, remoteReadOnly]); // eslint-disable-line react-hooks/exhaustive-deps
 }

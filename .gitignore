@@ -1,5 +1,7 @@
 node_modules/
 dist/
+dist-production-rollback/
+production-backups/
 .DS_Store
 .env
 .env.local
@@ -19,3 +21,6 @@ supabase/.temp/
 openwhispr/
 test-artifacts/
 production-recent-activity-*
+Backup_*.txt
+app_state_baseline*.txt
+appp_state_baseline.txt

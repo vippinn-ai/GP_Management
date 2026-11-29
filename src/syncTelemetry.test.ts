@@ -5,13 +5,19 @@ import {
   getAppDataCollectionCounts,
   readStoredSyncTelemetrySamples,
   recordAppStateSaveTelemetry,
+  recordCompactRealtimeTelemetry,
   recordRealtimeSnapshotTelemetry,
+  recordStartupBootstrapTelemetry,
   SYNC_TELEMETRY_STORAGE_KEY
 } from "./syncTelemetry";
 
 describe("sync telemetry", () => {
   beforeEach(() => {
     clearStoredSyncTelemetrySamples();
+  });
+
+  it("initializes the debug API before the first sample is recorded", () => {
+    expect(window.__GP_SYNC_TELEMETRY__?.storageKey).toBe(SYNC_TELEMETRY_STORAGE_KEY);
   });
 
   it("estimates utf-8 JSON byte size", () => {
@@ -75,6 +81,60 @@ describe("sync telemetry", () => {
     });
     expect(sample.collectionCounts.customerTabs).toBe(1);
     expect(sample.collectionCounts.payments).toBe(1);
+  });
+
+  it("stores compact realtime event samples", () => {
+    recordCompactRealtimeTelemetry({
+      eventPayload: { event_type: "add_customer_tab_item", entity_id: "tab-1" },
+      eventType: "add_customer_tab_item",
+      entityType: "customer_tab",
+      entityId: "tab-1",
+      refreshedSlices: ["live"],
+      startedAt: 2_000,
+      completedAt: 2_060,
+      status: "success",
+      skippedFullSnapshot: true
+    });
+
+    const [sample] = readStoredSyncTelemetrySamples();
+    expect(sample).toMatchObject({
+      type: "compact_realtime_event",
+      source: "realtime",
+      eventType: "add_customer_tab_item",
+      entityType: "customer_tab",
+      entityId: "tab-1",
+      refreshedSlices: ["live"],
+      durationMs: 60,
+      skippedFullSnapshot: true
+    });
+    expect(sample.payloadBytes).toBeGreaterThan(0);
+  });
+
+  it("stores normalized startup bootstrap samples", () => {
+    recordStartupBootstrapTelemetry({
+      appData: { users: [{ id: "user-1" }], inventoryItems: [{ id: "item-1" }] } as never,
+      source: "normalized_bootstrap",
+      version: 44,
+      startedAt: 3_000,
+      completedAt: 3_140,
+      status: "success",
+      skippedFullAppStateData: true
+    });
+
+    const [sample] = readStoredSyncTelemetrySamples();
+    expect(sample).toMatchObject({
+      type: "startup_bootstrap",
+      source: "blocking",
+      actionLabel: "Normalized startup bootstrap",
+      bootstrapSource: "normalized_bootstrap",
+      skippedFullAppStateData: true,
+      skippedFullSnapshot: true,
+      nextVersion: 44,
+      durationMs: 140,
+      status: "success"
+    });
+    expect(sample.collectionCounts.users).toBe(1);
+    expect(sample.collectionCounts.inventoryItems).toBe(1);
   });
 
   it("keeps only the most recent telemetry samples", () => {

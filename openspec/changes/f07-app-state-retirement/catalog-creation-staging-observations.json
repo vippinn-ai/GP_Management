@@ -1,0 +1,404 @@
+{
+  "postflight": {
+    "receipts": 6,
+    "reconciled": 6,
+    "fixtures": 9,
+    "archived_zero": 9,
+    "creation_audits": 9,
+    "cleanup_movements": 9,
+    "cleanup_delta": "-18.000",
+    "closed_unbilled_tabs": 2,
+    "g1_lines": 0,
+    "g2_matching_lines": 1,
+    "snapshot_version": 795,
+    "snapshot_digest": "386c5ae0398035ba9ac8f6d5ba7b6064",
+    "roles": [
+      {
+        "role": "admin",
+        "active": false,
+        "username": "qa_role_adm_f07_create_1127a"
+      },
+      {
+        "role": "receptionist",
+        "active": false,
+        "username": "qa_role_rec_f07_create_1127a"
+      }
+    ],
+    "credentialFileRemoved": true
+  },
+  "ui": [
+    {
+      "phase": "create",
+      "trial": "b1",
+      "run": "f07-create-1127a",
+      "name": "F07 Catalog f07-create-1127a b1",
+      "stageRef": "tkbdyzxwwbhkpztgjjxh",
+      "startedAt": "2026-11-27T12:01:24.319Z",
+      "entry": "/assets/index-4vewokyq.js",
+      "sha256": "b4d05ab3b780a184ff4e75e70f65a27443a193537ff478306022c5df0e5c62f7",
+      "versionBefore": 792,
+      "mutationId": "admin-change-bb23aa25-8b74-4e11-afcb-42609647b81d",
+      "itemId": "inventory-f7dc4dfe-6f2b-49e5-8885-e761c3f8ab15",
+      "requestMs": 92,
+      "httpMs": 1347,
+      "serverMs": 968.423,
+      "eventId": "event-46bf8d8b-d6fe-4a73-b3bd-f4ddbc6c03a3",
+      "actorMs": 2007,
+      "observerMs": 10857,
+      "versionAfter": 793,
+      "sends": 1,
+      "result": "passed"
+    },
+    {
+      "phase": "create",
+      "trial": "b2",
+      "run": "f07-create-1127a",
+      "name": "F07 Catalog f07-create-1127a b2",
+      "stageRef": "tkbdyzxwwbhkpztgjjxh",
+      "startedAt": "2026-11-27T12:01:41.258Z",
+      "entry": "/assets/index-4vewokyq.js",
+      "sha256": "b4d05ab3b780a184ff4e75e70f65a27443a193537ff478306022c5df0e5c62f7",
+      "versionBefore": 793,
+      "mutationId": "admin-change-c27b332f-5cf3-4efd-8296-b5dd97ac5f73",
+      "itemId": "inventory-1f8e3f73-2f2b-43e5-87de-29f0474c186d",
+      "requestMs": 84,
+      "httpMs": 1241,
+      "serverMs": 866.598,
+      "eventId": "event-c7fefb4e-81fe-45ed-80f2-c26a4aaa9f39",
+      "actorMs": 1408,
+      "observerMs": 8761,
+      "versionAfter": 794,
+      "sends": 1,
+      "result": "passed"
+    },
+    {
+      "phase": "create",
+      "trial": "b3",
+      "run": "f07-create-1127a",
+      "name": "F07 Catalog f07-create-1127a b3",
+      "stageRef": "tkbdyzxwwbhkpztgjjxh",
+      "startedAt": "2026-11-27T12:01:55.655Z",
+      "entry": "/assets/index-4vewokyq.js",
+      "sha256": "b4d05ab3b780a184ff4e75e70f65a27443a193537ff478306022c5df0e5c62f7",
+      "versionBefore": 794,
+      "mutationId": "admin-change-0b6590b1-bad2-43c4-ac03-affe57b0fb4b",
+      "itemId": "inventory-23d14bd5-9222-4935-bc41-e916744495b2",
+      "requestMs": 75,
+      "httpMs": 1599,
+      "serverMs": 1116.427,
+      "eventId": "event-80da3a7a-74f8-4263-8e04-9a265a940cbd",
+      "actorMs": 1941,
+      "observerMs": 9796,
+      "versionAfter": 795,
+      "sends": 1,
+      "result": "passed"
+    },
+    {
+      "phase": "creation-candidate",
+      "trial": "c1",
+      "run": "f07-create-1127a",
+      "name": "F07 Catalog f07-create-1127a c1",
+      "stageRef": "tkbdyzxwwbhkpztgjjxh",
+      "startedAt": "2026-11-27T12:08:39.374Z",
+      "entry": "/assets/index-B5WErXK8.js",
+      "sha256": "8728b9788c90613b4a8bd5dcdddf590759c04600bff8e114862e66671a4499fc",
+      "versionBefore": 795,
+      "itemId": "inventory-cd112840-5daa-4183-b506-773aa24fd5fe",
+      "mutationId": "op-d1b05348-80b8-4f40-a064-1b434ed2360d",
+      "auditId": "audit-e84dfbf2-8e7c-445c-a908-4cd271b68b48",
+      "requestMs": 85,
+      "httpMs": 533,
+      "eventId": "event-68ea8b87-9f59-4153-8f17-0c80e97e3c80",
+      "serverMs": 251.891,
+      "actorMs": 909,
+      "observerMs": 1950,
+      "sends": 1,
+      "versionAfter": 795,
+      "result": "passed"
+    },
+    {
+      "phase": "creation-candidate",
+      "trial": "c2",
+      "run": "f07-create-1127a",
+      "name": "F07 Catalog f07-create-1127a c2",
+      "stageRef": "tkbdyzxwwbhkpztgjjxh",
+      "startedAt": "2026-11-27T12:08:50.049Z",
+      "entry": "/assets/index-B5WErXK8.js",
+      "sha256": "8728b9788c90613b4a8bd5dcdddf590759c04600bff8e114862e66671a4499fc",
+      "versionBefore": 795,
+      "itemId": "inventory-2f8701b9-17b9-4090-a1c7-128eb89229f3",
+      "mutationId": "op-a52358f0-2c42-4766-8011-92112a773051",
+      "auditId": "audit-009eb6cc-0c5d-4436-ae5b-3934b56e874a",
+      "requestMs": 103,
+      "httpMs": 310,
+      "eventId": "event-16672f0a-fbe0-4859-b2bc-907093d4c362",
+      "serverMs": 46.145,
+      "actorMs": 931,
+      "observerMs": 1469,
+      "sends": 1,
+      "versionAfter": 795,
+      "result": "passed"
+    },
+    {
+      "phase": "creation-candidate",
+      "trial": "c3",
+      "run": "f07-create-1127a",
+      "name": "F07 Catalog f07-create-1127a c3",
+      "stageRef": "tkbdyzxwwbhkpztgjjxh",
+      "startedAt": "2026-11-27T12:08:57.446Z",
+      "entry": "/assets/index-B5WErXK8.js",
+      "sha256": "8728b9788c90613b4a8bd5dcdddf590759c04600bff8e114862e66671a4499fc",
+      "versionBefore": 795,
+      "itemId": "inventory-4a554b2f-1131-47bb-8b04-9794cd13028d",
+      "mutationId": "op-46b1d688-03b3-4c90-ad47-31373489a9fa",
+      "auditId": "audit-9298a823-d894-49b3-b379-d369ff8fcb5a",
+      "requestMs": 86,
+      "httpMs": 340,
+      "eventId": "event-eabcdb5b-ad1c-4bce-b9e0-d302ec0c413b",
+      "serverMs": 106.157,
+      "actorMs": 900,
+      "observerMs": 1416,
+      "sends": 1,
+      "versionAfter": 795,
+      "result": "passed"
+    },
+    {
+      "phase": "creation-recovery",
+      "trial": "r1",
+      "run": "f07-create-1127a",
+      "name": "F07 Catalog f07-create-1127a r1",
+      "stageRef": "tkbdyzxwwbhkpztgjjxh",
+      "startedAt": "2026-11-27T12:09:04.429Z",
+      "entry": "/assets/index-B5WErXK8.js",
+      "sha256": "8728b9788c90613b4a8bd5dcdddf590759c04600bff8e114862e66671a4499fc",
+      "createActorId": "61cc2f83-69d1-46ab-9d89-9df7f7b1e497",
+      "observerId": "17987c5a-0660-465c-96a5-9c7392b8c475",
+      "versionBefore": 795,
+      "itemId": "inventory-1e4df749-7d01-45a8-941a-7972f8af6f46",
+      "mutationId": "op-3fd36ea8-d4dd-4e3f-9f2e-28a5e1891c16",
+      "auditId": "audit-f55de7b3-bfd1-4b32-b526-8051fb2d6e7a",
+      "requestMs": 38,
+      "eventId": "event-dde3ef8e-5f54-455d-910d-ee83befcde99",
+      "serverMs": 106.852,
+      "rollbackSha256": "21e2a2a33b0d7297e3a649683df912f5e1b84d7d0d2fe13632cd442fc593473b",
+      "queueBeforeRetry": [
+        {
+          "id": "op-3fd36ea8-d4dd-4e3f-9f2e-28a5e1891c16",
+          "status": "failed"
+        }
+      ],
+      "identicalStoredReceipt": true,
+      "replayedEventId": "event-dde3ef8e-5f54-455d-910d-ee83befcde99",
+      "queueAfterRetry": [],
+      "replayConfirmedAndQueueEmpty": true,
+      "sends": 2,
+      "versionAfter": 795,
+      "result": "passed"
+    },
+    {
+      "phase": "creation-gap",
+      "trial": "g1",
+      "run": "f07-create-1127a",
+      "name": "F07 Catalog f07-create-1127a g1",
+      "stageRef": "tkbdyzxwwbhkpztgjjxh",
+      "startedAt": "2026-11-27T12:09:32.691Z",
+      "entry": "/assets/index-B5WErXK8.js",
+      "sha256": "8728b9788c90613b4a8bd5dcdddf590759c04600bff8e114862e66671a4499fc",
+      "createActorId": "61cc2f83-69d1-46ab-9d89-9df7f7b1e497",
+      "observerId": "17987c5a-0660-465c-96a5-9c7392b8c475",
+      "versionBeforeTabOpen": 795,
+      "tabSteps": [
+        "exact fixture open",
+        "selected fixture"
+      ],
+      "tabId": "customer-tab-1bf05786-a09f-4d53-9860-44d8f91cab97",
+      "versionAfterTabOpen": 795,
+      "suppressedCreationEvents": 1,
+      "initialCatalogCompleteAt": "2026-11-27T12:09:43.236Z",
+      "joinHeldAt": "2026-11-27T12:09:45.261Z",
+      "versionBefore": 795,
+      "itemId": "inventory-16740167-1901-4277-9b12-85e74691a6d1",
+      "mutationId": "op-c310708c-0e3a-4077-a8c2-4759e83e8dec",
+      "auditId": "audit-13b78732-5acc-405a-b9c3-2d813f1df63d",
+      "requestMs": 92,
+      "httpMs": 565,
+      "eventId": "event-7002be3d-82a6-4852-9a94-f57fdf99ef58",
+      "serverMs": 284.323,
+      "commitAcknowledgedAt": "2026-11-27T12:09:46.328Z",
+      "joinReleasedAt": "2026-11-27T12:09:46.328Z",
+      "subscribedAt": "2026-11-27T12:09:46.448Z",
+      "revisionScanFoundItem": true,
+      "actorMs": 915,
+      "recoveredViaScopedRead": true,
+      "observerMs": 1960,
+      "sends": 1,
+      "versionAfter": 795,
+      "error": "locator.click: Timeout 35000ms exceeded.",
+      "result": "failed"
+    },
+    {
+      "phase": "creation-gap",
+      "trial": "g2",
+      "run": "f07-create-1127a",
+      "name": "F07 Catalog f07-create-1127a g2",
+      "stageRef": "tkbdyzxwwbhkpztgjjxh",
+      "startedAt": "2026-11-27T12:10:37.910Z",
+      "entry": "/assets/index-B5WErXK8.js",
+      "sha256": "8728b9788c90613b4a8bd5dcdddf590759c04600bff8e114862e66671a4499fc",
+      "createActorId": "61cc2f83-69d1-46ab-9d89-9df7f7b1e497",
+      "observerId": "17987c5a-0660-465c-96a5-9c7392b8c475",
+      "versionBeforeTabOpen": 795,
+      "tabSteps": [
+        "exact fixture open",
+        "selected fixture",
+        "both terminals saw one reserved item on the exact synthetic tab"
+      ],
+      "tabId": "customer-tab-7378a948-cdf3-46f7-beaa-38645d9c3ac6",
+      "versionAfterTabOpen": 795,
+      "suppressedCreationEvents": 1,
+      "initialCatalogCompleteAt": "2026-11-27T12:10:48.405Z",
+      "joinHeldAt": "2026-11-27T12:10:49.976Z",
+      "versionBefore": 795,
+      "itemId": "inventory-cfc99962-2433-4212-86be-8530e8b50b72",
+      "mutationId": "op-e52be368-c3f7-482d-8d9a-1ea6a11fed8a",
+      "auditId": "audit-16955c3d-866b-4f48-ac4f-b820e3cd4c96",
+      "requestMs": 90,
+      "httpMs": 442,
+      "eventId": "event-f4adb91a-47d9-48a8-9a5d-6ce624b77bc5",
+      "serverMs": 172.845,
+      "commitAcknowledgedAt": "2026-11-27T12:10:50.779Z",
+      "joinReleasedAt": "2026-11-27T12:10:50.779Z",
+      "subscribedAt": "2026-11-27T12:10:50.910Z",
+      "revisionScanFoundItem": true,
+      "recoveredViaScopedRead": true,
+      "actorMs": 904,
+      "observerMs": 1424,
+      "sends": 1,
+      "versionAfter": 795,
+      "versionAfterTabAdd": 795,
+      "tabAddEvent": "event-5ed20739-3788-4b93-8f87-4acfa1bd9ce4",
+      "stockBefore": {
+        "physical": 2,
+        "movements": 0
+      },
+      "stockAfter": {
+        "physical": 2,
+        "movements": 0
+      },
+      "versionAfterTabReject": 795,
+      "tabRejectedWithoutBill": true,
+      "result": "passed"
+    },
+    {
+      "phase": "creation-cleanup",
+      "trial": "final",
+      "run": "f07-create-1127a",
+      "name": "F07 Catalog f07-create-1127a",
+      "stageRef": "tkbdyzxwwbhkpztgjjxh",
+      "startedAt": "2026-11-27T12:11:24.852Z",
+      "entry": "/assets/index-B5WErXK8.js",
+      "sha256": "8728b9788c90613b4a8bd5dcdddf590759c04600bff8e114862e66671a4499fc",
+      "closedFailedTabs": [
+        {
+          "tabId": "customer-tab-1bf05786-a09f-4d53-9860-44d8f91cab97",
+          "eventId": "event-61930baa-e8eb-47fc-a194-e38ab0b28057"
+        }
+      ],
+      "versionBefore": 795,
+      "items": [
+        {
+          "id": "inventory-f7dc4dfe-6f2b-49e5-8885-e761c3f8ab15",
+          "suffix": "b1",
+          "active": false,
+          "stock": 0,
+          "events": [
+            "event-ac0febf4-9faa-482e-b665-793e88e53c16",
+            "event-8ca75a54-ed43-4754-8a99-fab9b27a0fd0"
+          ]
+        },
+        {
+          "id": "inventory-1f8e3f73-2f2b-43e5-87de-29f0474c186d",
+          "suffix": "b2",
+          "active": false,
+          "stock": 0,
+          "events": [
+            "event-eda9aced-ed25-4f52-a132-dd3330ffbb8b",
+            "event-023b7fce-38d5-4764-93ba-f4bc8bdc1eb6"
+          ]
+        },
+        {
+          "id": "inventory-23d14bd5-9222-4935-bc41-e916744495b2",
+          "suffix": "b3",
+          "active": false,
+          "stock": 0,
+          "events": [
+            "event-7dca0c36-c8c7-4415-a8b8-ff34811600c3",
+            "event-d11563c4-907f-47db-9502-1b3f6a96196c"
+          ]
+        },
+        {
+          "id": "inventory-cd112840-5daa-4183-b506-773aa24fd5fe",
+          "suffix": "c1",
+          "active": false,
+          "stock": 0,
+          "events": [
+            "event-5c8b04fa-fd5b-422a-9064-731e12e98605",
+            "event-fcdfec5d-acd5-4941-a7ad-d7c167873945"
+          ]
+        },
+        {
+          "id": "inventory-2f8701b9-17b9-4090-a1c7-128eb89229f3",
+          "suffix": "c2",
+          "active": false,
+          "stock": 0,
+          "events": [
+            "event-2c72b4f0-97bc-4fd1-9c5f-2c634abdae33",
+            "event-f0fdbf5e-9308-45d1-8b50-a0026dc9be78"
+          ]
+        },
+        {
+          "id": "inventory-4a554b2f-1131-47bb-8b04-9794cd13028d",
+          "suffix": "c3",
+          "active": false,
+          "stock": 0,
+          "events": [
+            "event-76cf1299-8f8f-4d25-8522-878be3a986bb",
+            "event-f71d4208-af94-4787-8ab1-103f3ce67372"
+          ]
+        },
+        {
+          "id": "inventory-16740167-1901-4277-9b12-85e74691a6d1",
+          "suffix": "g1",
+          "active": false,
+          "stock": 0,
+          "events": [
+            "event-4ee8798a-c091-4e43-8ee4-c7ca8520f42a",
+            "event-819c6d45-e9df-4e23-ac9a-a56f42f1b5c2"
+          ]
+        },
+        {
+          "id": "inventory-cfc99962-2433-4212-86be-8530e8b50b72",
+          "suffix": "g2",
+          "active": false,
+          "stock": 0,
+          "events": [
+            "event-f2f74e2f-c2fb-461f-8eea-7f2d3ada3a8a",
+            "event-7f778dec-7f2a-4778-9602-654f50c0cac1"
+          ]
+        },
+        {
+          "id": "inventory-1e4df749-7d01-45a8-941a-7972f8af6f46",
+          "suffix": "r1",
+          "active": false,
+          "stock": 0,
+          "events": [
+            "event-61c65059-08b8-467f-b4e1-cb7b81bdcf7b",
+            "event-93b744b8-1b81-4644-9660-37f18172e2e7"
+          ]
+        }
+      ],
+      "versionAfter": 795,
+      "result": "passed"
+    }
+  ]
+}

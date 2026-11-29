@@ -10,7 +10,12 @@ import {
   getRevenueCountedPayments,
   getCustomerTabCheckoutLines,
   getDirectlyLinkedHoppedSessions,
+  findExactCustomerProfileMatch,
+  getCustomerTabContinuationCandidates,
   getMostRecentHoppedSession,
+  hasHoppedSessionContinuationTerminalEvidence,
+  isHoppedSessionContinuationRecoverable,
+  shouldClearHoppedSessionContinuation,
   getUnbilledHoppedSessionsForCustomer,
   formatBillNumber,
   getReportRange,
@@ -20,13 +25,16 @@ import {
   getPendingReceivableGroups,
   getInventoryReportRange,
   buildInventoryReportModel,
+  filterInventoryReportModel,
   getCombosForStation,
   getConsumablesCombos,
+  normalizeAppDataCustomers,
+  resolveCustomerProfile,
   resolveComboFixedSelections,
   resolveComboChoiceSelections,
   getSessionCheckoutLines
 } from "./utils";
-import type { AppData, Bill, ComboPackage, CustomerTab, CustomerTabItem, DraftBillLine, Expense, ExpenseTemplate, ExpenseTemplateOverride, InventoryItem, Payment, PricingRule, SellableInventoryOption, Session, StockMovement } from "./types";
+import type { AppData, Bill, ComboPackage, Customer, CustomerTab, CustomerTabItem, DraftBillLine, Expense, ExpenseTemplate, ExpenseTemplateOverride, InventoryItem, Payment, PricingRule, SellableInventoryOption, Session, StockMovement } from "./types";
 
 // ─── toLocalDateKey ─────────────────────────────────────────────────────────
 
@@ -74,6 +82,190 @@ describe("resolveCustomerTabWorkspaceSelection", () => {
   it("does not silently pick the first tab when multiple tabs are open", () => {
     const tabs = [tab("tab-a", "A"), tab("tab-b", "B")];
     expect(resolveCustomerTabWorkspaceSelection(tabs, null)).toBeNull();
+  });
+});
+
+describe("findExactCustomerProfileMatch", () => {
+  const customer = (id: string, name: string, phone?: string): Customer => ({
+    id,
+    name,
+    phone,
+    createdAt: "2026-06-01T07:00:00.000Z",
+    lastVisitAt: "2026-06-01T07:00:00.000Z"
+  });
+
+  it("matches by exact normalized phone before name", () => {
+    const customers = [
+      customer("customer-name", "Vipin Kumar", "9999"),
+      customer("customer-phone", "Different Name", "8800")
+    ];
+
+    expect(findExactCustomerProfileMatch(customers, "Vipin Kumar", "8800")?.id).toBe("customer-phone");
+  });
+
+  it("matches a unique exact normalized name when phone is blank", () => {
+    const customers = [
+      customer("customer-one", "Vipin   Kumar", "8800"),
+      customer("customer-two", "Vipin Singh", "9900")
+    ];
+
+    expect(findExactCustomerProfileMatch(customers, " vipin kumar ")?.id).toBe("customer-one");
+  });
+
+  it("does not auto-resolve duplicate exact names without a phone", () => {
+    const customers = [
+      customer("customer-one", "Yash"),
+      customer("customer-two", "yash", "9900")
+    ];
+
+    expect(findExactCustomerProfileMatch(customers, "YASH")).toBeUndefined();
+  });
+});
+
+describe("normalizeAppDataCustomers", () => {
+  it("preserves a referenced customer id when its profile row is absent", () => {
+    const source = {
+      customers: [],
+      sessions: [],
+      customerTabs: [{
+        id: "tab-1",
+        customerId: "customer-canonical",
+        customerName: "QA Customer",
+        status: "open",
+        createdAt: "2026-08-20T01:57:00.000Z",
+        items: []
+      }],
+      bills: [{
+        id: "bill-1",
+        billNumber: "BILL-20260820-001",
+        status: "issued",
+        createdAt: "2026-08-20T01:58:00.000Z",
+        issuedAt: "2026-08-20T01:58:00.000Z",
+        issuedByUserId: "user-1",
+        customerId: "customer-canonical",
+        customerName: "QA Customer",
+        paymentMode: "cash",
+        amountPaid: 10,
+        amountDue: 0,
+        subtotal: 10,
+        totalDiscountAmount: 0,
+        billDiscountAmount: 0,
+        roundOffEnabled: false,
+        roundOffAmount: 0,
+        total: 10,
+        lineDiscounts: [],
+        lines: [],
+        receiptType: "digital"
+      }]
+    } as unknown as AppData;
+
+    const normalized = normalizeAppDataCustomers(source);
+
+    expect(normalized.customers).toEqual([
+      expect.objectContaining({ id: "customer-canonical", name: "QA Customer" })
+    ]);
+    expect(normalized.customerTabs[0].customerId).toBe("customer-canonical");
+    expect(normalized.bills[0].customerId).toBe("customer-canonical");
+  });
+
+  it("does not deduplicate a referenced canonical id into a matching profile", () => {
+    const source = {
+      customers: [
+        {
+          id: "customer-duplicate",
+          name: "QA Customer",
+          createdAt: "2026-08-19T01:00:00.000Z",
+          lastVisitAt: "2026-08-19T01:00:00.000Z"
+        },
+        {
+          id: "customer-canonical",
+          name: "QA Customer",
+          createdAt: "2026-08-20T01:57:00.000Z",
+          lastVisitAt: "2026-08-20T01:57:00.000Z"
+        }
+      ],
+      sessions: [],
+      customerTabs: [{
+        id: "tab-1",
+        customerId: "customer-canonical",
+        customerName: "QA Customer",
+        status: "open",
+        createdAt: "2026-08-20T01:57:00.000Z",
+        items: []
+      }],
+      bills: []
+    } as unknown as AppData;
+
+    const normalized = normalizeAppDataCustomers(source);
+
+    expect(normalized.customerTabs[0].customerId).toBe("customer-canonical");
+    expect(normalized.customers.map((customer) => customer.id)).toEqual(
+      expect.arrayContaining(["customer-duplicate", "customer-canonical"])
+    );
+  });
+});
+
+describe("resolveCustomerProfile", () => {
+  it("honors a source entity customer id before matching duplicate identity fields", () => {
+    const appData = {
+      customers: [{
+        id: "customer-duplicate",
+        name: "QA Customer",
+        createdAt: "2026-08-19T01:00:00.000Z",
+        lastVisitAt: "2026-08-19T01:00:00.000Z"
+      }]
+    } as unknown as AppData;
+
+    const resolved = resolveCustomerProfile(
+      appData,
+      "QA Customer",
+      undefined,
+      "2026-08-20T01:57:00.000Z",
+      "customer-canonical"
+    );
+
+    expect(resolved).toBe("customer-canonical");
+    expect(appData.customers.map((customer) => customer.id)).toEqual([
+      "customer-canonical",
+      "customer-duplicate"
+    ]);
+  });
+});
+
+describe("getCustomerTabContinuationCandidates", () => {
+  const tab = (overrides: Partial<CustomerTab>): CustomerTab => ({
+    id: "tab-1",
+    customerName: "Walk In",
+    status: "open",
+    createdAt: "2026-06-21T10:00:00.000Z",
+    items: [],
+    ...overrides
+  });
+
+  it("matches open tabs by customer id, normalized phone, and exact normalized name", () => {
+    const tabs = [
+      tab({ id: "by-id", customerId: "customer-1", customerName: "Different" }),
+      tab({ id: "by-phone", customerName: "Another", customerPhone: "98765 43210" }),
+      tab({ id: "by-name", customerName: "  Yash   Kumar " }),
+      tab({ id: "closed", customerId: "customer-1", status: "closed" })
+    ];
+
+    expect(getCustomerTabContinuationCandidates(tabs, {
+      customerId: "customer-1",
+      customerName: "Yash Kumar",
+      customerPhone: "9876543210"
+    }).map((entry) => entry.id)).toEqual(["by-id", "by-phone", "by-name"]);
+  });
+
+  it("returns multiple exact-name matches so the UI can ask staff to choose", () => {
+    const tabs = [
+      tab({ id: "tab-a", customerName: "Same Customer" }),
+      tab({ id: "tab-b", customerName: " same   customer " })
+    ];
+
+    expect(getCustomerTabContinuationCandidates(tabs, {
+      customerName: "Same Customer"
+    }).map((entry) => entry.id)).toEqual(["tab-a", "tab-b"]);
   });
 });
 
@@ -672,6 +864,22 @@ describe("session combo helpers", () => {
     ]);
   });
 
+  it("bills each application of an edited combo at its captured price and quantity", () => {
+    const applications = [
+      { id: "first", price: 25, name: "Tea", quantity: 1 },
+      { id: "second", price: 35, name: "Coffee", quantity: 2 }
+    ].map(({ id, price, name, quantity }) => ({
+      id, comboId: "snack-combo", comboName: "Snack Combo", price,
+      includedMinutes: 0, appliedAt: "2026-11-29T07:00:00Z", choices: [],
+      fixedItems: [{ inventoryItemId: name.toLowerCase(), name, sourceName: name, quantity, unitPrice: 10, stockUnitsPerSale: 1 }]
+    }));
+    const lines = getCustomerTabCheckoutLines([], applications);
+    expect(lines.map(line => [line.description, line.quantity, line.unitPrice])).toEqual([
+      ["Snack Combo", 1, 25], ["Tea (included in Snack Combo)", 1, 0],
+      ["Snack Combo", 1, 35], ["Coffee (included in Snack Combo)", 2, 0]
+    ]);
+  });
+
   it("does not duplicate customer tab combo included items as normal bill lines", () => {
     const lines = getCustomerTabCheckoutLines(
       [{
@@ -707,6 +915,44 @@ describe("session combo helpers", () => {
       "Snack Combo",
       "Maggi (included in Snack Combo)",
       "Extra Coke"
+    ]);
+  });
+
+  it("includes a standalone paid item when the same item is also included in a customer tab combo", () => {
+    const lines = getCustomerTabCheckoutLines(
+      [{
+        id: "line-included",
+        inventoryItemId: "maggi-item",
+        name: "Maggi",
+        quantity: 2,
+        unitPrice: 0,
+        addedAt: "2026-06-08T10:00:00.000Z",
+        comboApplicationId: "combo-app-1",
+        comboId: "snack-combo"
+      }, {
+        id: "line-extra",
+        inventoryItemId: "maggi-item",
+        name: "Maggi",
+        quantity: 1,
+        unitPrice: 100,
+        addedAt: "2026-06-08T10:05:00.000Z"
+      }],
+      [{
+        id: "combo-app-1",
+        comboId: "snack-combo",
+        comboName: "Snack Combo",
+        price: 249,
+        includedMinutes: 0,
+        appliedAt: "2026-06-08T10:00:00.000Z",
+        fixedItems: [{ inventoryItemId: "maggi-item", name: "Maggi", sourceName: "Maggi", quantity: 2, unitPrice: 100, stockUnitsPerSale: 1 }],
+        choices: []
+      }]
+    );
+
+    expect(lines.map((line) => [line.type, line.description, line.quantity, line.unitPrice])).toEqual([
+      ["combo_package", "Snack Combo", 1, 249],
+      ["inventory_item", "Maggi (included in Snack Combo)", 2, 0],
+      ["inventory_item", "Maggi", 1, 100]
     ]);
   });
 });
@@ -848,6 +1094,54 @@ describe("buildInventoryReportModel", () => {
 
     expect(model.rows).toHaveLength(1);
     expect(model.rows[0]).toMatchObject({ itemName: "Old Chips", active: false, deducted: 5 });
+  });
+
+  it("filters inventory report totals, rows, and details together", () => {
+    const momo = inventoryItem({ id: "item-momo", name: "Momo", category: "Food" });
+    const coke = inventoryItem({ id: "item-coke", name: "Coke", category: "Drinks" });
+    const model = buildInventoryReportModel(
+      [momo, coke],
+      [
+        movement({ id: "momo-sale", itemId: momo.id, type: "sale", quantity: -8, relatedBillId: "bill-1", reason: "BILL-001 Momo plate" }),
+        movement({ id: "coke-sale", itemId: coke.id, type: "sale", quantity: -2, relatedBillId: "bill-2", reason: "BILL-002 Coke" })
+      ],
+      [],
+      [],
+      [
+        { id: "bill-1", billNumber: "BILL-001" } as Bill,
+        { id: "bill-2", billNumber: "BILL-002" } as Bill
+      ],
+      "2026-06-08",
+      "2026-06-08"
+    );
+
+    const filtered = filterInventoryReportModel(model, "BILL-001");
+
+    expect(filtered.rows).toHaveLength(1);
+    expect(filtered.rows[0]).toMatchObject({ itemId: momo.id, deducted: 8, movementCount: 1 });
+    expect(filtered.summary.deducted).toBe(8);
+    expect(filtered.summary.touchedItems).toBe(1);
+    expect(filtered.details.map((detail) => detail.id)).toEqual(["momo-sale"]);
+  });
+
+  it("keeps reserved-only rows when the search matches item text", () => {
+    const item = inventoryItem({ name: "Momo" });
+    const model = buildInventoryReportModel(
+      [item],
+      [],
+      [openSession(item.id, 1)],
+      [],
+      [],
+      "2026-06-08",
+      "2026-06-08"
+    );
+
+    const filtered = filterInventoryReportModel(model, "momo");
+
+    expect(filtered.rows).toHaveLength(1);
+    expect(filtered.summary.reserved).toBe(8);
+    expect(filtered.summary.touchedItems).toBe(0);
+    expect(filtered.details).toHaveLength(0);
   });
 });
 
@@ -1087,6 +1381,187 @@ function makeHoppedSession(id: string, customerName: string, customerPhone: stri
     closedBillId
   } as unknown as Session;
 }
+
+describe("isHoppedSessionContinuationRecoverable", () => {
+  it("keeps only an unbilled, unconsumed hopped source recoverable", () => {
+    const source = makeHoppedSession("hop-source", "Alice", "9876543210");
+
+    expect(isHoppedSessionContinuationRecoverable([source], [], source.id)).toBe(true);
+    expect(isHoppedSessionContinuationRecoverable(
+      [{ ...source, closedBillId: "bill-1", closeDisposition: "billed" }],
+      [],
+      source.id
+    )).toBe(false);
+    expect(isHoppedSessionContinuationRecoverable(
+      [source, { ...makeHoppedSession("next", "Alice", "9876543210"), continuedFromSessionIds: [source.id] }],
+      [],
+      source.id
+    )).toBe(false);
+    expect(isHoppedSessionContinuationRecoverable(
+      [source, {
+        ...makeHoppedSession("rejected-next", "Alice", "9876543210"),
+        status: "closed",
+        closeDisposition: "rejected",
+        continuedFromSessionIds: [source.id]
+      }],
+      [],
+      source.id
+    )).toBe(true);
+    expect(isHoppedSessionContinuationRecoverable(
+      [source, {
+        ...makeHoppedSession("rejected-billed-next", "Alice", "9876543210"),
+        status: "closed",
+        closeDisposition: "rejected",
+        closedBillId: "bill-1",
+        continuedFromSessionIds: [source.id]
+      }],
+      [],
+      source.id
+    )).toBe(false);
+    expect(isHoppedSessionContinuationRecoverable(
+      [source, {
+        ...makeHoppedSession("closed-legacy-next", "Alice", "9876543210"),
+        status: "closed",
+        closeDisposition: undefined,
+        continuedFromSessionIds: [source.id]
+      }],
+      [],
+      source.id
+    )).toBe(false);
+    expect(isHoppedSessionContinuationRecoverable(
+      [source],
+      [{ id: "tab-1", customerName: "Alice", status: "open", createdAt: source.endedAt!, items: [], continuedFromSessionIds: [source.id] }],
+      source.id
+    )).toBe(false);
+    expect(isHoppedSessionContinuationRecoverable(
+      [source],
+      [{
+        id: "rejected-tab",
+        customerName: "Alice",
+        status: "closed",
+        closeDisposition: "rejected",
+        createdAt: source.endedAt!,
+        items: [],
+        continuedFromSessionIds: [source.id]
+      }],
+      source.id
+    )).toBe(true);
+    expect(isHoppedSessionContinuationRecoverable(
+      [source],
+      [{
+        id: "rejected-billed-tab",
+        customerName: "Alice",
+        status: "closed",
+        closeDisposition: "rejected",
+        closedBillId: "bill-1",
+        createdAt: source.endedAt!,
+        items: [],
+        continuedFromSessionIds: [source.id]
+      }],
+      source.id
+    )).toBe(false);
+    expect(isHoppedSessionContinuationRecoverable([], [], source.id)).toBe(false);
+  });
+});
+
+describe("shouldClearHoppedSessionContinuation", () => {
+  it("does not let stale reconciliation for an earlier hop clear a newer continuation", () => {
+    expect(shouldClearHoppedSessionContinuation("hop-2", "hop-1")).toBe(false);
+    expect(shouldClearHoppedSessionContinuation("hop-2", "hop-2")).toBe(true);
+    expect(shouldClearHoppedSessionContinuation(null, "hop-1")).toBe(false);
+    expect(shouldClearHoppedSessionContinuation("hop-2", null)).toBe(false);
+  });
+
+  it("treats source absence as unknown until positive terminal evidence exists", () => {
+    expect(shouldClearHoppedSessionContinuation("hop-1", "hop-1", false)).toBe(false);
+    expect(shouldClearHoppedSessionContinuation("hop-1", "hop-1", true)).toBe(true);
+  });
+});
+
+describe("hasHoppedSessionContinuationTerminalEvidence", () => {
+  const source = makeHoppedSession("hop-1", "Alice", "9876543210");
+
+  it("keeps an absent source unknown until normalized data positively resolves it", () => {
+    expect(hasHoppedSessionContinuationTerminalEvidence([], [], source.id)).toBe(false);
+  });
+
+  it("keeps transient active and paused rows unknown before the hopped row is hydrated", () => {
+    expect(hasHoppedSessionContinuationTerminalEvidence(
+      [{ ...source, status: "active", closeDisposition: "billed", closedBillId: "stale-bill" }],
+      [],
+      source.id
+    )).toBe(false);
+    expect(hasHoppedSessionContinuationTerminalEvidence(
+      [{ ...source, status: "paused", closeDisposition: "rejected", closedBillId: "stale-bill" }],
+      [],
+      source.id
+    )).toBe(false);
+    expect(hasHoppedSessionContinuationTerminalEvidence([source], [], source.id)).toBe(false);
+  });
+
+  it("keeps a fresh-login recoverable hop available", () => {
+    expect(hasHoppedSessionContinuationTerminalEvidence([source], [], source.id)).toBe(false);
+  });
+
+  it("recognizes billed, rejected, and closed-bill source states as terminal", () => {
+    expect(hasHoppedSessionContinuationTerminalEvidence(
+      [{ ...source, closeDisposition: "billed", closedBillId: undefined }],
+      [],
+      source.id
+    )).toBe(true);
+    expect(hasHoppedSessionContinuationTerminalEvidence(
+      [{ ...source, closeDisposition: "rejected", closedBillId: undefined }],
+      [],
+      source.id
+    )).toBe(true);
+    expect(hasHoppedSessionContinuationTerminalEvidence(
+      [{ ...source, closeDisposition: "hopped", closedBillId: "bill-1" }],
+      [],
+      source.id
+    )).toBe(true);
+    expect(hasHoppedSessionContinuationTerminalEvidence(
+      [{ ...source, closeDisposition: undefined, closedBillId: undefined }],
+      [],
+      source.id
+    )).toBe(false);
+  });
+
+  it("recognizes session and tab continuation links as positively consumed", () => {
+    expect(hasHoppedSessionContinuationTerminalEvidence(
+      [source, { ...makeHoppedSession("next", "Alice", "9876543210"), continuedFromSessionIds: [source.id] }],
+      [],
+      source.id
+    )).toBe(true);
+    expect(hasHoppedSessionContinuationTerminalEvidence(
+      [],
+      [{ id: "tab-1", continuedFromSessionIds: [source.id] } as CustomerTab],
+      source.id
+    )).toBe(true);
+  });
+
+  it("does not treat rejected continuation consumers as terminal", () => {
+    expect(hasHoppedSessionContinuationTerminalEvidence(
+      [source, {
+        ...makeHoppedSession("rejected-next", "Alice", "9876543210"),
+        status: "closed",
+        closeDisposition: "rejected",
+        continuedFromSessionIds: [source.id]
+      }],
+      [],
+      source.id
+    )).toBe(false);
+    expect(hasHoppedSessionContinuationTerminalEvidence(
+      [source],
+      [{
+        id: "rejected-tab",
+        status: "closed",
+        closeDisposition: "rejected",
+        continuedFromSessionIds: [source.id]
+      } as CustomerTab],
+      source.id
+    )).toBe(false);
+  });
+});
 
 describe("getUnbilledHoppedSessionsForCustomer", () => {
   it("returns sessions matched by phone number", () => {

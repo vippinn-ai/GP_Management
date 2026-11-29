@@ -1,0 +1,402 @@
+[
+  {
+    "fixture": "F07 Issue base-b1",
+    "phase": "baseline",
+    "observedAt": "2026-11-27T09:09:13.963Z",
+    "assetSha256": "950298d4baa7b5a01465f2c1dedcf7a94b05228195dbeef6b92a146e379df336",
+    "issuerRole": "manager",
+    "observerRole": "receptionist",
+    "bill": "BILL-20261127-019",
+    "timingsMs": {
+      "clickToRequest": 40,
+      "rpcHeaders": 448,
+      "receipt": 895,
+      "pdfDownload": 1537,
+      "originRelease": 1542,
+      "checkoutHidden": 1542,
+      "observerRelease": 2302,
+      "server": 246.293
+    },
+    "telemetry": [
+      {
+        "stage": "checkout_total",
+        "durationMs": 855
+      },
+      {
+        "stage": "financial_rpc",
+        "durationMs": 795,
+        "serverDurationMs": 246.293,
+        "payloadBytes": 4050
+      }
+    ],
+    "requests": {
+      "issuer": {
+        "POST commit_checkout_bill_v2": 1,
+        "GET bills": 2,
+        "GET bill_lines": 2,
+        "GET bill_discounts": 2,
+        "GET bill_line_discounts": 2,
+        "GET payments": 2,
+        "GET sessions": 2,
+        "GET audit_logs": 1,
+        "GET session_pause_logs": 2,
+        "GET session_items": 2,
+        "GET session_combo_applications": 2,
+        "POST list_activity_events": 1,
+        "GET organizations": 1,
+        "GET inventory_items": 1,
+        "GET sale_variants": 1
+      },
+      "observer": {
+        "GET organizations": 1,
+        "GET inventory_items": 1,
+        "GET sale_variants": 1,
+        "GET sessions": 1,
+        "GET session_pause_logs": 1,
+        "GET session_items": 1,
+        "GET session_combo_applications": 1,
+        "GET bills": 1,
+        "GET bill_lines": 1,
+        "GET bill_discounts": 1,
+        "GET bill_line_discounts": 1,
+        "GET payments": 1,
+        "GET audit_logs": 1,
+        "POST list_activity_events": 1
+      }
+    },
+    "readback": {
+      "sessions": [
+        {
+          "id": "session-10cbadd5-74a6-4b25-a810-21011bbb6aef",
+          "status": "closed",
+          "closed_bill_id": "bill-cc6081e2-31da-40b3-bb8f-e2faf40b7aeb"
+        }
+      ],
+      "bills": [
+        {
+          "id": "bill-cc6081e2-31da-40b3-bb8f-e2faf40b7aeb",
+          "bill_number": "BILL-20261127-019",
+          "status": "issued",
+          "total": 0,
+          "amount_paid": 0
+        }
+      ],
+      "payments": [],
+      "events": [
+        {
+          "id": "event-48791e0d-d8f8-4287-a4d2-996eeeae9761",
+          "event_type": "financial_checkout_committed_v2"
+        }
+      ]
+    },
+    "snapshotBefore": {
+      "version": 767,
+      "hash": "173911a1446cfe2065c16b9f1bf58d0bcccf8730a958d3868b529081f8f6d808"
+    },
+    "snapshotAfter": {
+      "version": 767,
+      "hash": "173911a1446cfe2065c16b9f1bf58d0bcccf8730a958d3868b529081f8f6d808"
+    }
+  },
+  {
+    "fixture": "F07 Issue base-paid-b2",
+    "phase": "baseline",
+    "observedAt": "2026-11-27T09:11:38.549Z",
+    "assetSha256": "950298d4baa7b5a01465f2c1dedcf7a94b05228195dbeef6b92a146e379df336",
+    "issuerRole": "admin",
+    "observerRole": "receptionist",
+    "bill": "BILL-20261127-020",
+    "timingsMs": {
+      "clickToRequest": 54,
+      "rpcHeaders": 2890,
+      "receipt": 3744,
+      "originRelease": 3884,
+      "checkoutHidden": 3884,
+      "pdfDownload": 4300,
+      "observerRelease": 5814,
+      "server": 2077.574
+    },
+    "telemetry": [
+      {
+        "stage": "checkout_total",
+        "durationMs": 3691
+      },
+      {
+        "stage": "financial_rpc",
+        "durationMs": 3653,
+        "serverDurationMs": 2077.574,
+        "payloadBytes": 4447
+      }
+    ],
+    "requests": {
+      "issuer": {
+        "POST commit_checkout_bill_v2": 1,
+        "POST list_activity_events": 3,
+        "GET payments": 4,
+        "GET sessions": 2,
+        "GET customers": 2,
+        "GET audit_logs": 2,
+        "GET bills": 2,
+        "GET bill_lines": 2,
+        "GET bill_discounts": 2,
+        "GET bill_line_discounts": 2,
+        "GET session_pause_logs": 2,
+        "GET session_items": 2,
+        "GET session_combo_applications": 2,
+        "GET organizations": 1,
+        "GET inventory_items": 1,
+        "GET sale_variants": 1
+      },
+      "observer": {
+        "POST list_activity_events": 2,
+        "GET organizations": 1,
+        "GET inventory_items": 1,
+        "GET sale_variants": 1,
+        "GET sessions": 1,
+        "GET session_pause_logs": 1,
+        "GET session_items": 1,
+        "GET session_combo_applications": 1,
+        "GET payments": 2,
+        "GET bills": 1,
+        "GET bill_lines": 1,
+        "GET bill_discounts": 1,
+        "GET bill_line_discounts": 1,
+        "GET customers": 1,
+        "GET audit_logs": 1
+      }
+    },
+    "readback": {
+      "sessions": [
+        {
+          "id": "session-d2c081e7-210f-49b0-9373-7a22e468dc21",
+          "status": "closed",
+          "closed_bill_id": "bill-7b87ddeb-dd9a-4724-b3bb-b43f6bf1f647"
+        }
+      ],
+      "bills": [
+        {
+          "id": "bill-7b87ddeb-dd9a-4724-b3bb-b43f6bf1f647",
+          "bill_number": "BILL-20261127-020",
+          "status": "issued",
+          "total": 36,
+          "amount_paid": 36
+        }
+      ],
+      "payments": [
+        {
+          "id": "payment-9dfbf846-ca24-4fd1-a4a7-7b7fc298abc3",
+          "amount": 36,
+          "mode": "upi"
+        }
+      ],
+      "events": [
+        {
+          "id": "event-4e236677-e150-43b6-8201-e6deb686ba88",
+          "event_type": "financial_checkout_committed_v2"
+        }
+      ]
+    },
+    "snapshotBefore": {
+      "version": 767,
+      "hash": "173911a1446cfe2065c16b9f1bf58d0bcccf8730a958d3868b529081f8f6d808"
+    },
+    "snapshotAfter": {
+      "version": 767,
+      "hash": "173911a1446cfe2065c16b9f1bf58d0bcccf8730a958d3868b529081f8f6d808"
+    }
+  },
+  {
+    "fixture": "F07 Issue cand-c1",
+    "phase": "candidate",
+    "observedAt": "2026-11-27T09:13:08.552Z",
+    "assetSha256": "c175638f65ec016759bf4fcf9448894aedae9b8df21169224f8d72d76578f8ce",
+    "issuerRole": "manager",
+    "observerRole": "receptionist",
+    "bill": "BILL-20261127-021",
+    "timingsMs": {
+      "clickToRequest": 41,
+      "rpcHeaders": 503,
+      "receipt": 907,
+      "pdfDownload": 1587,
+      "originRelease": 1591,
+      "checkoutHidden": 1591,
+      "observerRelease": 1794,
+      "server": 291.057
+    },
+    "telemetry": [
+      {
+        "stage": "checkout_total",
+        "durationMs": 865
+      },
+      {
+        "stage": "financial_rpc",
+        "durationMs": 807,
+        "serverDurationMs": 291.057,
+        "payloadBytes": 4040
+      }
+    ],
+    "requests": {
+      "issuer": {
+        "POST commit_checkout_bill_v2": 1,
+        "GET bills": 2,
+        "GET bill_lines": 2,
+        "GET bill_discounts": 2,
+        "GET bill_line_discounts": 2,
+        "GET payments": 2,
+        "GET sessions": 2,
+        "GET audit_logs": 2,
+        "GET session_pause_logs": 2,
+        "GET session_items": 2,
+        "GET session_combo_applications": 2,
+        "POST list_activity_events": 2
+      },
+      "observer": {
+        "GET sessions": 1,
+        "GET session_pause_logs": 1,
+        "GET session_items": 1,
+        "GET session_combo_applications": 1,
+        "GET bills": 1,
+        "GET bill_lines": 1,
+        "GET bill_discounts": 1,
+        "GET bill_line_discounts": 1,
+        "GET payments": 1,
+        "GET audit_logs": 1,
+        "POST list_activity_events": 1
+      }
+    },
+    "readback": {
+      "sessions": [
+        {
+          "id": "session-45ebd754-e2f2-4bcb-97a9-6e3b04b6e757",
+          "status": "closed",
+          "closed_bill_id": "bill-bc7f01e4-2f01-4cd9-a03d-2b430cfc2152"
+        }
+      ],
+      "bills": [
+        {
+          "id": "bill-bc7f01e4-2f01-4cd9-a03d-2b430cfc2152",
+          "bill_number": "BILL-20261127-021",
+          "status": "issued",
+          "total": 0,
+          "amount_paid": 0
+        }
+      ],
+      "payments": [],
+      "events": [
+        {
+          "id": "event-213df1d9-1462-4c3c-a8dc-fa9ec2683d85",
+          "event_type": "financial_checkout_committed_v2"
+        }
+      ]
+    },
+    "snapshotBefore": {
+      "version": 767,
+      "hash": "173911a1446cfe2065c16b9f1bf58d0bcccf8730a958d3868b529081f8f6d808"
+    },
+    "snapshotAfter": {
+      "version": 767,
+      "hash": "173911a1446cfe2065c16b9f1bf58d0bcccf8730a958d3868b529081f8f6d808"
+    }
+  },
+  {
+    "fixture": "F07 Issue cand-paid-c2",
+    "phase": "candidate",
+    "observedAt": "2026-11-27T09:13:33.951Z",
+    "assetSha256": "c175638f65ec016759bf4fcf9448894aedae9b8df21169224f8d72d76578f8ce",
+    "issuerRole": "admin",
+    "observerRole": "receptionist",
+    "bill": "BILL-20261127-022",
+    "timingsMs": {
+      "clickToRequest": 50,
+      "rpcHeaders": 405,
+      "receipt": 814,
+      "pdfDownload": 1453,
+      "originRelease": 1458,
+      "checkoutHidden": 1458,
+      "observerRelease": 2468,
+      "server": 193.705
+    },
+    "telemetry": [
+      {
+        "stage": "checkout_total",
+        "durationMs": 765
+      },
+      {
+        "stage": "financial_rpc",
+        "durationMs": 708,
+        "serverDurationMs": 193.705,
+        "payloadBytes": 4501
+      }
+    ],
+    "requests": {
+      "issuer": {
+        "POST commit_checkout_bill_v2": 1,
+        "GET payments": 4,
+        "GET sessions": 2,
+        "GET customers": 2,
+        "GET audit_logs": 2,
+        "GET bills": 2,
+        "GET bill_lines": 2,
+        "GET bill_discounts": 2,
+        "GET bill_line_discounts": 2,
+        "GET session_pause_logs": 2,
+        "GET session_items": 2,
+        "GET session_combo_applications": 2,
+        "POST list_activity_events": 2
+      },
+      "observer": {
+        "POST list_activity_events": 2,
+        "GET sessions": 1,
+        "GET session_pause_logs": 1,
+        "GET session_items": 1,
+        "GET session_combo_applications": 1,
+        "GET payments": 2,
+        "GET bills": 1,
+        "GET bill_lines": 1,
+        "GET bill_discounts": 1,
+        "GET bill_line_discounts": 1,
+        "GET customers": 1,
+        "GET audit_logs": 1
+      }
+    },
+    "readback": {
+      "sessions": [
+        {
+          "id": "session-30758100-4b2a-4883-8ff2-d066f532d268",
+          "status": "closed",
+          "closed_bill_id": "bill-142296b8-b701-4c41-8ee2-00eaaff5c41f"
+        }
+      ],
+      "bills": [
+        {
+          "id": "bill-142296b8-b701-4c41-8ee2-00eaaff5c41f",
+          "bill_number": "BILL-20261127-022",
+          "status": "issued",
+          "total": 36,
+          "amount_paid": 36
+        }
+      ],
+      "payments": [
+        {
+          "id": "payment-390423fa-fb32-448a-b0c8-2ffab86b9611",
+          "amount": 36,
+          "mode": "upi"
+        }
+      ],
+      "events": [
+        {
+          "id": "event-15019109-0750-4fdd-a0db-84c4fe316984",
+          "event_type": "financial_checkout_committed_v2"
+        }
+      ]
+    },
+    "snapshotBefore": {
+      "version": 767,
+      "hash": "173911a1446cfe2065c16b9f1bf58d0bcccf8730a958d3868b529081f8f6d808"
+    },
+    "snapshotAfter": {
+      "version": 767,
+      "hash": "173911a1446cfe2065c16b9f1bf58d0bcccf8730a958d3868b529081f8f6d808"
+    }
+  }
+]

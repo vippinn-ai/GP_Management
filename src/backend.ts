@@ -38,17 +38,36 @@ interface RemoteAppStateRow {
   version?: number | null;
 }
 
+interface RemoteAppStateMetadataRow {
+  id: string;
+  version?: number | null;
+  updated_at?: string | null;
+}
+
 export interface RemoteProfile {
   id: string;
   name: string;
   username: string;
   role: Role;
   active: boolean;
+  tabPermissions?: import("./types").TabId[] | null;
 }
 
+export type RemoteAppDataSnapshotSource = "app_state" | "normalized_bootstrap";
+
 export interface RemoteAppDataSnapshot {
+  organizationId?: string;
   appData: AppData;
   version: number;
+  source: RemoteAppDataSnapshotSource;
+  sourceMutationId?: string;
+  sourceEventId?: string;
+  refreshedSlices?: string[];
+}
+
+export interface RemoteAppStateMetadata {
+  version: number;
+  updatedAt?: string;
 }
 
 export interface SaveRemoteTelemetryOptions {
@@ -102,13 +121,18 @@ function getSupabase(): SupabaseClient {
   return supabaseClient;
 }
 
+export function getSupabaseClient(): SupabaseClient {
+  return getSupabase();
+}
+
 function mapProfileToUser(profile: RemoteProfile): User {
   return {
     id: profile.id,
     name: profile.name,
     username: profile.username,
     role: profile.role,
-    active: profile.active
+    active: profile.active,
+    tabPermissions: Array.isArray(profile.tabPermissions) ? profile.tabPermissions : undefined
   };
 }
 
@@ -123,7 +147,8 @@ function snapshotFromAppStateRow(row: RemoteAppStateRow | null): RemoteAppDataSn
       ...(row?.data ?? {}),
       users: cachedProfiles.map(mapProfileToUser)
     }),
-    version: row?.version ?? 0
+    version: row?.version ?? 0,
+    source: "app_state"
   };
 }
 
@@ -188,7 +213,7 @@ export async function resolveRemoteSessionProfile(): Promise<RemoteSessionProfil
     const { data, error } = await withRemoteTimeout(
       supabase
         .from("profiles")
-        .select("id, name, username, role, active")
+        .select("id, name, username, role, active, tabPermissions:tab_permissions")
         .eq("id", authUserId)
         .maybeSingle(),
       "loading your profile"
@@ -214,7 +239,7 @@ export async function fetchProfiles(): Promise<User[]> {
   const { data, error } = await withRemoteTimeout(
     supabase
       .from("profiles")
-      .select("id, name, username, role, active")
+      .select("id, name, username, role, active, tabPermissions:tab_permissions")
       .order("name", { ascending: true }),
     "loading staff profiles"
   );
@@ -247,9 +272,26 @@ export async function loadRemoteAppDataSnapshot(): Promise<RemoteAppDataSnapshot
     name: user.name,
     username: user.username,
     role: user.role,
-    active: user.active
+    active: user.active,
+    tabPermissions: user.tabPermissions
   }));
   return snapshotFromAppStateRow(row);
+}
+
+export async function loadRemoteAppStateMetadata(): Promise<RemoteAppStateMetadata> {
+  const supabase = getSupabase();
+  const { data, error } = await withRemoteTimeout(
+    supabase.from("app_state").select("id, version, updated_at").eq("id", "primary").maybeSingle(),
+    "loading app data version"
+  );
+  if (error && error.code !== "PGRST116") {
+    throw error;
+  }
+  const row = data as RemoteAppStateMetadataRow | null;
+  return {
+    version: row?.version ?? 0,
+    updatedAt: row?.updated_at ?? undefined
+  };
 }
 
 export async function saveRemoteAppData(
@@ -350,7 +392,9 @@ export async function adminCreateUserRemote(payload: Required<Pick<AdminUserPayl
   await invokeProtectedFunction("admin-create-user", payload);
 }
 
-export async function adminUpdateUserRemote(payload: Required<Pick<AdminUserPayload, "id" | "name" | "username" | "role">>): Promise<void> {
+export async function adminUpdateUserRemote(
+  payload: Required<Pick<AdminUserPayload, "id" | "name" | "username" | "role">> & Pick<AdminUserPayload, "tabPermissions">
+): Promise<void> {
   await invokeProtectedFunction("admin-update-user", payload);
 }
 
