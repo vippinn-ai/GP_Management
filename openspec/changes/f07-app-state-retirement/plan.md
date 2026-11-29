@@ -71,3 +71,5 @@ The [manual movement specification](manual-stock-movement.md) moves these two ad
 The next inventory operation after Restock and Deduct is [Archive and Restore](inventory-availability.md). Qualify the open-work race, durable retry and both operator views in staging before production approval.
 
 After Archive and Restore, qualify [New Item](new-item.md) in shared staging, covering exactly-once creation and a connecting operator adding it to a tab.
+
+The next operation after New Item is [Create and Edit Combo](combo-definition.md). Qualify both save paths together and verify existing and subsequent applications on an open tab.

@@ -864,6 +864,22 @@ describe("session combo helpers", () => {
     ]);
   });
 
+  it("bills each application of an edited combo at its captured price and quantity", () => {
+    const applications = [
+      { id: "first", price: 25, name: "Tea", quantity: 1 },
+      { id: "second", price: 35, name: "Coffee", quantity: 2 }
+    ].map(({ id, price, name, quantity }) => ({
+      id, comboId: "snack-combo", comboName: "Snack Combo", price,
+      includedMinutes: 0, appliedAt: "2026-11-29T07:00:00Z", choices: [],
+      fixedItems: [{ inventoryItemId: name.toLowerCase(), name, sourceName: name, quantity, unitPrice: 10, stockUnitsPerSale: 1 }]
+    }));
+    const lines = getCustomerTabCheckoutLines([], applications);
+    expect(lines.map(line => [line.description, line.quantity, line.unitPrice])).toEqual([
+      ["Snack Combo", 1, 25], ["Tea (included in Snack Combo)", 1, 0],
+      ["Snack Combo", 1, 35], ["Coffee (included in Snack Combo)", 2, 0]
+    ]);
+  });
+
   it("does not duplicate customer tab combo included items as normal bill lines", () => {
     const lines = getCustomerTabCheckoutLines(
       [{
