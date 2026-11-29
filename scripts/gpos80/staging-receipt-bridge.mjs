@@ -8,7 +8,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { STAGING_APP_URL, STAGING_PROJECT_REF, parseEnvFile } from "../playwright-staging-env.mjs";
 
-const [root, label, journal] = process.argv.slice(2);
+const [root, label, journal, resumeBill] = process.argv.slice(2);
 if (!root || !journal || !/^F14 [A-Z0-9 -]{6,50}$/.test(label || ""))
   throw Error("Specify config root, fresh F14 test customer and private journal.");
 const usb = process.env.BP_GPOS_USB_URI || "";
@@ -44,7 +44,11 @@ const query =
   "&customer_name=eq." +
   encodeURIComponent(label) +
   "&select=id,bill_number,issued_at,customer_name,payment_mode,status,subtotal,round_off_enabled,round_off_amount,total_discount_amount,total,amount_paid,amount_due&limit=2";
-if ((await request(query)).length) throw Error("Choose a fresh test label; bill already exists.");
+const initial = await request(query);
+if (resumeBill) {
+  if (!/^BILL-\d{8}-\d+$/.test(resumeBill) || initial.length !== 1 || initial[0].bill_number !== resumeBill)
+    throw Error("Cannot resume: original rehearsal identity mismatch.");
+} else if (initial.length) throw Error("Choose a fresh test label; bill already exists.");
 const host = "127.0.0.1:18765";
 const clientOrigin = new URL(STAGING_APP_URL).origin;
 const token = randomBytes(32).toString("base64url");
@@ -61,7 +65,10 @@ const context = await browser.newContext({
 await context.route("**/*", (route) => route.abort());
 const page = await context.newPage();
 await page.emulateMedia({ media: "print" });
-let customerBill;
+let customerBill =
+  initial.length && fs.existsSync(path.join(journal, encodeURIComponent(initial[0].id) + "-CUSTOMER.accepted"))
+    ? initial[0].id
+    : undefined;
 let busy = false;
 const saved = (file, data) => {
   const fd = fs.openSync(file, "wx", 0o600);
@@ -140,19 +147,23 @@ async function dispatch({ billNumber, html }) {
   const base = path.join(journal, encodeURIComponent(bill.id) + "-" + copy);
   if (fs.existsSync(base + ".accepted")) return;
   if (fs.existsSync(base + ".attempt")) throw Error("Check printer for uncertain prior transmission");
-  const screenshot = await sheet.screenshot();
+  const original = base + ".html";
+  if (!fs.existsSync(original)) saved(original, html);
+  else if (fs.readFileSync(original, "utf8") !== html) throw Error("Original document differs from saved receipt.");
+  const screenshot = await sheet.screenshot({ scale: "device" });
   const png = PNG.sync.read(screenshot);
-  if (Math.abs(png.width - 576) > 3 || png.height < 1 || png.height > 5000)
-    throw Error("Unexpected receipt raster dimensions");
-  const raster = Buffer.alloc(72 * png.height);
-  for (let y = 0; y < png.height; y++)
+  const height = Math.round((png.height * 576) / png.width);
+  if (png.width < 250 || png.width > 1000 || height < 1 || height > 6000)
+    throw Error("Unexpected receipt raster dimensions " + png.width + "x" + png.height);
+  const raster = Buffer.alloc(72 * height);
+  for (let y = 0; y < height; y++)
     for (let x = 0; x < 576; x++) {
-      const i = (y * png.width + Math.floor((x * png.width) / 576)) * 4;
+      const i = (Math.floor((y * png.height) / height) * png.width + Math.floor((x * png.width) / 576)) * 4;
       if (png.data[i] * 0.299 + png.data[i + 1] * 0.587 + png.data[i + 2] * 0.114 < 168)
         raster[y * 72 + (x >> 3)] |= 128 >> (x % 8);
     }
   const packet = Buffer.concat([
-    Buffer.from([27, 64, 29, 118, 48, 0, 72, 0, png.height & 255, png.height >> 8]),
+    Buffer.from([27, 64, 29, 118, 48, 0, 72, 0, height & 255, height >> 8]),
     raster,
     Buffer.from([10, 10, 10, 10, 10, 10, 27, 105, 10])
   ]);
