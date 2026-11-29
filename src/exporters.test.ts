@@ -162,6 +162,17 @@ describe("section-priced thermal copies", () => {
     expect(receipt.body.textContent).toContain("Gaming Subtotal10.00");
     expect(receipt.body.textContent).toContain("GRAND TOTALRs 19.00");
   });
+  it("prints the saved station name as the item on both copies", () => {
+    const named = {
+      ...bill, customerName: "QA Guest",
+      lines: bill.lines.map(line => line.id === "time"
+        ? {...line, description: "Pool Table 2 session (45 min)"} : line)
+    };
+    for (const copy of receiptCopies(venue, named, [], [])) {
+      const row = parse(copy.html).querySelectorAll(".receipt-section")[1].querySelector("tbody tr")!;
+      expect(cells(row)).toEqual(["Pool Table 2", "0.75 h", "120.00/hr", "90.00"]);
+    }
+  });
   it("keeps sub-hundredth hours visible and places rounding immediately before the grand total", () => {
     const pricing = bill.sectionPricing!;
     const tiny = {

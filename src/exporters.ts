@@ -3,7 +3,7 @@ import type { ReceiptCopy } from "./receiptPrinter";
 import { jsPDF } from "jspdf";
 import * as XLSX from "xlsx";
 import type { Bill, BusinessProfile, Payment } from "./types";
-import { currency, downloadBlob, escapeHtml, formatDateTime } from "./utils";
+import { currency, downloadBlob, escapeHtml, formatDateTime, formatMinutes } from "./utils";
 
 interface ReportRow {
   billNumber: string;
@@ -130,12 +130,19 @@ function sectionItems(bill: Bill): string | undefined {
         const saved = byLine.get(line.id)!;
         let qty = String(line.quantity);
         let rate = amounts.format(line.unitPrice);
-        if (saved.billedMinutes !== undefined && saved.hourlyRate !== undefined) {
+        let item = line.description;
+        if (line.type === "session_charge" && saved.billedMinutes !== undefined) {
+          // The committed description retains the checkout RPC's audit format.
+          // Remove only the generated suffix matching this charge's saved time.
+          const duration = " (" + formatMinutes(saved.billedMinutes) + ")";
+          const suffix = " session" + duration;
+          if (item.endsWith(suffix)) item = item.slice(0, -suffix.length);
+          else if (item.endsWith(" extra time" + duration)) item = item.slice(0, -duration.length);
           const billedHours = saved.billedMinutes / 60;
           qty = (billedHours > 0 && billedHours < 0.01 ? "<0.01" : hours.format(billedHours)) + " h";
-          rate = amounts.format(saved.hourlyRate) + "/hr";
+          rate = saved.hourlyRate === undefined ? "—" : amounts.format(saved.hourlyRate) + "/hr";
         }
-        return `<tr><td>${escapeHtml(line.description)}</td><td>${escapeHtml(qty)}</td><td>${rate}</td><td>${amounts.format(line.subtotal)}</td></tr>`;
+        return `<tr><td>${escapeHtml(item)}</td><td>${escapeHtml(qty)}</td><td>${rate}</td><td>${amounts.format(line.subtotal)}</td></tr>`;
       }).join("")}</tbody></table>
       ${summary("Subtotal", group.subtotal)}${summary("Discount", group.discount ? -group.discount : 0)}${summary("Total", group.total)}
     </section>`;

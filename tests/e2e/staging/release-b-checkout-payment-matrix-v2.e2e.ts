@@ -325,7 +325,7 @@ async function commitCheckoutOnce(
     expect(response.status()).toBe(200);
     expect(responseBody.mutation_id).toBe(summary.mutationId);
     expect(responseBody.bill_id).toBe(summary.billId);
-    expect(responseBody.bill_number).toBe(summary.billNumber);
+    expect(responseBody.bill_number).toMatch(/^BILL-\d{8}-\d{3,}$/);
     await expect(checkout).toBeHidden();
     await waitForSynced(page);
     const uiTerminal = timingPoint();
@@ -344,7 +344,7 @@ async function commitCheckoutOnce(
     const result = await waitForExactRpcEvidence(rpcEvidence, summary.mutationId);
     expect(result.status).toBe(200);
     expect(result.billId).toBe(summary.billId);
-    expect(result.billNumber).toBe(summary.billNumber);
+    expect(result.billNumber).toBe(responseBody.bill_number);
     expect(result.eventId).toBe(responseBody.event_id);
     return { label, envelope, responseStatus: response.status(), responseBody, result, preparedPath, responsePath, captureCount: 1, submissionCount: 1, timings };
   } finally {

@@ -46,7 +46,7 @@ async function captureCheckout(page: Page, station: string): Promise<CapturedReq
 }
 
 test.describe.serial("Release B bill-number collision", () => {
-  test("two valid checkouts sharing one bill number commit exactly one bill", async ({ browser, page }, testInfo) => {
+  test("two distinct checkouts proposing the same number each receive a canonical bill", async ({ browser, page }, testInfo) => {
     const observer = await createObserver(browser);
     const pages = [page, observer.page] as const;
     const customers = [`QA V2 Collision A ${runId}`, `QA V2 Collision B ${runId}`] as const;
@@ -108,51 +108,18 @@ test.describe.serial("Release B bill-number collision", () => {
         observer.context.request.post(captures[1].url, { headers: requests[1].headers, data: captures[1].body, timeout: 30_000 })
       ]);
       const bodies = await Promise.all(responses.map(responseBody));
-      const successIndexes = responses.map((response, index) => response.status() === 200 ? index : -1).filter((index) => index >= 0);
-      const failureIndexes = responses.map((response, index) => response.status() >= 400 ? index : -1).filter((index) => index >= 0);
-      expect(successIndexes).toHaveLength(1);
-      expect(failureIndexes).toHaveLength(1);
-      const winnerIndex = successIndexes[0];
-      const loserIndex = failureIndexes[0];
-      committed[winnerIndex] = true;
-      expect(bodies[winnerIndex].bill_id).toBe(envelopes[winnerIndex].payload.payload.primary_bill.id);
-      expect(JSON.stringify(bodies[loserIndex])).toMatch(/duplicate_bill_number|duplicate.*bill/i);
-
-      const loserStatus = await pages[loserIndex].request.post(
-        captures[loserIndex].url.replace("commit_checkout_bill_v2", "get_financial_mutation_result"),
-        {
-          headers: requests[loserIndex].headers,
-          data: {
-            payload: {
-              organization_id: (captures[loserIndex].body as { payload: { organization_id: string } }).payload.organization_id,
-              mutation_id: envelopes[loserIndex].payload.mutation_id,
-              mutation_kind: "checkout"
-            }
-          }
-        }
-      );
-      expect(loserStatus.status()).toBe(200);
-      expect(await loserStatus.json()).toBeNull();
-      collisionEvidence = {
-        billNumber: billNumbers[0],
-        statuses: responses.map((response) => response.status()),
-        bodies,
-        winnerIndex,
-        loserIndex,
-        loserMutationRolledBack: true
-      };
-
-      await Promise.all(pages.map((currentPage) => currentPage.unroute("**/rest/v1/rpc/commit_checkout_bill_v2")));
-      await Promise.all(pages.map((currentPage) => currentPage.reload({ waitUntil: "domcontentloaded" })));
-      await expect(stationCard(pages[winnerIndex], stations[winnerIndex])).toContainText("Available");
-      await expect(stationCard(pages[loserIndex], stations[loserIndex])).toContainText(customers[loserIndex]);
-      await rejectSessionIfOpen(
-        pages[loserIndex],
-        stations[loserIndex],
-        customers[loserIndex],
-        `Playwright Release B collision cleanup ${runId}`
-      );
-      started[loserIndex] = false;
+      const canonicalNumbers = bodies.map(body => body.bill_number);
+      for (const [index, response] of responses.entries()) {
+        committed[index] = response.ok();
+        expect(response.status(), JSON.stringify(bodies[index])).toBe(200);
+        expect(bodies[index].bill_id).toBe(envelopes[index].payload.payload.primary_bill.id);
+        expect(canonicalNumbers[index]).toMatch(/^BILL-\d{8}-\d{3,}$/);
+      }
+      expect(new Set(canonicalNumbers).size).toBe(2);
+      collisionEvidence = { proposedNumber: billNumbers[0], canonicalNumbers, bodies };
+      await Promise.all(pages.map(currentPage => currentPage.unroute("**/rest/v1/rpc/commit_checkout_bill_v2")));
+      await Promise.all(pages.map(currentPage => currentPage.reload({ waitUntil: "domcontentloaded" })));
+      await Promise.all(pages.map((currentPage, index) => expect(stationCard(currentPage, stations[index])).toContainText("Available")));
     } finally {
       for (let index = 0; index < pages.length; index += 1) {
         if (!started[index] || committed[index]) continue;

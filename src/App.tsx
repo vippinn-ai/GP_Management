@@ -965,11 +965,15 @@ export default function App() {
     if (snapshot.sourceEventId) {
       setLatestActivityEventId(snapshot.sourceEventId);
     }
-    if ((BACKEND_FEATURE_FLAGS.normalizedStockMovement && snapshot.refreshedSlices?.includes("stock_movements")) ||
+    if (snapshot.refreshedSlices?.includes("stock_movements") ||
         (BACKEND_FEATURE_FLAGS.normalizedCatalogEdit && snapshot.refreshedSlices?.includes("catalog"))) {
       setInventoryReportRefreshSignal(previous => previous + 1);
     }
-    if (snapshot.refreshedSlices?.includes("expenses")) setNormalizedReportRefreshSignal(previous => previous + 1);
+    if (snapshot.refreshedSlices?.some(slice =>
+      slice === "bills" || slice === "expenses" || slice === "full_app_state"
+    )) {
+      setNormalizedReportRefreshSignal(previous => previous + 1);
+    }
     if (snapshot.refreshedSlices?.includes("bills")) {
       setNormalizedBillRegisterRefreshSignal((previous) => previous + 1);
     }
@@ -2314,6 +2318,8 @@ export default function App() {
     setRemoteSaving(true);
     try {
       const result = await defaultRemoteDataGateway.commitFinancialCheckout(patch);
+      setNormalizedReportRefreshSignal(previous => previous + 1);
+      if (patch.stockMovements.length) setInventoryReportRefreshSignal(previous => previous + 1);
       const nextVersion =
         result.appStateVersion ??
         (BACKEND_FEATURE_FLAGS.financialRpcV2 ? remoteVersionRef.current : patch.baseAppStateVersion + 1);
@@ -2357,6 +2363,8 @@ export default function App() {
     setRemoteSaving(true);
     try {
       const result = await defaultRemoteDataGateway.commitFinancialAdjustment(patch);
+      setNormalizedReportRefreshSignal(previous => previous + 1);
+      if (patch.stockMovements.length) setInventoryReportRefreshSignal(previous => previous + 1);
       const nextVersion =
         result.appStateVersion ??
         (BACKEND_FEATURE_FLAGS.financialRpcV2 ? remoteVersionRef.current : patch.baseAppStateVersion + 1);
@@ -6396,7 +6404,7 @@ export default function App() {
             stage: "financial_rpc",
             mode: financialRpcMode,
             entityId: financialRpcEntityId,
-            billNumber,
+            billNumber: confirmedReceiptBill.billNumber,
             durationMs: Date.now() - financialRpcStartedAt,
             status: "success",
             payloadBytes: estimateCheckoutPayloadBytes(financialPatch),
@@ -6446,7 +6454,7 @@ export default function App() {
       stage: "checkout_total",
       mode: checkoutTelemetryMode,
       entityId: checkoutTelemetryEntityId,
-      billNumber,
+      billNumber: confirmedReceiptBill.billNumber,
       durationMs: Date.now() - checkoutStartedAt,
       status: "success",
       skippedFullSnapshot: canSkipFullSnapshotPrecheck

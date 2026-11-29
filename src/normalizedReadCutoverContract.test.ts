@@ -28,6 +28,20 @@ describe("normalized Release A read-path contract", () => {
     );
   });
 
+  it("invalidates the current report generation on financial commit and cross-till bill updates", () => {
+    for (const command of ["commitFinancialCheckout", "commitFinancialAdjustment"]) {
+      expect(appSource).toContain(
+        `await defaultRemoteDataGateway.${command}(patch);\n      setNormalizedReportRefreshSignal(previous => previous + 1);`
+      );
+    }
+    expect(appSource).toMatch(
+      /snapshot\.refreshedSlices\?\.some\(slice =>\s*slice === "bills" \|\| slice === "expenses" \|\| slice === "full_app_state"\s*\)\) \{\s*setNormalizedReportRefreshSignal/
+    );
+    expect(appSource).toContain("refresh: normalizedReportRefreshSignal");
+    expect(appSource).toContain("normalizedReportState.queryKey === normalizedReportQueryKey");
+    expect(appSource).toContain("isAnalyticsSummaryDataReady(analyticsSummaryState, normalizedReportQueryKey)");
+  });
+
   it("loads checkout-related payments and their source bills for isolated receipt pages", () => {
     expect(billReaderSource).toMatch(/\.in\("related_checkout_bill_id", billIds\)/);
     expect(billReaderSource).toMatch(/collectReceiptRelatedBillIds\(pageRows, checkoutRelatedPaymentRows\)/);
