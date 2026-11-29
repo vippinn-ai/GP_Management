@@ -112,33 +112,33 @@ export function receiptCopyLabels(bill: ReceiptBalance): ("CUSTOMER" | "VENUE")[
 }
 
 function receiptArticles(business: BusinessProfile, bill: Bill, allBills?: Bill[], allPayments?: Payment[], venueOnly = false) {
-  const receipt = buildReceiptPreviewModel(business, bill, allBills, allPayments);
+  const receipt = buildReceiptPreviewModel(business, bill, allBills, allPayments, false);
   const safe = (value: string) => escapeHtml(value.replaceAll("₹", "Rs "));
   const row = (label: string, value: string) =>
     `<div class="amount"><span>${safe(label)}</span><span>${safe(value)}</span></div>`;
   const balances = receiptBalanceRows(bill);
   const status = balances.find(r => r.label === "Payment status" || r.label === "Bill status");
   const extra = receipt.previousDueSummary;
-  const content = `
+  const content = (venue: boolean) => `
     <div class="receipt-brand">
       <div class="receipt-brand-title">${safe(receipt.brandTitle)}</div>
       ${receipt.brandSubtitle ? `<div class="receipt-brand-subtitle">${safe(receipt.brandSubtitle)}</div>` : ""}
       <div class="receipt-info">${receipt.infoLines.map(line => `<div>${safe(line)}</div>`).join("")}</div>
     </div>
-    <div>${safe(status?.value ?? "")}</div>
-    <div class="meta">${receipt.metaRows.filter(r => !balances.some(b => b.label === r.label)).map(r =>
+    ${status && (venue || status.label === "Bill status") ? `<div>${safe(status.value)}</div>` : ""}
+    <div class="meta">${[...receipt.metaRows, ...(venue ? receiptPaymentRows(bill, allPayments) : [])].map(r =>
       `<div>${safe(r.label === "Bill No" ? "Bill" : r.label === "Issued At" ? "Issued" : r.label)}: ${safe(r.value)}</div>`).join("")}</div>
     <table class="receipt-items"><thead><tr><th scope="col">Item</th><th scope="col">Amount</th></tr></thead>
       <tbody>${receipt.entries.map(e => `<tr><td>${safe(e.title)}<div class="item-detail">${safe(e.detail.replace(" × ", " x "))}</div></td><td>${safe(e.amount)}</td></tr>`).join("")}</tbody>
     </table>
     ${row("Subtotal", receipt.subtotal)}${row("Discount", receipt.discount)}
     ${receipt.roundOff ? row("Round off", receipt.roundOff) : ""}<div class="receipt-total">${row("TOTAL", receipt.total)}</div>
-    ${balances.filter(r => r.label === "Amount paid" || r.label === "Remaining due").map(r =>
+    ${(venue ? balances : []).filter(r => r.label === "Amount paid" || r.label === "Remaining due").map(r =>
       row(r.label === "Amount paid" ? "Paid" : "Balance due", r.value)).join("")}
-    ${extra ? `<hr>${row("Previous dues paid",extra.total)}${row("Bills",extra.billNumbers)}${row("Cash / UPI",extra.cash+" / "+extra.upi)}` : ""}
+    ${venue && extra ? `<hr>${row("Previous dues paid",extra.total)}${row("Bills",extra.billNumbers)}${row("Cash / UPI",extra.cash+" / "+extra.upi)}` : ""}
     <hr><div>${safe(receipt.footer)}</div>`;
   return receiptCopyLabels(bill).filter(copy => !venueOnly || copy === "VENUE").map(copy => ({
-    copy, article: `<article class="receipt-shell" data-copy="${copy}"><header>${copy} COPY</header>${content}</article>`
+    copy, article: `<article class="receipt-shell" data-copy="${copy}"><header>${copy} COPY</header>${content(copy === "VENUE")}</article>`
   }));
 }
 
@@ -179,7 +179,7 @@ export function receiptCopies(business: BusinessProfile, bill: Bill, allBills: B
   }));
 }
 
-export function buildReceiptPreviewModel(business: BusinessProfile, bill: Bill, allBills?: Bill[], allPayments?: Payment[]): ReceiptPreviewModel {
+export function buildReceiptPreviewModel(business: BusinessProfile, bill: Bill, allBills?: Bill[], allPayments?: Payment[], includePaymentDetails = true): ReceiptPreviewModel {
   const brand = getReceiptBrandHeader(business);
   const replacementOfBill = bill.replacementOfBillId
     ? allBills?.find((entry) => entry.id === bill.replacementOfBillId)
@@ -227,8 +227,7 @@ export function buildReceiptPreviewModel(business: BusinessProfile, bill: Bill, 
       { label: "Issued At", value: formatDateTime(bill.issuedAt) },
       ...(bill.customerName ? [{ label: "Customer", value: bill.customerName }] : []),
       ...(bill.customerPhone ? [{ label: "Phone", value: bill.customerPhone }] : []),
-      ...receiptPaymentRows(bill, allPayments),
-      ...receiptBalanceRows(bill),
+      ...(includePaymentDetails ? [...receiptPaymentRows(bill, allPayments), ...receiptBalanceRows(bill)] : []),
       ...(bill.replacementOfBillId
         ? [{ label: "Replaces", value: replacementOfBill?.billNumber ?? bill.replacementOfBillId }]
         : []),

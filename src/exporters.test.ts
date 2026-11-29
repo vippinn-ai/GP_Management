@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { pdfSafeText, receiptBalanceRows, receiptCopyLabels, receiptPaymentRows } from "./exporters";
+import type { Bill, Payment } from "./types";
+import { receiptCopies, pdfSafeText, receiptBalanceRows, receiptCopyLabels, receiptPaymentRows } from "./exporters";
 
 describe("pdfSafeText", () => {
   it("uses a Helvetica-safe rupee label for PDF receipt amounts", () => {
@@ -57,4 +58,27 @@ describe("tender on a deferred receipt", () => {
     expect(receiptPaymentRows(bill, [leg("one", "upi", 10)])[0].value).toBe("METHOD UNAVAILABLE");
     expect(receiptPaymentRows(bill, [leg("one", "upi", 6), leg("one", "upi", 6)])[0].value).toBe("METHOD UNAVAILABLE");
   });
+});
+
+it("keeps the customer bill identical across unpaid, partial and settled split payments", () => {
+  const venue = { name: "Gaming Lounge", logoText: "", address: "", primaryPhone: "", receiptFooter: "" };
+  const stamp = "2026-11-30T10:00:00Z";
+  const bill: Bill = {
+    id: "b1", billNumber: "BILL-001", createdAt: stamp, issuedAt: stamp, issuedByUserId: "staff",
+    status: "pending", paymentMode: "deferred", subtotal: 90, total: 90, amountPaid: 0, amountDue: 90,
+    billDiscountAmount: 0, totalDiscountAmount: 0, roundOffEnabled: false, roundOffAmount: 0,
+    lineDiscounts: [], lines: [], receiptType: "digital"
+  };
+  const cash: Payment = {id:"p1", billId:bill.id, mode:"cash", amount:40, createdAt:stamp, receivedByUserId:"staff"};
+  const unpaid = receiptCopies(venue, bill, [bill], []);
+  const partial = receiptCopies(venue, {...bill, amountPaid:40, amountDue:50}, [], [cash]);
+  const settled = receiptCopies(venue, {...bill, status:"issued", amountPaid:90, amountDue:0}, [],
+    [cash, {...cash, id:"p2", mode:"upi", amount:50}]);
+  expect(partial).toEqual(unpaid);
+  expect(settled[0]).toEqual(unpaid[0]);
+  expect(unpaid[0].html).toContain("TOTAL");
+  expect(unpaid[0].html).not.toMatch(/Payment:|PAID|Paid|Balance due|DEFERRED/);
+  for (const label of ["PAID", "Payment: SPLIT (CASH + UPI)", "Cash Paid", "UPI Paid", "Balance due"]) {
+    expect(settled[1].html).toContain(label);
+  }
 });

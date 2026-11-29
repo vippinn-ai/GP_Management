@@ -43,6 +43,7 @@ def receipt(job):
     if copy not in ("customer", "venue") or kind not in TITLES:
         raise ValueError("Unsupported document or copy")
 
+    customer_bill = copy == "customer" and kind in ("bill", "paid_bill", "running_check")
     rows = []
 
     def add(label, value=None, style="normal"):
@@ -66,7 +67,8 @@ def receipt(job):
     rows.append({"text": "", "style": "space"})
     fiscal = doc.get("fiscal") if kind in ("bill", "paid_bill") else None
     if fiscal or kind != "bill":
-        add(fiscal["heading"] if fiscal else TITLES[kind], style="emphasis")
+        heading = "BILL" if customer_bill and kind == "paid_bill" else TITLES[kind]
+        add(fiscal["heading"] if fiscal else heading, style="emphasis")
     if fiscal:
         add(fiscal["legal_name"])
         add(fiscal["address"])
@@ -75,7 +77,7 @@ def receipt(job):
     if doc.get("bill_number") and (kind != "payment_receipt" or len(doc.get("allocations", [])) <= 1):
         add("Bill", doc["bill_number"])
     add("Issued", local_time(doc.get("invoice_issued_at", doc["created_at"])))
-    if doc.get("settlement_of"):
+    if doc.get("settlement_of") and not customer_bill:
         add("Settled", local_time(doc["created_at"]))
         if copy == "venue" and doc.get("issued_document_id"):
             add("Issued document", doc["issued_document_id"])
@@ -91,7 +93,7 @@ def receipt(job):
         payment = "METHOD UNAVAILABLE"
     elif kind == "bill" and doc["paid_paise"] == 0 and not payment:
         payment = "DEFERRED"
-    if payment:
+    if payment and not customer_bill:
         add("Payment", payment)
     if copy == "venue":
         if doc.get("actor"):
@@ -141,26 +143,27 @@ def receipt(job):
         columns("Refunded", amount(doc["received_paise"]), "emphasis")
     elif kind == "sale_adjustment":
         columns("Sale credit", amount(doc["received_paise"]), "emphasis")
-    elif doc.get("received_paise"):
+    elif doc.get("received_paise") and not customer_bill:
         columns("Received now", amount(doc["received_paise"]), "emphasis")
-    if doc.get("reference") and not doc.get("tenders"):
-        add("Reason" if kind == "sale_adjustment" else "Reference", doc["reference"])
-    columns("Paid", amount(doc["paid_paise"]))
-    columns("Balance due", amount(doc["due_paise"]), "emphasis")
-    for part in doc.get("tenders", []):
-        columns(text(part["tender"]).upper(), amount(part["amount_paise"]))
-        if part.get("reference"):
-            add("Reference", part["reference"])
-    for allocation in doc.get("allocations", []):
-        columns(
-            "Applied to " + text(allocation.get("billNumber") or allocation["tabId"]),
-            amount(allocation["amountPaise"]),
-        )
-    if kind not in ("refund_receipt", "sale_adjustment"):
-        add(
-            "PAID" if doc["due_paise"] == 0 else "PART PAID" if doc["paid_paise"] > 0 else "UNPAID",
-            style="emphasis",
-        )
+    if not customer_bill:
+        if doc.get("reference") and not doc.get("tenders"):
+            add("Reason" if kind == "sale_adjustment" else "Reference", doc["reference"])
+        columns("Paid", amount(doc["paid_paise"]))
+        columns("Balance due", amount(doc["due_paise"]), "emphasis")
+        for part in doc.get("tenders", []):
+            columns(text(part["tender"]).upper(), amount(part["amount_paise"]))
+            if part.get("reference"):
+                add("Reference", part["reference"])
+        for allocation in doc.get("allocations", []):
+            columns(
+                "Applied to " + text(allocation.get("billNumber") or allocation["tabId"]),
+                amount(allocation["amountPaise"]),
+            )
+        if kind not in ("refund_receipt", "sale_adjustment"):
+            add(
+                "PAID" if doc["due_paise"] == 0 else "PART PAID" if doc["paid_paise"] > 0 else "UNPAID",
+                style="emphasis",
+            )
 
     if copy == "venue" or kind not in ("bill", "paid_bill") or not doc.get("bill_number"):
         add("Document", doc["id"])

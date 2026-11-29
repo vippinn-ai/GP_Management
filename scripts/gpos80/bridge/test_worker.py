@@ -102,7 +102,7 @@ class WorkerTests(unittest.TestCase):
                          "Delhi -110085 (ABOVE CRISPY BITES)", "+91 7011287542", "+91 9354898048")
         ])
         self.assertEqual(receipt(job("venue"))["rows"][1:7], rows[1:7])
-        self.assertTrue(any(row["text"] == "Payment: CASH" for row in rows))
+        self.assertFalse(any(row["text"] in ("Payment: CASH", "Paid", "Balance due", "PART PAID", "Received now") for row in rows))
         self.assertIn({"text": "Guest item", "right": "Rs 850.00", "style": "item"}, rows)
         self.assertEqual(
             [r["text"] for r in rows if "right" in r][:6],
@@ -141,7 +141,7 @@ class WorkerTests(unittest.TestCase):
         j["qr_obsolete"] = True
         page = receipt(j)
         self.assertEqual(page["qr"], [])
-        self.assertIn("Balance due  Rs 450.00", [visible_text(r) for r in page["rows"]])
+        self.assertIn("TOTAL  Rs 850.00", [visible_text(r) for r in page["rows"]])
         self.assertTrue(any("expired" in visible_text(r) for r in page["rows"]))
 
     def test_both_invoice_copies_render_retained_fictional_profile(self):
@@ -219,7 +219,7 @@ class WorkerTests(unittest.TestCase):
         ]
         rows = [
             visible_text(r)
-            for r in receipt(job(kind="paid_bill", allocations=[one, one], tenders=parts))["rows"]
+            for r in receipt(job("venue", kind="paid_bill", allocations=[one, one], tenders=parts))["rows"]
         ]
         self.assertIn("Bill: B85", rows)
         self.assertIn("CARD  Rs 700.00", rows)
