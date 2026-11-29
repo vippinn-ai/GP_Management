@@ -113,24 +113,42 @@ describe("section-priced thermal copies", () => {
     expect(copies.map(copy => copy.copy)).toEqual(["CUSTOMER", "VENUE"]);
     for (const copy of copies) {
       const dom = parse(copy.html);
-      const headers = dom.querySelector(".receipt-sections thead tr")!;
+      const headers = dom.querySelector(".receipt-section thead tr")!;
       expect(cells(headers)).toEqual(["Item", "Qty", "Rate", "Amount"]);
-      const groups = Array.from(dom.querySelectorAll(".receipt-sections tbody"));
-      expect(groups.map(g => g.querySelector(".section-name")!.textContent)).toEqual(["Food", "Gaming"]);
-      expect(groups.map(g => cells(g.querySelector(".section-item")!))).toEqual([
-        ["Pita <chips>", "3", "15.00", "45.00"], ["Pool", "45 min", "120.00/hr", "90.00"]
+      const groups = Array.from(dom.querySelectorAll(".receipt-section"));
+      expect(groups.map(g => g.querySelector("h2")!.textContent)).toEqual(["Food", "Gaming"]);
+      expect(groups.map(g => cells(g.querySelector("tbody tr")!))).toEqual([
+        ["Pita <chips>", "3", "15.00", "45.00"], ["Pool", "0.75 h", "120.00/hr", "90.00"]
       ]);
-      expect(cells(groups[1].querySelector("tr:last-child")!)).toEqual(["Section total", "81.00"]);
+      expect(groups.map(g => cells(g.querySelector("thead tr")!))).toEqual([
+        ["Item", "Qty", "Rate", "Amount"], ["Item", "Qty", "Rate", "Amount"]
+      ]);
+      expect(Array.from(groups[1].querySelectorAll(".section-summary"), cells)).toEqual([
+        ["Gaming Subtotal", "90.00"], ["Gaming Discount", "-9.00"], ["Gaming Total", "81.00"]
+      ]);
+      expect(dom.querySelector(".receipt-total")?.textContent).toContain("GRAND TOTAL");
+      expect(dom.querySelectorAll("article > .amount")).toHaveLength(copy.copy === "VENUE" ? 2 : 0);
       expect(dom.body.textContent).not.toMatch(/GST|CGST|SGST|VAT/);
     }
     expect(parse(copies[0].html).body.textContent).not.toMatch(/Payment:|PAID|Balance due/);
     expect(receiptCopies(venue, bill, [], [], true).map(copy => copy.copy)).toEqual(["VENUE"]);
   });
+  it("keeps sub-hundredth hours visible and places rounding immediately before the grand total", () => {
+    const pricing = bill.sectionPricing!;
+    const tiny = {
+      ...bill, roundOffEnabled: true, roundOffAmount: 0.01, total: 126.01, amountPaid: 126.01,
+      sectionPricing: {...pricing, lines: pricing.lines.map(l =>
+        l.billedMinutes === undefined ? l : {...l, billedMinutes: 0.3, hourlyRate: 18000})}
+    };
+    const dom = parse(receiptCopies(venue, tiny, [], [])[0].html);
+    expect(dom.querySelectorAll(".receipt-section")[1].querySelector("td:nth-child(2)")?.textContent).toBe("<0.01 h");
+    expect(dom.querySelector(".receipt-total")?.previousElementSibling?.textContent).toContain("Round off");
+  });
   it("preserves the original item list when no complete snapshot is available", () => {
     const damaged = {...bill.sectionPricing!, lines: bill.sectionPricing!.lines.slice(0, 1)};
     for (const sectionPricing of [undefined, damaged]) {
       const dom = parse(receiptCopies(venue, {...bill, sectionPricing}, [], [])[0].html);
-      expect(dom.querySelector(".receipt-sections")).toBeNull();
+      expect(dom.querySelector(".receipt-section")).toBeNull();
       expect(dom.querySelectorAll(".receipt-items tbody tr")).toHaveLength(2);
     }
   });

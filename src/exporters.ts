@@ -117,25 +117,29 @@ function sectionItems(bill: Bill): string | undefined {
   if (!pricing) return;
   const amounts = new Intl.NumberFormat("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const byLine = new Map(pricing.lines.map(line => [line.lineId, line]));
-  const groups = pricing.sections.map(group => {
+  const hours = new Intl.NumberFormat("en-IN", { maximumFractionDigits: 2 });
+  return pricing.sections.map(group => {
     const items = bill.lines.filter(line => byLine.get(line.id)?.section === group.section);
     if (!items.length) return "";
-    const subtotalRow = (label: string, value: number) =>
-      `<tr class="section-summary"><th scope="row" colspan="3">${label}</th><td>${amounts.format(value)}</td></tr>`;
-    return `<tbody><tr class="section-name"><th scope="rowgroup" colspan="4">${escapeHtml(group.section)}</th></tr>
+    const summary = (label: string, value: number) =>
+      `<div class="amount section-summary"><span>${group.section} ${label}</span><span>${amounts.format(value)}</span></div>`;
+    return `<section class="receipt-section"><h2>${group.section}</h2>
+      <table><colgroup><col><col class="qty"><col class="rate"><col class="amt"></colgroup>
+      <thead><tr><th>Item</th><th>Qty</th><th>Rate</th><th>Amount</th></tr></thead><tbody>
       ${items.map(line => {
         const saved = byLine.get(line.id)!;
-        const metered = saved.billedMinutes !== undefined && saved.hourlyRate !== undefined;
-        const qty = metered ? `${saved.billedMinutes} min` : String(line.quantity);
-        const rate = metered ? `${amounts.format(saved.hourlyRate!)}/hr` : amounts.format(line.unitPrice);
-        return `<tr class="section-item"><td>${escapeHtml(line.description)}</td><td>${escapeHtml(qty)}</td><td>${rate}</td><td>${amounts.format(line.subtotal)}</td></tr>`;
-      }).join("")}
-      ${subtotalRow("Subtotal", group.subtotal)}
-      ${subtotalRow("Discount", group.discount)}
-      ${subtotalRow("Section total", group.total)}
-    </tbody>`;
-  });
-  return `<table class="receipt-sections"><caption>Amounts in Rs</caption><thead><tr>${["Item", "Qty", "Rate", "Amount"].map(name => `<th scope="col">${name}</th>`).join("")}</tr></thead>${groups.join("")}</table>`;
+        let qty = String(line.quantity);
+        let rate = amounts.format(line.unitPrice);
+        if (saved.billedMinutes !== undefined && saved.hourlyRate !== undefined) {
+          const billedHours = saved.billedMinutes / 60;
+          qty = (billedHours > 0 && billedHours < 0.01 ? "<0.01" : hours.format(billedHours)) + " h";
+          rate = amounts.format(saved.hourlyRate) + "/hr";
+        }
+        return `<tr><td>${escapeHtml(line.description)}</td><td>${escapeHtml(qty)}</td><td>${rate}</td><td>${amounts.format(line.subtotal)}</td></tr>`;
+      }).join("")}</tbody></table>
+      ${summary("Subtotal", group.subtotal)}${summary("Discount", group.discount ? -group.discount : 0)}${summary("Total", group.total)}
+    </section>`;
+  }).join("");
 }
 
 function receiptArticles(business: BusinessProfile, bill: Bill, allBills?: Bill[], allPayments?: Payment[], venueOnly = false) {
@@ -146,7 +150,8 @@ function receiptArticles(business: BusinessProfile, bill: Bill, allBills?: Bill[
   const balances = receiptBalanceRows(bill);
   const status = balances.find(r => r.label === "Payment status" || r.label === "Bill status");
   const extra = receipt.previousDueSummary;
-  const items = sectionItems(bill) ?? `<table class="receipt-items"><thead><tr><th scope="col">Item</th><th scope="col">Amount</th></tr></thead>
+  const grouped = sectionItems(bill);
+  const items = grouped ?? `<table class="receipt-items"><thead><tr><th scope="col">Item</th><th scope="col">Amount</th></tr></thead>
       <tbody>${receipt.entries.map(e => `<tr><td>${safe(e.title)}<div class="item-detail">${safe(e.detail.replace(" × ", " x "))}</div></td><td>${safe(e.amount)}</td></tr>`).join("")}</tbody>
     </table>`;
   const content = (venue: boolean) => `
@@ -158,15 +163,16 @@ function receiptArticles(business: BusinessProfile, bill: Bill, allBills?: Bill[
     ${status && (venue || status.label === "Bill status") ? `<div>${safe(status.value)}</div>` : ""}
     <div class="meta">${[...receipt.metaRows, ...(venue ? receiptPaymentRows(bill, allPayments) : [])].map(r =>
       `<div>${safe(r.label === "Bill No" ? "Bill" : r.label === "Issued At" ? "Issued" : r.label)}: ${safe(r.value)}</div>`).join("")}</div>
+    ${grouped ? "<div>Amounts in INR</div>" : ""}
     ${items}
-    ${row("Subtotal", receipt.subtotal)}${row("Discount", receipt.discount)}
-    ${receipt.roundOff ? row("Round off", receipt.roundOff) : ""}<div class="receipt-total">${row("TOTAL", receipt.total)}</div>
+    ${grouped ? "" : row("Subtotal", receipt.subtotal) + row("Discount", receipt.discount)}
+    ${receipt.roundOff ? row("Round off", receipt.roundOff) : ""}<div class="receipt-total">${row(grouped ? "GRAND TOTAL" : "TOTAL", receipt.total)}</div>
     ${(venue ? balances : []).filter(r => r.label === "Amount paid" || r.label === "Remaining due").map(r =>
       row(r.label === "Amount paid" ? "Paid" : "Balance due", r.value)).join("")}
     ${venue && extra ? `<hr>${row("Previous dues paid",extra.total)}${row("Bills",extra.billNumbers)}${row("Cash / UPI",extra.cash+" / "+extra.upi)}` : ""}
-    <hr><div>${safe(receipt.footer)}</div>`;
+    ${grouped ? `<footer>${safe(receipt.footer)}</footer>` : `<hr><div>${safe(receipt.footer)}</div>`}`;
   return receiptCopyLabels(bill).filter(copy => !venueOnly || copy === "VENUE").map(copy => ({
-    copy, article: `<article class="receipt-shell" data-copy="${copy}"><header>${copy} COPY</header>${content(copy === "VENUE")}</article>`
+    copy, article: `<article class="receipt-shell${grouped ? " grouped" : ""}" data-copy="${copy}"><header>${copy} COPY</header>${content(copy === "VENUE")}</article>`
   }));
 }
 
@@ -188,17 +194,26 @@ function wrapReceiptSheets(billNumber: string, copies: string): string {
     .receipt-items th {border-bottom:1px dashed black}
     .receipt-items :is(th,td):first-child {padding-right:1ch;overflow-wrap:anywhere}
     .receipt-items :is(th,td):last-child {width:1%;min-width:10ch;text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
-    .receipt-sections {width:100%;border-collapse:collapse;margin:.55em 0 .4em;border-block:1px solid black;font-size:11px}
-    .receipt-sections caption {text-align:right;font-size:10px}
-    .receipt-sections th,.receipt-sections td {padding:.22em .15em;text-align:right;vertical-align:top}
-    .receipt-sections thead th {border-bottom:1px dashed black;white-space:nowrap}
-    .receipt-sections :is(th,td) + :is(th,td) {padding-left:.7ch}
-    .receipt-sections thead th:first-child,.receipt-sections .section-item td:first-child {text-align:left}
-    .receipt-sections .section-item td:first-child {width:100%;overflow-wrap:anywhere}
-    .receipt-sections .section-item td:not(:first-child),.section-summary td {white-space:nowrap}
-    .receipt-sections .section-name th {border-top:1px dashed black;text-align:left}
-    .receipt-sections .section-summary th {font-weight:normal}
-    .receipt-sections .section-summary:last-child {font-weight:bold}
+    .grouped {padding:2mm 1mm;font:12px/1.35 Arial,sans-serif;font-variant-numeric:tabular-nums}
+    .grouped header {font-weight:normal}
+    .grouped .receipt-brand {margin:4px 0 0}
+    .grouped .receipt-brand-title {font:bold 17px Arial;letter-spacing:1px}
+    .grouped .receipt-brand-subtitle {font-size:12px;margin-top:1px}
+    .grouped .receipt-info {margin-top:5px;font:11px/1.3 Arial}
+    .grouped .meta {border-top:1px dashed;margin-top:8px;padding-top:5px}
+    .receipt-section {border-top:1px solid;margin-top:7px;padding-top:5px}
+    .receipt-section h2 {margin:0 0 3px;font-size:12px;font-weight:700;letter-spacing:.05em;text-transform:uppercase}
+    .receipt-section table {width:100%;border-collapse:collapse;table-layout:fixed;margin-bottom:3px}
+    .receipt-section .qty {width:13%}
+    .receipt-section .rate {width:24%}
+    .receipt-section .amt {width:21%}
+    .receipt-section th,.receipt-section td {text-align:right;vertical-align:top;padding:3px 0 3px 2px}
+    .receipt-section th:first-child,.receipt-section td:first-child {text-align:left;padding:3px 5px 3px 0}
+    .receipt-section thead th,.receipt-section tbody {border-bottom:1px dashed}
+    .grouped .amount {line-height:1.4}
+    .section-summary:last-child {font-weight:bold;margin-top:2px}
+    .grouped .receipt-total {font-size:14px;border-block:3px double;margin:9px 0 4px;padding:4px 0}
+    .grouped footer {text-align:center;margin:8px 0 3px}
     .item-detail {font-size:11px}
     .receipt-total {border-top:1px dashed black;margin-top:.25em;padding-top:.25em;font-weight:bold}
     .amount {display:grid;grid-template-columns:minmax(0,1fr) auto;gap:1ch}
