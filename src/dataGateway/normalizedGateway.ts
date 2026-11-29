@@ -26,6 +26,8 @@ import {
   loadNormalizedAppDataOverlay,
   loadNormalizedAuditLogs,
   loadNormalizedExpenseAdminData,
+  loadRecentExpenseRows,
+  mapNormalizedExpense,
   loadNormalizedLiveData,
   loadNormalizedLiveDataByIds,
   loadNormalizedStockMovements
@@ -556,7 +558,7 @@ export function createNormalizedRemoteDataGateway(_flags: BackendFeatureFlags): 
             }
             // A staff member can receive events from more than one organization.
             // Apply changes only to the organization selected by this snapshot.
-            if (_flags.normalizedCatalogEdit && event.organization_id !== await resolveNormalizedOrganizationId(client)) return;
+            if ((_flags.normalizedCatalogEdit || event.entity_type === "expense") && event.organization_id !== await resolveNormalizedOrganizationId(client)) return;
             const overlay = await loadNormalizedRealtimeOverlay(event, _flags, client);
             if (!active) return;
             if (overlay.requiresFullRefresh) {
@@ -565,9 +567,15 @@ export function createNormalizedRemoteDataGateway(_flags: BackendFeatureFlags): 
                 refreshedSlices: overlay.refreshedSlices
               };
             } else {
+              const appData = mergeNormalizedAppDataOverlay(lastSnapshot.appData, overlay.appData, overlay.editedCatalogItem, overlay.savedCombo);
+              if (overlay.expenseChange) {
+                const { id, current } = overlay.expenseChange;
+                appData.expenses = appData.expenses.filter(expense => expense.id !== id);
+                if (current) appData.expenses.unshift(current);
+              }
               lastSnapshot = {
                 ...lastSnapshot,
-                appData: mergeNormalizedAppDataOverlay(lastSnapshot.appData, overlay.appData, overlay.editedCatalogItem, overlay.savedCombo),
+                appData,
                 version: overlay.appStateVersion ?? lastSnapshot.version,
                 sourceMutationId: overlay.sourceMutationId,
                 refreshedSlices: overlay.refreshedSlices
@@ -610,12 +618,13 @@ export function createNormalizedRemoteDataGateway(_flags: BackendFeatureFlags): 
             let snapshot: RemoteAppDataSnapshot;
             if (!joined && previous && !needsFullRecovery) {
               const org = await resolveNormalizedOrganizationId(client);
-              const [live, catalogEdits, categories, combos] = await Promise.all([
+              const [live, catalogEdits, categories, combos, expenses] = await Promise.all([
                 loadNormalizedLiveData(org, client),
                 _flags.normalizedCatalogEdit ? loadMissedCatalogEdits(org, previous.appData.inventoryItems, client) : [],
                 _flags.normalizedCatalogEdit ? loadInventoryCategoryNames(org, client) : undefined,
                 _flags.normalizedComboReads ? loadMissedComboDefinitions(org, previous.appData.combos, client,
-                  _flags.normalizedComboDefinition || previous.appData.combos.some(combo => combo.definitionRevision !== undefined)) : []
+                  _flags.normalizedComboDefinition || previous.appData.combos.some(combo => combo.definitionRevision !== undefined)) : [],
+                _flags.normalizedOneOffExpenses ? loadRecentExpenseRows(org, client) : undefined
               ]);
               // Snapshot stock history is read after the catalog. Repair both history
               // slices when the first subscription finds intervening item writes.
@@ -632,7 +641,7 @@ export function createNormalizedRemoteDataGateway(_flags: BackendFeatureFlags): 
                   (row.status !== "closed" || (row.closeDisposition === "hopped" && !row.closedBillId))).map((row) => row.id),
                 customerTabIds: previous.appData.customerTabs.filter((row) => row.status === "open" && !tabs.has(row.id)).map((row) => row.id)
               }, client);
-              const appData = mergeNormalizedAppDataOverlay(previous.appData, { ...live, ...(movements ? { stockMovements: movements } : {}), ...(audits ? { auditLogs: audits } : {}), ...(categories ? { inventoryCategories: categories } : {}) });
+              const appData = mergeNormalizedAppDataOverlay(previous.appData, { ...live, ...(expenses ? { expenses: expenses.map(mapNormalizedExpense) } : {}), ...(movements ? { stockMovements: movements } : {}), ...(audits ? { auditLogs: audits } : {}), ...(categories ? { inventoryCategories: categories } : {}) });
               const withCombos = combos.reduce((data, combo) => mergeNormalizedAppDataOverlay(data, {}, undefined, combo), appData);
               snapshot = { ...previous, refreshedSlices: combos.length ? ["combos", "audit_logs", ...(catalogChanged ? ["catalog", ...(_flags.normalizedStockMovement ? ["stock_movements"] : [])] : [])] : catalogChanged ? ["catalog", "audit_logs", ...(movements ? ["stock_movements"] : [])] : [], appData: catalogEdits.reduce(
                 (data, item) => mergeNormalizedAppDataOverlay(data, {}, item), mergeNormalizedAppDataOverlay(withCombos, gone)
@@ -641,6 +650,7 @@ export function createNormalizedRemoteDataGateway(_flags: BackendFeatureFlags): 
               snapshot = await loadNormalizedBootstrapSnapshot();
               if (_flags.normalizedCatalogEdit) snapshot = { ...snapshot, refreshedSlices: ["catalog", ...(_flags.normalizedStockMovement ? ["stock_movements"] : [])] };
             }
+            if (_flags.normalizedOneOffExpenses) snapshot = { ...snapshot, refreshedSlices: [...(snapshot.refreshedSlices ?? []), "expenses"] };
             joined = true;
             if (active) {
               needsFullRecovery = false;

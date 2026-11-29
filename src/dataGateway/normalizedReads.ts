@@ -237,6 +237,8 @@ interface CustomerTabComboApplicationRow extends ComboApplicationRow {
 }
 
 interface ExpenseRow {
+  organization_id?: string;
+  updated_at?: string;
   id: string;
   title: string;
   category: string | null;
@@ -863,6 +865,8 @@ export function mapNormalizedExpense(row: ExpenseRow): Expense {
   const raw = toRecord(row.raw_data);
   return {
     id: row.id,
+    remoteRevision: row.updated_at,
+    remoteOrganizationId: row.organization_id,
     title: toStringValue(raw.title, row.title),
     category: toStringValue(raw.category, row.category ?? "Miscellaneous"),
     amount: toNumberValue(raw.amount, row.amount),
@@ -1286,23 +1290,26 @@ export async function loadNormalizedComboData(
   }
 }
 
+const EXPENSE_COLUMNS = "id, title, category, amount, payment_mode, cash_amount, upi_amount, spent_at, notes, created_by_user_id, raw_data, updated_at, organization_id";
+
+export async function loadRecentExpenseRows(organizationId: string, client: SupabaseClient) {
+  return readMany<ExpenseRow>(client.from("expenses").select(EXPENSE_COLUMNS)
+    .eq("organization_id", organizationId).order("spent_at", { ascending: false })
+    .order("id", { ascending: false }).limit(200), "loading normalized expenses");
+}
+
+export async function loadExpenseById(organizationId: string, id: string, client: SupabaseClient) {
+  const rows = await readMany<ExpenseRow>(client.from("expenses").select(EXPENSE_COLUMNS)
+    .eq("organization_id", organizationId).eq("id", id), "refreshing the changed expense");
+  return rows.length ? mapNormalizedExpense(rows[0]) : null;
+}
+
 export async function loadNormalizedExpenseAdminData(
   organizationId: string,
   client: SupabaseClient = getSupabaseClient()
 ): Promise<NormalizedExpenseAdminData> {
   const [expenses, expenseTemplates, expenseTemplateOverrides] = await Promise.all([
-    readMany<ExpenseRow>(
-      client
-        .from("expenses")
-        .select(
-          "id, title, category, amount, payment_mode, cash_amount, upi_amount, spent_at, notes, created_by_user_id, raw_data"
-        )
-        .eq("organization_id", organizationId)
-        .order("spent_at", { ascending: false })
-        .order("id", { ascending: false })
-        .limit(200),
-      "loading normalized expenses"
-    ),
+    loadRecentExpenseRows(organizationId, client),
     readMany<ExpenseTemplateRow>(
       client
         .from("expense_templates")

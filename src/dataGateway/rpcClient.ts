@@ -1,4 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { isExpenseCommand, type ExpenseCreatePayload, type ExpenseDeletePayload } from "../operationalSync";
+import { tabRevisionToken } from "./tabComboReceipt";
 import { getSupabaseClient } from "../backend";
 import type { ComboAvailabilityPayload, ComboDefinitionPayload, CatalogItemEditPayload, InventoryItemCreationPayload, InventoryItemAvailabilityPayload, InventoryStockMovementPayload, OperationalMutation, OperationalMutationKind } from "../operationalSync";
 import { loadNormalizedCombosByIds, loadNormalizedLiveDataByIds, loadNormalizedAuditLogsByIds, loadNormalizedInventoryItemsByIds, loadNormalizedStockMovementsByIds } from "./normalizedReads";
@@ -9,6 +11,8 @@ import type { OperationalRpcCommitResult } from "./types";
 const OPERATIONAL_RPC_TIMEOUT_MS = 15_000;
 
 export const OPERATIONAL_RPC_FUNCTION_NAMES: Record<OperationalMutationKind, string> = Object.freeze({
+  createExpense: "commit_one_off_expense",
+  deleteExpense: "commit_one_off_expense",
   setComboAvailability: "commit_combo_availability",
   saveComboDefinition: "commit_combo_definition",
   createInventoryItem: "commit_inventory_item_creation",
@@ -230,8 +234,9 @@ export async function invokeOperationalMutationRpc(
 ): Promise<OperationalRpcCommitResult> {
   const client = options.client ?? getSupabaseClient();
   const organizationId = options.organizationId ?? (await resolveNormalizedOrganizationId(client));
+  const expenseCommand = isExpenseCommand(mutation.kind);
   const comboCommand = mutation.kind === "saveComboDefinition" || mutation.kind === "setComboAvailability";
-  if ((comboCommand || mutation.kind === "createInventoryItem" || mutation.confirmTabCombo) && (!mutation.organizationId || mutation.organizationId !== organizationId)) {
+  if ((expenseCommand || comboCommand || mutation.kind === "createInventoryItem" || mutation.confirmTabCombo) && (!mutation.organizationId || mutation.organizationId !== organizationId)) {
     throw new Error("This command belongs to a different or unverified venue. Restore the original venue before retrying.");
   }
   const canonicalHop = mutation.kind === "hopSession" && Boolean(mutation.hopRevision);
@@ -251,11 +256,11 @@ export async function invokeOperationalMutationRpc(
   const availability = mutation.kind === "setInventoryItemAvailability" ? mutation.payload as InventoryItemAvailabilityPayload : undefined;
   const creation = mutation.kind === "createInventoryItem" ? mutation.payload as InventoryItemCreationPayload : undefined;
   const inventoryCommand = Boolean(creation) || catalogEdit || stockCommand || Boolean(availability);
-  const payload = canonicalHop || rejection || inventoryCommand || comboCommand ? {
+  const payload = canonicalHop || rejection || inventoryCommand || comboCommand || expenseCommand ? {
     organization_id: organizationId, mutation_id: mutation.id, mutation_kind: mutation.kind,
-    ...(comboCommand ? { user_id: mutation.userId } : {}),
+    ...(comboCommand || expenseCommand ? { user_id: mutation.userId } : {}),
     entity_type: mutation.entityType, entity_id: mutation.entityId,
-    payload: inventoryCommand || comboCommand ? mutation.payload : rejection
+    payload: inventoryCommand || comboCommand || expenseCommand ? mutation.payload : rejection
       ? { reason: rejectedEntity.closeReason, audit_log_id: auditId, expected_revision: mutation.rejectionRevision }
       : { effective_ended_at: session.endedAt, audit_log_id: auditId, expected_revision: mutation.hopRevision }
   } : buildOperationalRpcPayload(mutation, organizationId);
@@ -286,6 +291,30 @@ export async function invokeOperationalMutationRpc(
   });
   if (mutation.kind === "applyCustomerTabCombo" && mutation.confirmTabCombo) {
     mapped.tabComboCommit = readTabComboReceipt(mutation, organizationId, toRecord(result.data), mapped.changedRows ?? {});
+  }
+  if (expenseCommand) {
+    const row = toRecord(result.data);
+    const audit = toRecord(row.audit_log);
+    const command = mutation.payload as ExpenseCreatePayload | ExpenseDeletePayload;
+    const action = mutation.kind === "createExpense" ? "expense_created" : "expense_deleted";
+    const expense = toRecord(row.expense);
+    const checkedIds = (key: string, id: unknown) => {
+      const values = mapped.changedRows?.[key];
+      return Array.isArray(values) && values.length === 1 && values[0] === id;
+    };
+    if (row.organization_id !== organizationId || row.actor_id !== mutation.userId || row.mutation_kind !== mutation.kind ||
+        row.entity_type !== "expense" || row.entity_id !== mutation.entityId || row.mutation_id !== mutation.id || !mapped.eventId ||
+        !checkedIds("expenses", mutation.entityId) || !checkedIds("audit_logs", command.audit_log_id) || !checkedIds("operational_events", mapped.eventId) ||
+        audit.id !== command.audit_log_id || audit.entityId !== mutation.entityId || audit.entityType !== "expense" ||
+        audit.action !== action || audit.userId !== mutation.userId ||
+        ("expense" in command ? (expense.id !== mutation.entityId || !tabRevisionToken(expense.remoteRevision) ||
+          expense.createdByUserId !== mutation.userId || expense.title !== command.expense.title || expense.category !== command.expense.category ||
+          expense.paymentMode !== command.expense.paymentMode || expense.amount !== command.expense.amount ||
+          expense.cashAmount !== command.expense.cashAmount || expense.upiAmount !== command.expense.upiAmount ||
+          tabRevisionToken(expense.spentAt) !== tabRevisionToken(command.expense.spentAt) ||
+          (expense.notes ?? undefined) !== command.expense.notes) : row.expense !== null)) {
+      throw new Error("The expense receipt could not be verified. Recover the original action in Live actions.");
+    }
   }
   if (comboCommand) {
     const row = toRecord(result.data);

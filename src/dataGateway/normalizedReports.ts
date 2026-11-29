@@ -26,7 +26,7 @@ const PAYMENT_SELECT_COLUMNS =
   "id, bill_id, mode, amount, paid_at, received_by_user_id, settlement_group_id, related_checkout_bill_id, raw_data";
 
 const EXPENSE_SELECT_COLUMNS =
-  "id, title, category, amount, payment_mode, cash_amount, upi_amount, spent_at, notes, created_by_user_id, raw_data";
+  "id, title, category, amount, payment_mode, cash_amount, upi_amount, spent_at, notes, created_by_user_id, raw_data, updated_at, organization_id";
 
 interface NormalizedQueryResult<T> {
   data: T | null;
@@ -129,6 +129,8 @@ interface CustomerTabActivityRow {
 }
 
 interface ExpenseRow {
+  organization_id?: string;
+  updated_at?: string;
   id: string;
   title: string;
   category: string | null;
@@ -298,6 +300,8 @@ export function mapNormalizedExpense(row: ExpenseRow): Expense {
   const paymentMode = toOptionalString(raw.paymentMode) ?? toOptionalString(row.payment_mode);
   return {
     id: row.id,
+    remoteRevision: row.updated_at,
+    remoteOrganizationId: row.organization_id,
     title: toStringValue(row.title, toStringValue(raw.title, "Expense")),
     category: toStringValue(row.category, toStringValue(raw.category, "Miscellaneous")),
     amount: toNumberValue(raw.amount, row.amount),

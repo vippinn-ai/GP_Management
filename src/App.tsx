@@ -228,6 +228,9 @@ import {
   savePendingOperationalMutations,
   shouldReapplyAcknowledgedOperationalMutation,
   type ComboDefinitionPayload,
+  isExpenseCommand,
+  type ExpenseCreatePayload,
+  type ExpenseDeletePayload,
   type InventoryItemCreationPayload,
   type OperationalMutation,
   type OperationalMutationKind,
@@ -705,6 +708,7 @@ export default function App() {
     spentAt: todayDateKey,
     notes: ""
   });
+  const expenseDraftRef = useRef<{ id: string; form: typeof expenseForm } | null>(null);
   const [expenseTemplateForm, setExpenseTemplateForm] = useState<ExpenseTemplate>({
     id: "",
     title: "",
@@ -943,6 +947,7 @@ export default function App() {
         (BACKEND_FEATURE_FLAGS.normalizedCatalogEdit && snapshot.refreshedSlices?.includes("catalog"))) {
       setInventoryReportRefreshSignal(previous => previous + 1);
     }
+    if (snapshot.refreshedSlices?.includes("expenses")) setNormalizedReportRefreshSignal(previous => previous + 1);
     if (snapshot.refreshedSlices?.includes("bills")) {
       setNormalizedBillRegisterRefreshSignal((previous) => previous + 1);
     }
@@ -2514,6 +2519,14 @@ export default function App() {
               updatePendingOperationalMutations((previous) =>
                 previous.map((entry) => rewriteCustomerTabLineReference(entry, lineReconciliation))
               );
+            }
+            if (isExpenseCommand(mutation.kind)) {
+              setNormalizedReportRefreshSignal(previous => previous + 1);
+              const draft = expenseDraftRef.current;
+              if (draft?.id === mutation.id) {
+                expenseDraftRef.current = null;
+                setExpenseForm(current => current === draft.form ? blankExpenseForm() : current);
+              }
             }
             if (mutation.kind === "recordInventoryStockMovement" && stockMovementDraftIdRef.current === mutation.id) {
               stockMovementDraftIdRef.current = null;
@@ -7162,58 +7175,62 @@ export default function App() {
     })();
   }
 
+  function blankExpenseForm(): typeof expenseForm {
+    return { title: "", category: "Utilities", amount: 0, paymentMode: "cash", cashAmount: 0,
+      upiAmount: 0, spentAt: toBusinessDayKey(new Date()), notes: "" };
+  }
+
+  function hasPendingExpense(kind: "createExpense" | "deleteExpense", matches: (entry: OperationalMutation) => boolean) {
+    return pendingOperationalMutationsRef.current.some(entry => entry.kind === kind &&
+      canViewPendingMutation(entry, operationalViewer()) && matches(entry));
+  }
+
+  async function submitExpenseCommand(kind: "createExpense" | "deleteExpense", id: string, payload: ExpenseCreatePayload | ExpenseDeletePayload) {
+    const org = getCachedNormalizedOrganizationId();
+    if (!org || org !== displayedOrganizationRef.current) {
+      showLiveSyncAlert("Refresh this venue before changing an expense.");
+      return;
+    }
+    const mutation = createOperationalMutation(kind, kind === "createExpense" ? "Saving expense" : "Deleting expense",
+      "expense", id, payload, { retryPolicy: "manual", optimistic: false, acknowledgementRequired: true });
+    if (!mutation) return;
+    mutation.organizationId = org;
+    if (kind === "createExpense") expenseDraftRef.current = { id: mutation.id, form: expenseForm };
+    const outcome = await commitCriticalOperationalChange(mutation, `${kind}:${id}`);
+    if (outcome.status !== "synced" && canViewPendingMutation(mutation, operationalViewer())) {
+      showLiveSyncAlert(`${outcome.failureReason} Review the original expense action in Live actions.`);
+    }
+  }
+
   function createExpense(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const expenseCashAmount =
-      expenseForm.paymentMode === "cash" ? expenseForm.amount : expenseForm.paymentMode === "split" ? expenseForm.cashAmount : 0;
-    const expenseUpiAmount =
-      expenseForm.paymentMode === "upi" ? expenseForm.amount : expenseForm.paymentMode === "split" ? expenseForm.upiAmount : 0;
-    const expenseAmount = expenseCashAmount + expenseUpiAmount;
-    if (
-      !activeUser ||
-      !canCreateExpenses ||
-      expenseAmount <= 0 ||
-      (expenseForm.paymentMode === "split" && (expenseCashAmount <= 0 || expenseUpiAmount <= 0)) ||
-      !expenseForm.title.trim()
-    ) {
+    const cashAmount = expenseForm.paymentMode === "cash" ? expenseForm.amount : expenseForm.paymentMode === "split" ? expenseForm.cashAmount : 0;
+    const upiAmount = expenseForm.paymentMode === "upi" ? expenseForm.amount : expenseForm.paymentMode === "split" ? expenseForm.upiAmount : 0;
+    const amount = (Math.round(cashAmount * 100) + Math.round(upiAmount * 100)) / 100;
+    if (!activeUser || !canCreateExpenses || amount <= 0 || !expenseForm.title.trim() ||
+        (expenseForm.paymentMode === "split" && (cashAmount <= 0 || upiAmount <= 0))) return;
+    const expense: ExpenseCreatePayload["expense"] = {
+      title: expenseForm.title.trim(), category: expenseForm.category.trim(), amount, paymentMode: expenseForm.paymentMode,
+      cashAmount, upiAmount, spentAt: new Date(`${expenseForm.spentAt}T12:00:00`).toISOString(),
+      notes: expenseForm.notes.trim() || undefined
+    };
+    if (backendConfigured && hasPendingExpense("createExpense", entry =>
+      JSON.stringify((entry.payload as ExpenseCreatePayload).expense) === JSON.stringify(expense))) {
+      showLiveSyncAlert("This expense is awaiting confirmation. Review the original action in Live actions.");
+      return;
+    }
+    const id = createId("expense");
+    if (backendConfigured && BACKEND_FEATURE_FLAGS.normalizedOneOffExpenses) {
+      void submitExpenseCommand("createExpense", id, { expense, audit_log_id: createId("audit") });
       return;
     }
     void commitAppDataChange("Saving expense...", (draft) => {
-      const expenseId = createId("expense");
-      draft.expenses.unshift({
-        id: expenseId,
-        title: expenseForm.title.trim(),
-        category: expenseForm.category.trim(),
-        amount: expenseAmount,
-        paymentMode: expenseForm.paymentMode,
-        cashAmount: expenseCashAmount,
-        upiAmount: expenseUpiAmount,
-        spentAt: new Date(`${expenseForm.spentAt}T12:00:00`).toISOString(),
-        notes: expenseForm.notes.trim() || undefined,
-        createdByUserId: activeUser.id
-      });
-      addAuditLog(
-        draft,
-        activeUser.id,
-        "expense_created",
-        "expense",
-        expenseId,
-        expenseForm.paymentMode === "split"
-          ? `Logged SPLIT expense ${expenseForm.title.trim()} for ${currency(expenseAmount)} (Cash ${currency(expenseCashAmount)}, UPI ${currency(expenseUpiAmount)}).`
-          : `Logged ${expenseForm.paymentMode.toUpperCase()} expense ${expenseForm.title.trim()} for ${currency(expenseAmount)}.`
-      );
-    }, () => {
-      setExpenseForm({
-        title: "",
-        category: "Utilities",
-        amount: 0,
-        paymentMode: "cash",
-        cashAmount: 0,
-        upiAmount: 0,
-        spentAt: toBusinessDayKey(now),
-        notes: ""
-      });
-    });
+      draft.expenses.unshift({ ...expense, id, createdByUserId: activeUser.id });
+      addAuditLog(draft, activeUser.id, "expense_created", "expense", id,
+        expense.paymentMode === "split"
+          ? `Logged SPLIT expense ${expense.title} for ${currency(amount)} (Cash ${currency(cashAmount)}, UPI ${currency(upiAmount)}).`
+          : `Logged ${expense.paymentMode.toUpperCase()} expense ${expense.title} for ${currency(amount)}.`);
+    }, () => setExpenseForm(blankExpenseForm()));
   }
 
   function saveExpenseTemplate(event: FormEvent<HTMLFormElement>) {
@@ -7286,6 +7303,21 @@ export default function App() {
 
   function deleteExpense(expenseId: string) {
     if (!activeUser || !canDeleteExpenses) {
+      return;
+    }
+    if (backendConfigured && hasPendingExpense("deleteExpense", entry => entry.entityId === expenseId)) {
+      showLiveSyncAlert("This deletion is awaiting confirmation. Review the original action in Live actions.");
+      return;
+    }
+    if (backendConfigured && BACKEND_FEATURE_FLAGS.normalizedOneOffExpenses) {
+      // The date-range report can include records older than the bootstrap cache.
+      const displayed = filteredExpenses.find(entry => entry.id === expenseId);
+      if (!displayed?.remoteRevision || !tabRevisionToken(displayed.remoteRevision) ||
+          displayed.remoteOrganizationId !== displayedOrganizationRef.current) {
+        showLiveSyncAlert("Refresh the report and review the expense before deleting it.");
+        return;
+      }
+      void submitExpenseCommand("deleteExpense", expenseId, { expected_revision: displayed.remoteRevision, audit_log_id: createId("audit") });
       return;
     }
     void commitAppDataChange("Deleting expense...", (draft) => {

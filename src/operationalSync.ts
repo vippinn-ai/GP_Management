@@ -5,6 +5,7 @@ import type {
   Customer,
   CustomerTab,
   CustomerTabItem,
+  Expense,
   InventoryItem,
   Session,
   SessionComboApplication,
@@ -25,6 +26,8 @@ import {
 export const PENDING_OPERATION_STORAGE_KEY = "game-parlour-management-system/pending-operations/v1";
 
 export type OperationalMutationKind =
+  | "createExpense"
+  | "deleteExpense"
   | "editInventoryItem"
   | "setComboAvailability"
   | "saveComboDefinition"
@@ -312,7 +315,19 @@ export interface CatalogItemEditPayload {
   stock?: { expected: number; quantity: number };
 }
 
+export type ExpenseCreatePayload = {
+  expense: Required<Pick<Expense, "title" | "category" | "amount" | "paymentMode" | "cashAmount" | "upiAmount" | "spentAt">> & Pick<Expense, "notes">;
+  audit_log_id: string;
+};
+export type ExpenseDeletePayload = { expected_revision: string; audit_log_id: string };
+
+export function isExpenseCommand(kind: OperationalMutationKind) {
+  return kind === "createExpense" || kind === "deleteExpense";
+}
+
 export type OperationalMutationPayload =
+  | ExpenseCreatePayload
+  | ExpenseDeletePayload
   | ComboAvailabilityPayload
   | ComboDefinitionPayload
   | InventoryItemCreationPayload
@@ -353,7 +368,7 @@ export interface OperationalMutation {
   createdAt: string;
   baseVersion: number;
   status: OperationalSyncStatus;
-  entityType: "session" | "customer_tab" | "inventory_item" | "combo";
+  entityType: "session" | "customer_tab" | "inventory_item" | "combo" | "expense";
   entityId: string;
   payload: OperationalMutationPayload;
   failureReason?: string;
@@ -444,7 +459,7 @@ export function findPendingInventoryCreation(
 }
 
 export function hasPinnedOperationalCommand(mutation: OperationalMutation): boolean {
-  return (mutation.kind === "applyCustomerTabCombo" && mutation.confirmTabCombo === true) || mutation.kind === "setComboAvailability" || mutation.kind === "saveComboDefinition" || mutation.kind === "createInventoryItem" || mutation.kind === "setInventoryItemAvailability" || mutation.kind === "recordInventoryStockMovement" || mutation.kind === "editInventoryItem" || (mutation.kind === "hopSession" && Boolean(mutation.hopRevision)) ||
+  return isExpenseCommand(mutation.kind) || (mutation.kind === "applyCustomerTabCombo" && mutation.confirmTabCombo === true) || mutation.kind === "setComboAvailability" || mutation.kind === "saveComboDefinition" || mutation.kind === "createInventoryItem" || mutation.kind === "setInventoryItemAvailability" || mutation.kind === "recordInventoryStockMovement" || mutation.kind === "editInventoryItem" || (mutation.kind === "hopSession" && Boolean(mutation.hopRevision)) ||
     ((mutation.kind === "rejectSession" || mutation.kind === "rejectCustomerTab") && Boolean(mutation.rejectionRevision));
 }
 
@@ -640,6 +655,8 @@ function getSessionPayload(mutation: OperationalMutation): StartSessionPayload {
 export function validateOperationalMutation(appData: AppData, mutation: OperationalMutation): OperationalValidationResult {
   switch (mutation.kind) {
     case "setComboAvailability":
+    case "createExpense":
+    case "deleteExpense":
     case "saveComboDefinition":
     case "createInventoryItem":
     case "setInventoryItemAvailability":
@@ -1123,7 +1140,7 @@ export function applyOperationalMutation(
 type OperationalViewer = { userId?: string | null; organizationId?: string };
 
 export function canViewPendingMutation(mutation: OperationalMutation, viewer?: OperationalViewer) {
-  if (mutation.kind !== "applyCustomerTabCombo" || !mutation.confirmTabCombo) return true;
+  if (!isExpenseCommand(mutation.kind) && !(mutation.kind === "applyCustomerTabCombo" && mutation.confirmTabCombo)) return true;
   return Boolean(viewer?.userId && viewer.organizationId &&
     mutation.userId === viewer.userId && mutation.organizationId === viewer.organizationId);
 }

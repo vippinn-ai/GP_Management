@@ -349,6 +349,8 @@ export interface AuditLog {
 }
 
 export interface Expense {
+  remoteOrganizationId?: string;
+  remoteRevision?: string;
   id: string;
   title: string;
   category: string;

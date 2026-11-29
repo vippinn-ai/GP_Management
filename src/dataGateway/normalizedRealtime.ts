@@ -6,6 +6,7 @@ import { resolveNormalizedOrganizationId } from "./normalizedOrganization";
 import {
   loadNormalizedInventoryItemsByIds,
   loadInventoryCategoryNames,
+  loadExpenseById,
   loadNormalizedCombosByIds,
   loadNormalizedAppDataOverlay,
   loadNormalizedAuditLogsByIds,
@@ -29,6 +30,7 @@ export interface OperationalEventRow {
 export interface NormalizedRealtimeOverlay {
   appData: Partial<AppData>;
   savedCombo?: AppData["combos"][number];
+  expenseChange?: { id: string; current: AppData["expenses"][number] | null };
   editedCatalogItem?: AppData["inventoryItems"][number];
   refreshedSlices: string[];
   appStateVersion?: number;
@@ -203,6 +205,16 @@ export async function loadNormalizedRealtimeOverlay(
   const refreshedSlices: string[] = [];
   const appData: Partial<AppData> = {};
 
+  // Re-read the current row: a delayed create event can arrive after deletion.
+  if (event.entity_type === "expense" && ["create_one_off_expense", "delete_one_off_expense"].includes(event.event_type)) {
+    const [current, audits] = await Promise.all([
+      loadExpenseById(event.organization_id, event.entity_id, client),
+      loadNormalizedAuditLogsByIds(event.organization_id, plan.auditLogIds, client)
+    ]);
+    return { appData: { auditLogs: audits }, expenseChange: { id: event.entity_id, current },
+      sourceMutationId, refreshedSlices: ["expenses", "audit_logs"], requiresFullRefresh: false };
+  }
+
   if ((event.event_type === "combo_definition_saved" || event.event_type === "combo_availability_changed") && event.entity_type === "combo" && _flags.normalizedComboReads) {
     const [combos, audits] = await Promise.all([loadNormalizedCombosByIds(event.organization_id, [event.entity_id], client),
       loadNormalizedAuditLogsByIds(event.organization_id, plan.auditLogIds, client)]);
@@ -240,7 +252,7 @@ export async function loadNormalizedRealtimeOverlay(
   if (plan.requiresFullRefresh) {
     return {
       appData,
-      refreshedSlices: ["full_app_state"],
+      refreshedSlices: ["full_app_state", ...(changedRowIds(getOperationalEventChangedRows(event), "expenses").length ? ["expenses"] : [])],
       appStateVersion,
       sourceMutationId,
       requiresFullRefresh: true

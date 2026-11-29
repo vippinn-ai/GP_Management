@@ -18,6 +18,7 @@ export interface BackendFeatureFlags {
   normalizedCatalogEdit: boolean;
   normalizedComboAvailability: boolean;
   normalizedComboDefinition: boolean;
+  normalizedOneOffExpenses: boolean;
   normalizedInventoryCreation: boolean;
   normalizedInventoryAvailability: boolean;
   normalizedStockMovement: boolean;
@@ -45,6 +46,7 @@ export const DEFAULT_BACKEND_FEATURE_FLAGS: BackendFeatureFlags = Object.freeze(
   normalizedCatalogEdit: false,
   normalizedComboAvailability: false,
   normalizedComboDefinition: false,
+  normalizedOneOffExpenses: false,
   normalizedInventoryCreation: false,
   normalizedInventoryAvailability: false,
   normalizedStockMovement: false,
@@ -74,6 +76,7 @@ const ENV_FLAG_NAMES: Record<BackendFeatureFlagKey, keyof ImportMetaEnv> = {
   normalizedCatalogEdit: "VITE_BACKEND_NORMALIZED_CATALOG_EDIT",
   normalizedComboAvailability: "VITE_BACKEND_NORMALIZED_COMBO_AVAILABILITY",
   normalizedComboDefinition: "VITE_BACKEND_NORMALIZED_COMBO_DEFINITION",
+  normalizedOneOffExpenses: "VITE_BACKEND_NORMALIZED_ONE_OFF_EXPENSES",
   normalizedInventoryCreation: "VITE_BACKEND_NORMALIZED_INVENTORY_CREATION",
   normalizedInventoryAvailability: "VITE_BACKEND_NORMALIZED_INVENTORY_AVAILABILITY",
   normalizedStockMovement: "VITE_BACKEND_NORMALIZED_STOCK_MOVEMENT",
@@ -111,6 +114,9 @@ export function resolveBackendFeatureFlags(
   }
   if (merged.normalizedComboDefinition && !(merged.normalizedCatalogEdit && merged.normalizedComboReads)) {
     throw new Error("Normalized combo definitions require combo reads and catalog recovery.");
+  }
+  if (merged.normalizedOneOffExpenses && !(merged.normalizedGameHop && merged.normalizedReportReads)) {
+    throw new Error("Normalized one-off expenses require normalized reports and realtime recovery.");
   }
   if (merged.normalizedInventoryCreation && !merged.normalizedCatalogEdit) {
     throw new Error("Normalized inventory creation requires catalog edit recovery.");

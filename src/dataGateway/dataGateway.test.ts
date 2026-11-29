@@ -340,6 +340,7 @@ describe("data gateway feature flags", () => {
       normalizedCatalogEdit: false,
       normalizedComboAvailability: false,
       normalizedComboDefinition: false,
+      normalizedOneOffExpenses: false,
       normalizedInventoryCreation: false,
       normalizedInventoryAvailability: false,
       normalizedStockMovement: false,
