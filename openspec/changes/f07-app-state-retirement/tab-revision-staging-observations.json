@@ -1,0 +1,172 @@
+[
+  {
+    "phase": "combo-fixture",
+    "trial": "seed",
+    "run": "f07-tab-rev-1129a",
+    "name": "F07 Combo f07-tab-rev-1129a combo-fixture seed",
+    "stageRef": "tkbdyzxwwbhkpztgjjxh",
+    "startedAt": "2026-11-29T07:56:03.608Z",
+    "entry": "/assets/index-D3-rP86K.js",
+    "sha256": "e2a4a1b05862ef384c0a28063ea58ac76afcad1c9a4abfff067be9fc9197893d",
+    "actorId": "61cc2f83-69d1-46ab-9d89-9df7f7b1e497",
+    "observerId": "54dbbe30-8b36-4059-a994-0a1d7893a24e",
+    "actions": [
+      {
+        "action": "create",
+        "price": 25,
+        "quantity": 1,
+        "inventoryItemId": "inventory-c27b52ac-e1f8-47ff-acc8-bb85eeff2c77",
+        "versionBefore": 808,
+        "mutationId": "op-6f4295e3-f4ed-497e-84f3-ef1c7b964d32",
+        "auditId": "audit-d7daf760-d100-418d-8aea-5e3565290a4d",
+        "requestMs": 31,
+        "httpMs": 299,
+        "eventId": "event-4bf233a8-7123-49a5-af82-26de4aa883a3",
+        "serverMs": 114.799,
+        "actorMs": 788,
+        "observerMs": 1803,
+        "sends": 1,
+        "definitionRevision": 1,
+        "versionAfter": 808,
+        "result": "passed"
+      }
+    ],
+    "comboId": "combo-598709a9-2181-4564-a361-a6c38b0cb84f",
+    "result": "passed"
+  },
+  {
+    "phase": "creation-candidate",
+    "trial": "sku-a",
+    "run": "f07-tab-rev-1129a",
+    "name": "F07 Catalog f07-tab-rev-1129a sku-a",
+    "stageRef": "tkbdyzxwwbhkpztgjjxh",
+    "startedAt": "2026-11-29T07:55:55.145Z",
+    "entry": "/assets/index-D3-rP86K.js",
+    "sha256": "e2a4a1b05862ef384c0a28063ea58ac76afcad1c9a4abfff067be9fc9197893d",
+    "createActorId": "61cc2f83-69d1-46ab-9d89-9df7f7b1e497",
+    "observerId": "54dbbe30-8b36-4059-a994-0a1d7893a24e",
+    "versionBefore": 808,
+    "itemId": "inventory-c27b52ac-e1f8-47ff-acc8-bb85eeff2c77",
+    "mutationId": "op-869a0040-6a61-4bcf-8ee4-e8ef39518409",
+    "auditId": "audit-65c6260d-a8a8-42fc-b6d9-295444ac803e",
+    "requestMs": 178,
+    "httpMs": 499,
+    "eventId": "event-2bccc4c0-6237-43d4-874d-dd5c6bf0892e",
+    "serverMs": 159.137,
+    "actorMs": 988,
+    "observerMs": 1392,
+    "sends": 1,
+    "versionAfter": 808,
+    "result": "passed"
+  },
+  {
+    "phase": "tab-revision-baseline",
+    "trial": "b1",
+    "run": "f07-tab-rev-1129a",
+    "name": "F07 Catalog f07-tab-rev-1129a",
+    "stageRef": "tkbdyzxwwbhkpztgjjxh",
+    "startedAt": "2026-11-29T07:57:30.145Z",
+    "entry": "/assets/index-D3-rP86K.js",
+    "sha256": "e2a4a1b05862ef384c0a28063ea58ac76afcad1c9a4abfff067be9fc9197893d",
+    "tabId": "customer-tab-713c87ee-c434-4185-af95-159414f24d00",
+    "comboId": "combo-598709a9-2181-4564-a361-a6c38b0cb84f",
+    "skuId": "inventory-c27b52ac-e1f8-47ff-acc8-bb85eeff2c77",
+    "actorId": "54dbbe30-8b36-4059-a994-0a1d7893a24e",
+    "observerId": "61cc2f83-69d1-46ab-9d89-9df7f7b1e497",
+    "versionBefore": 808,
+    "dialogs": [],
+    "rejectAttempts": [],
+    "applyCommands": [],
+    "error": "locator.click: Timeout 35000ms exceeded.",
+    "result": "failed"
+  },
+  {
+    "phase": "tab-revision-baseline",
+    "trial": "b2",
+    "run": "f07-tab-rev-1129a",
+    "name": "F07 Catalog f07-tab-rev-1129a",
+    "stageRef": "tkbdyzxwwbhkpztgjjxh",
+    "startedAt": "2026-11-29T07:58:40.314Z",
+    "entry": "/assets/index-D3-rP86K.js",
+    "sha256": "e2a4a1b05862ef384c0a28063ea58ac76afcad1c9a4abfff067be9fc9197893d",
+    "tabId": "customer-tab-713c87ee-c434-4185-af95-159414f24d00",
+    "resumedEmptyTabFrom": "b1",
+    "comboId": "combo-598709a9-2181-4564-a361-a6c38b0cb84f",
+    "skuId": "inventory-c27b52ac-e1f8-47ff-acc8-bb85eeff2c77",
+    "actorId": "54dbbe30-8b36-4059-a994-0a1d7893a24e",
+    "observerId": "61cc2f83-69d1-46ab-9d89-9df7f7b1e497",
+    "versionBefore": 808,
+    "dialogs": [
+      {
+        "type": "alert",
+        "message": "This customer tab has pending sync changes. Please wait for sync to finish before rejecting it."
+      },
+      {
+        "type": "prompt",
+        "message": "Enter reason for rejecting this consumables tab:"
+      },
+      {
+        "type": "alert",
+        "message": "The previous tab rejection is still unconfirmed. Check Live actions for its status. TypeError: Failed to fetch"
+      }
+    ],
+    "rejectAttempts": [
+      {
+        "label": "without-refresh",
+        "sent": true,
+        "expected": "2026-11-29T07:57:40.049385+00:00",
+        "server": "2026-11-29T07:58:51.673118+00:00",
+        "mutationId": "op-e6abb9fe-ca2e-4ef1-a37b-4d2e4c10e689",
+        "httpMs": 364,
+        "status": 400,
+        "eventId": null,
+        "error": "The customer tab changed. Review it before rejecting."
+      },
+      {
+        "label": "after-review"
+      }
+    ],
+    "applyCommands": [
+      {
+        "actorId": "54dbbe30-8b36-4059-a994-0a1d7893a24e",
+        "serverBefore": "2026-11-29T07:57:40.049385+00:00",
+        "sends": 1,
+        "mutationId": "op-53823991-5831-4e82-84b8-dae34a11094a",
+        "applicationId": "combo-app-ff17de1f-12ce-4e70-a250-9d1b9008ce28",
+        "lineId": "customer-tab-item-3683d59d-7aaf-4d38-913d-f642eafc692d",
+        "auditId": "audit-9585c7d1-8ef2-4dbf-8d5f-a7e543009570",
+        "eventId": "event-9fa955c7-529e-452b-9500-05fc6be4ef16",
+        "serverAfter": "2026-11-29T07:58:51.673118+00:00",
+        "receiptBefore": null,
+        "receiptAfter": null,
+        "beforeReplyRejectMs": 1433,
+        "ackVisibleMs": 1599,
+        "pendingAfter": []
+      }
+    ],
+    "openingRevision": "2026-11-29T07:57:40.049385+00:00",
+    "conflictPreservedTab": true,
+    "guardError": "client attempted an unreviewed tab revision",
+    "error": "page.waitForResponse: Timeout 35000ms exceeded while waiting for event \"response\"",
+    "result": "failed"
+  },
+  {
+    "phase": "tab-revision-reviewed-close",
+    "trial": "z1",
+    "run": "f07-tab-rev-1129a",
+    "name": "F07 Catalog f07-tab-rev-1129a",
+    "stageRef": "tkbdyzxwwbhkpztgjjxh",
+    "startedAt": "2026-11-29T07:59:45.864Z",
+    "entry": "/assets/index-D3-rP86K.js",
+    "sha256": "e2a4a1b05862ef384c0a28063ea58ac76afcad1c9a4abfff067be9fc9197893d",
+    "tabId": "customer-tab-713c87ee-c434-4185-af95-159414f24d00",
+    "expected": "2026-11-29T07:58:51.673118+00:00",
+    "server": "2026-11-29T07:58:51.673118+00:00",
+    "mutationId": "op-5be71b2f-96fe-406e-bb43-1f0464e6c48f",
+    "eventId": "event-7cbe2850-7e98-49d5-8278-bc7ae8b177be",
+    "historyRows": 1,
+    "closedWithoutBill": true,
+    "versionAfter": 808,
+    "result": "passed"
+  }
+]

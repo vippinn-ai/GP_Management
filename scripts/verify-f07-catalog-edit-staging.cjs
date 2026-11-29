@@ -26,6 +26,14 @@ async function main() {
     "combo-history",
     "combo-cleanup"
   ].includes(phase);
+  const tabRevision = [
+    "tab-revision-reviewed-close",
+    "tab-revision-baseline",
+    "tab-revision-candidate",
+    "tab-revision-peer",
+    "tab-revision-recovery",
+    "tab-revision-cleanup"
+  ].includes(phase);
   const comboAvailability = [
     "combo-availability-baseline",
     "combo-availability-candidate",
@@ -42,7 +50,8 @@ async function main() {
     "availability-denial"
   ].includes(phase);
   assert(
-    comboAvailability ||
+    tabRevision ||
+      comboAvailability ||
       comboPhase ||
       phase === "creation-cleanup" ||
       creationPhase ||
@@ -86,6 +95,7 @@ async function main() {
     flush();
     browser = await chromium.launch({ channel: "chrome", headless: true });
     const observerWire = { joined: false, offline: false };
+    const tabWire = { paused: false, held: [], count: 0 };
     const inventoryPanel = async (page) => {
       await page.getByRole("button", { name: "Inventory", exact: true }).click();
       await page
@@ -118,6 +128,17 @@ async function main() {
             if (packet.includes("phx_reply") && packet.includes('"postgres_changes"') && packet.includes('"ok"'))
               observerWire.joined = true;
             socket.send(message);
+          });
+        });
+      }
+      if (tabRevision && user === roles.E2E_ADMIN_USER) {
+        await context.routeWebSocket("wss://" + STAGING_PROJECT_REF + ".supabase.co/**", (socket) => {
+          const server = socket.connectToServer();
+          server.onMessage((message) => {
+            if (tabWire.paused && String(message).includes('"postgres_changes"')) {
+              tabWire.held.push(() => socket.send(message));
+              tabWire.count++;
+            } else socket.send(message);
           });
         });
       }
@@ -185,12 +206,15 @@ async function main() {
           (availabilityPhase ? ",archived_at,archived_by_user_id,archive_reason" : "")
       });
     const version = async () => (await read("app_state", { id: "eq.primary", select: "version" }))[0].version;
-    if (comboPhase || comboAvailability) {
-      const verify = comboAvailability
-        ? require("./verify-f07-combo-availability-staging.cjs")
-        : require("./verify-f07-combo-staging.cjs");
+    if (comboPhase || comboAvailability || tabRevision) {
+      const verify = tabRevision
+        ? require("./verify-f07-tab-revision-staging.cjs")
+        : comboAvailability
+          ? require("./verify-f07-combo-availability-staging.cjs")
+          : require("./verify-f07-combo-staging.cjs");
       await verify({
         phase,
+        tabWire,
         trial,
         run,
         dir,
