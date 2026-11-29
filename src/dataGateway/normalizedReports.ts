@@ -439,6 +439,7 @@ async function loadRowsByForeignIds<T>(params: {
   foreignIdColumn: string;
   ids: string[];
   orderColumns: string[];
+  paidBefore?: string;
   action: string;
 }): Promise<T[]> {
   if (params.ids.length === 0) return [];
@@ -451,6 +452,7 @@ async function loadRowsByForeignIds<T>(params: {
           .select(params.columns)
           .eq("organization_id", params.organizationId)
           .in(params.foreignIdColumn, idBatch);
+        if (params.paidBefore) request = request.lt("paid_at", params.paidBefore);
         params.orderColumns.forEach((column) => {
           request = request.order(column, { ascending: true });
         });
@@ -582,7 +584,16 @@ async function loadReportRows(
       : [];
   const sessionIds = includeReportingContext ? uniqueValues(billRows.map((row) => row.session_id)) : [];
 
-  const [billLineRows, billDiscountRows, billLineDiscountRows, billSessionRows, billCustomerTabRows] = await Promise.all([
+  const paidIds = new Set(paymentRows.map(row => row.bill_id));
+  const groupedIds = includeReportingContext ? billRows.filter(row => paidIds.has(row.id) &&
+    toRecord(row.raw_data).sectionPricing !== undefined).map(row => row.id) : [];
+  const [openingPayments, billLineRows, billDiscountRows, billLineDiscountRows, billSessionRows, billCustomerTabRows] = await Promise.all([
+    groupedIds.length && paymentRange.fromIso ? loadRowsByForeignIds<PaymentRow>({
+      client, table:"payments", columns:PAYMENT_SELECT_COLUMNS, organizationId,
+      foreignIdColumn:"bill_id", ids:groupedIds, orderColumns:["bill_id","id"],
+      paidBefore:paymentRange.fromIso, action:"loading opening payments on grouped bills"
+    }) : Promise.resolve([]),
+
     billIds.length > 0
       ? loadRowsByForeignIds<BillLineRow>({
           client,
@@ -641,6 +652,7 @@ async function loadReportRows(
       : Promise.resolve([])
   ]);
 
+  appendCappedRows(paymentRows, openingPayments, "loading report payments");
   return {
     billRows,
     paymentRows,

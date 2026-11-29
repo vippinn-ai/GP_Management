@@ -181,7 +181,7 @@ import {
   getStockUnitsPerSale,
   getSessionCheckoutLines,
   normalizeAppDataCustomers,
-  allocatePaymentRevenueToBill,
+  paymentRevenueInRange,
   computeExpensePaymentModeTotals,
   computePaymentModeTotals,
   filterPaymentsByBusinessDate,
@@ -8026,10 +8026,7 @@ export default function App() {
     (b) => b.amountDue
   );
   const deferredOutstanding = analyticsSummary?.deferredOutstanding ?? clientDeferredOutstanding;
-  const paymentAllocations = filteredRevenuePayments.map((payment) => {
-    const bill = billById.get(payment.billId);
-    return bill ? allocatePaymentRevenueToBill(bill, payment.amount) : { sessionRevenue: 0, itemRevenue: 0, totalDiscounts: 0 };
-  });
+  const paymentAllocations = paymentRevenueInRange(billById, reportRevenueCountedPayments, reportFromDate, reportToDate);
   const clientSessionRevenue = sumBy(paymentAllocations, (allocation) => allocation.sessionRevenue);
   const clientItemRevenue = sumBy(paymentAllocations, (allocation) => allocation.itemRevenue);
   const clientTotalDiscounts = sumBy(paymentAllocations, (allocation) => allocation.totalDiscounts);

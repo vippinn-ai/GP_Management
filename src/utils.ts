@@ -1044,7 +1044,7 @@ export interface PaymentRevenueAllocation {
   totalDiscounts: number;
 }
 
-export function allocatePaymentRevenueToBill(bill: Bill, paymentAmount: number): PaymentRevenueAllocation {
+export function allocatePaymentRevenueToBill(bill: Bill, paymentAmount: number, previouslyCollected = 0): PaymentRevenueAllocation {
   if (bill.total <= 0 || paymentAmount <= 0) {
     return { sessionRevenue: 0, itemRevenue: 0, totalDiscounts: 0 };
   }
@@ -1073,14 +1073,19 @@ export function allocatePaymentRevenueToBill(bill: Bill, paymentAmount: number):
     if (net > 0) {
       // Split payment paise, including its share of bill rounding. The third
       // bucket retains manual adjustments, which neither existing KPI covers.
-      const paidPaise = Math.round((paymentAmount + Number.EPSILON) * 100);
-      const exact = buckets.map(n => paidPaise * n / net);
-      const shares = exact.map(Math.floor);
-      const ordered = exact.map((n,i) => ({i, remainder:n-shares[i]}))
-        .sort((a,b) => b.remainder-a.remainder || a.i-b.i);
-      const leftover = paidPaise - sumBy(shares, n => n);
-      for (const {i} of ordered.slice(0,leftover)) shares[i]++;
-      return { sessionRevenue:shares[0]/100, itemRevenue:shares[1]/100,
+      const cumulative = (paid: number) => {
+        const cents = Math.round((paid + Number.EPSILON) * 100);
+        // First split classified proceeds from manual charges, then split
+        // sessions from inventory. Each bucket is monotonic as money arrives.
+        const classifiedWeight = buckets[0] + buckets[1];
+        if (!classifiedWeight) return [0, 0];
+        const classified = Math.round(cents * classifiedWeight / net);
+        const sessions = Math.round(classified * buckets[0] / classifiedWeight);
+        return [sessions, classified - sessions];
+      };
+      const before = cumulative(previouslyCollected);
+      const after = cumulative(previouslyCollected + paymentAmount);
+      return { sessionRevenue:(after[0]-before[0])/100, itemRevenue:(after[1]-before[1])/100,
         totalDiscounts:bill.totalDiscountAmount * ratio };
     }
   }
@@ -1089,6 +1094,26 @@ export function allocatePaymentRevenueToBill(bill: Bill, paymentAmount: number):
     itemRevenue: sumBy(bill.lines.filter((line) => line.type === "inventory_item"), (line) => line.total * ratio),
     totalDiscounts: bill.totalDiscountAmount * ratio
   };
+}
+
+// Payment-date reporting uses each bill's opening collections so adjacent
+// periods add back to exactly the same channel totals as a single full period.
+export function paymentRevenueInRange(bills: Map<string, Bill>, payments: Payment[], from: string, to: string): PaymentRevenueAllocation[] {
+  const totals = new Map<string, {before:number; current:number}>();
+  for (const payment of payments) {
+    const date = toBusinessDayKey(payment.createdAt);
+    if (date > to || payment.amount <= 0) continue;
+    const group = totals.get(payment.billId) ?? { before:0, current:0 };
+    if (date < from) group.before += payment.amount;
+    else group.current += payment.amount;
+    totals.set(payment.billId, group);
+  }
+  const result: PaymentRevenueAllocation[] = [];
+  for (const [id, group] of totals) {
+    const bill = bills.get(id);
+    if (bill && group.current > 0) result.push(allocatePaymentRevenueToBill(bill, group.current, group.before));
+  }
+  return result;
 }
 
 export function toLocalDateKey(value: string | Date): string {
