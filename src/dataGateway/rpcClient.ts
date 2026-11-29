@@ -267,7 +267,8 @@ export async function invokeOperationalMutationRpc(
     entity_type: mutation.entityType, entity_id: mutation.entityId,
     payload: inventoryCommand || comboCommand || expenseCommand ? mutation.payload : rejection
       ? { reason: rejectedEntity.closeReason, audit_log_id: auditId, expected_revision: mutation.rejectionRevision }
-      : { effective_ended_at: session.endedAt, audit_log_id: auditId, expected_revision: mutation.hopRevision }
+      : { effective_ended_at: session.endedAt, audit_log_id: auditId, expected_revision: mutation.hopRevision,
+          ...(mutation.hopLtpOutcome !== undefined ? { ltp_outcome: mutation.hopLtpOutcome } : {}) }
   } : buildOperationalRpcPayload(mutation, organizationId);
 
   let result: RpcResult<unknown>;

@@ -8,6 +8,7 @@ import type {
   Expense,
   ExpenseTemplate,
   InventoryItem,
+  LtpOutcome,
   Session,
   SessionComboApplication,
   SessionItem,
@@ -379,6 +380,7 @@ export interface OperationalMutation {
   organizationId?: string;
   // Pinned when the command is created so retries retain the same server contract.
   hopRevision?: string;
+  hopLtpOutcome?: LtpOutcome;
   rejectionRevision?: string;
   confirmTabCombo?: boolean;
   tabComboBaseRevision?: string;

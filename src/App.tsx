@@ -1,3 +1,4 @@
+import { applyLtpWinDiscounts, isLtpOutcome, requiresLtpResult, LTP_WIN_REASON } from "./ltp";
 import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { applyRecurringReportCheck, canBackfillReviewedStart, dismissBackfillOffer, offeredJanuary, readBackfillOffers, reconcileLegacyRecurringPatch, rememberBackfillOffer, replaceExpenseTemplate } from "./recurringTemplate";
 import { watchVisibleRecurringReport } from "./hooks/watchVisibleRecurringReport";
@@ -115,7 +116,6 @@ import type {
   SaleVariant,
   ExpenseTemplate,
   SellableInventoryOption,
-  LtpOutcome,
   PendingSettlementDraft,
   Payment,
   PaymentMode,
@@ -4429,7 +4429,7 @@ export default function App() {
       pendingSettlement: createPendingSettlementDraftForCustomer(session.customerId, session.customerName, session.customerPhone),
       ltpOutcome:
         session.ltpEligible && session.playMode === "solo"
-          ? session.ltpOutcome ?? "lost"
+          ? session.ltpOutcome
           : undefined
     });
   }
@@ -5216,6 +5216,10 @@ export default function App() {
     if (!targetSession || (targetSession.status === "closed" && !retryMutation?.hopRevision)) {
       return;
     }
+    if (!retryMutation && requiresLtpResult(targetSession) && !isLtpOutcome(checkoutState.ltpOutcome)) {
+      setCheckoutSubmissionError("Select the LTP result before saving it and hopping.");
+      return;
+    }
     const hoppedAt = new Date().toISOString();
     const hoppedSession = cloneValue(targetSession);
     const openPause =
@@ -5231,6 +5235,10 @@ export default function App() {
     hoppedSession.status = "closed";
     hoppedSession.endedAt = effectiveEndAt;
     hoppedSession.closeDisposition = "hopped";
+    if (!retryMutation && requiresLtpResult(targetSession)) {
+      hoppedSession.ltpOutcome = checkoutState.ltpOutcome;
+      hoppedSession.ltpDiscountApplied = false;
+    }
     const mutation = retryMutation ?? createOperationalMutation(
         "hopSession",
         "Closing session for game hop",
@@ -5261,6 +5269,7 @@ export default function App() {
         return;
       }
       mutation.hopRevision = checkoutState.hopRevision;
+      if (requiresLtpResult(targetSession)) mutation.hopLtpOutcome = checkoutState.ltpOutcome;
     }
     const outcome = await commitCriticalOperationalChange(
       mutation,
@@ -5958,22 +5967,18 @@ export default function App() {
         }
       }
     }
-    const effectiveLineDiscounts: DraftLineDiscountMap = { ...checkoutState.lineDiscounts };
-    const ltpWinningSession =
-      Boolean(session?.ltpEligible) &&
-      session?.playMode === "solo" &&
-      checkoutState.ltpOutcome === "won";
-    if (ltpWinningSession) {
-      const currentSessionLineId = `line-session-${checkoutState.sessionId}`;
-      const sessionLine = sourceLines.find((line) => line.id === currentSessionLineId);
-      if (sessionLine) {
-        effectiveLineDiscounts[sessionLine.id] = {
-          type: "amount",
-          value: sessionLine.unitPrice,
-          reason: "LTP win - game charge waived"
-        };
-      }
+    if (session && requiresLtpResult(session) && !isLtpOutcome(checkoutState.ltpOutcome)) {
+      setCheckoutSubmissionError("Select the LTP result before issuing the bill.");
+      return;
     }
+    const ltpWinningSession = Boolean(session && requiresLtpResult(session) && checkoutState.ltpOutcome === "won");
+    const effectiveLineDiscounts = applyLtpWinDiscounts(sourceLines, checkoutState.lineDiscounts, [
+      ...(session ? [{ ...session, ltpOutcome: checkoutState.ltpOutcome }] : []),
+      ...(checkoutState.hoppedSessionIds ?? []).flatMap(id => {
+        const carried = baseAppData.sessions.find(entry => entry.id === id);
+        return carried ? [carried] : [];
+      })
+    ]);
     // Audit query for zero-price bills: SELECT data->'bills' FROM app_data WHERE (data->'bills') @> '[{"total":0}]'::jsonb;
     const preview = buildBillPreview(
       sourceLines,
@@ -6254,6 +6259,7 @@ export default function App() {
         if (hoppedSession && hoppedSession.closeDisposition === "hopped" && !hoppedSession.closedBillId) {
           hoppedSession.closedBillId = billId;
           hoppedSession.closeDisposition = "billed";
+          hoppedSession.ltpDiscountApplied = requiresLtpResult(hoppedSession) && hoppedSession.ltpOutcome === "won";
           addAuditLog(draft, activeUser.id, "session_hop_billed", "session", hoppedSessionId, `Included in combined bill ${billNumber} (${hoppedSession.stationNameSnapshot}).`);
         }
       }
@@ -7925,23 +7931,13 @@ export default function App() {
         ...checkoutPossibleHoppedSessions
       ]
     : [];
-  const checkoutLineDiscounts: DraftLineDiscountMap = checkoutState ? { ...checkoutState.lineDiscounts } : {};
-  if (
-    checkoutState?.mode === "session" &&
-    checkoutSession?.ltpEligible &&
-    checkoutSession.playMode === "solo" &&
-    checkoutState.ltpOutcome === "won"
-  ) {
-    const currentSessionLineId = `line-session-${checkoutState.sessionId}`;
-    const sessionLine = checkoutLines.find((line) => line.id === currentSessionLineId);
-    if (sessionLine) {
-      checkoutLineDiscounts[sessionLine.id] = {
-        type: "amount",
-        value: sessionLine.unitPrice,
-        reason: "LTP win - game charge waived"
-      };
-    }
-  }
+  const checkoutLineDiscounts = checkoutState ? applyLtpWinDiscounts(checkoutLines, checkoutState.lineDiscounts, [
+    ...(checkoutSession ? [{ ...checkoutSession, ltpOutcome: checkoutState.ltpOutcome }] : []),
+    ...(checkoutState.hoppedSessionIds ?? []).flatMap(id => {
+      const carried = getSessionById(id);
+      return carried ? [carried] : [];
+    })
+  ]) : {};
   const checkoutPreview = checkoutState
     ? buildBillPreview(
         checkoutLines,
@@ -9767,13 +9763,14 @@ export default function App() {
                   <label>
                     <span>LTP Result</span>
                     <select
-                      value={checkoutState.ltpOutcome ?? "lost"}
+                      value={checkoutState.ltpOutcome ?? ""}
                       onChange={(event) =>
                         setCheckoutState((previous) =>
-                          previous ? { ...previous, ltpOutcome: event.target.value as LtpOutcome } : previous
+                          previous ? { ...previous, ltpOutcome: isLtpOutcome(event.target.value) ? event.target.value : undefined } : previous
                         )
                       }
                     >
+                      <option value="">Select LTP result</option>
                       <option value="lost">Customer lost - full bill payable</option>
                       <option value="won">Customer won - waive game charge</option>
                     </select>
@@ -9859,11 +9856,7 @@ export default function App() {
                 {checkoutLines.map((line) => {
                   const subtotal = line.quantity * line.unitPrice;
                   const discount = checkoutLineDiscounts[line.id];
-                  const isLtpAutoDiscount =
-                    checkoutSession?.ltpEligible &&
-                    checkoutSession.playMode === "solo" &&
-                    checkoutState.ltpOutcome === "won" &&
-                    line.type === "session_charge";
+                  const isLtpAutoDiscount = discount?.reason === LTP_WIN_REASON && line.type === "session_charge";
                   const lineDiscount = getDiscountAmount(subtotal, discount);
                   return (
                     <tr key={line.id}>
@@ -10076,7 +10069,7 @@ export default function App() {
                 onClick={() => void runBlockingAction("Closing session for game hop...", hopSession)}
                 disabled={remoteSaving || Boolean(blockingActionLabel) || checkoutHasPendingOperational}
               >
-                {checkoutRetryableHopMutation ? "Retry Game Hop" : "Confirm Game Hop"}
+                {checkoutRetryableHopMutation ? "Retry Game Hop" : checkoutSession && requiresLtpResult(checkoutSession) ? "Save Result & Hop" : "Confirm Game Hop"}
               </button>
             ) : (
               <button

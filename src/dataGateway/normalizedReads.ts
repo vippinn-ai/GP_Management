@@ -795,15 +795,12 @@ function mapNormalizedSession(
     customerId: toOptionalString(raw.customerId) ?? toOptionalString(row.customer_id),
     customerName: toOptionalString(raw.customerName) ?? toOptionalString(row.customer_name),
     customerPhone: toOptionalString(raw.customerPhone) ?? toOptionalString(row.customer_phone),
-    playMode: toPlayMode(raw.playMode, toPlayMode(row.play_mode)),
-    ltpEligible: toBooleanValue(raw.ltpEligible, row.ltp_eligible),
-    ltpOutcome: toLtpOutcome(raw.ltpOutcome) ?? toLtpOutcome(row.ltp_outcome),
-    ltpDiscountApplied:
-      typeof raw.ltpDiscountApplied === "boolean"
-        ? raw.ltpDiscountApplied
-        : typeof row.ltp_discount_applied === "boolean"
-          ? row.ltp_discount_applied
-          : undefined,
+    playMode: row.play_mode === undefined ? toPlayMode(raw.playMode) : toPlayMode(row.play_mode),
+    ltpEligible: row.ltp_eligible === undefined ? toBooleanValue(raw.ltpEligible, false) : row.ltp_eligible,
+    ltpOutcome: row.ltp_outcome === undefined ? toLtpOutcome(raw.ltpOutcome) : toLtpOutcome(row.ltp_outcome),
+    ltpDiscountApplied: row.ltp_discount_applied === undefined
+      ? (typeof raw.ltpDiscountApplied === "boolean" ? raw.ltpDiscountApplied : undefined)
+      : (typeof row.ltp_discount_applied === "boolean" ? row.ltp_discount_applied : undefined),
     pricingSnapshot:
       toRecordArray(raw.pricingSnapshot).length > 0
         ? (raw.pricingSnapshot as PricingRule[])
