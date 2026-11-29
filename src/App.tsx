@@ -23,12 +23,11 @@ import { DashboardPanel } from "./panels/DashboardPanel";
 import { BillRegisterPanel } from "./panels/BillRegisterPanel";
 import { ActivityPanel } from "./panels/ActivityPanel";
 import { useActivityFeed } from "./hooks/useActivityFeed";
+import { useReceiptPrinter } from "./hooks/useReceiptPrinter";
 import brandLogo from "../Branding/Logo.png";
 import {
   buildReceiptPreviewModel,
-  downloadReceiptPdf,
-  openReceiptWindow,
-  openSettlementVenueCopies,
+  receiptCopies,
   type ReportRow
 } from "./exporters";
 import { calculateSessionCharge } from "./pricing";
@@ -1252,6 +1251,7 @@ export default function App() {
   }, []);
 
   const activeUser = appData.users.find((user) => user.id === activeUserId && user.active) ?? null;
+  const printer = useReceiptPrinter(activeUser?.id);
   const activityFeedEnabled = !backendConfigured || BACKEND_FEATURE_FLAGS.activityFeed;
   const visibleTabs = useMemo(() => {
     if (!activeUser) return [];
@@ -6422,9 +6422,11 @@ export default function App() {
     const previousBillIds = new Set(confirmedReceiptPayments
       .filter(p => p.relatedCheckoutBillId === confirmedReceiptBill.id && p.billId !== confirmedReceiptBill.id)
       .map(p => p.billId));
-    openReceiptWindow(nextAppData.businessProfile, confirmedReceiptBill, confirmedReceiptBills, confirmedReceiptPayments,
-      confirmedReceiptBills.filter(b => previousBillIds.has(b.id)), true);
-    downloadReceiptPdf(nextAppData.businessProfile, confirmedReceiptBill, confirmedReceiptBills, confirmedReceiptPayments);
+    printer.submit([
+      ...receiptCopies(nextAppData.businessProfile, confirmedReceiptBill, confirmedReceiptBills, confirmedReceiptPayments),
+      ...confirmedReceiptBills.filter(b => previousBillIds.has(b.id)).flatMap(b =>
+        receiptCopies(nextAppData.businessProfile, b, confirmedReceiptBills, confirmedReceiptPayments, true))
+    ]);
     recordCheckoutTelemetrySample({
       stage: "checkout_total",
       mode: checkoutTelemetryMode,
@@ -6507,7 +6509,8 @@ export default function App() {
       }
     }, committed => {
       const newlySettled = new Set(result.allocations.filter(a => a.newStatus === "issued").map(a => a.billId));
-      openSettlementVenueCopies(committed, newlySettled);
+      printer.submit(committed.bills.filter(b => newlySettled.has(b.id)).flatMap(b =>
+        receiptCopies(committed.businessProfile, b, committed.bills, committed.payments, true)));
     });
   }
 
@@ -8239,6 +8242,15 @@ export default function App() {
 
   return (
     <div className="app-shell">
+      {printer.fallback && (
+        <Modal title={`Saved bill ${printer.fallback.document.billNumber}`} onClose={printer.dismiss}>
+          <p role="status">{printer.fallback.message}</p>
+          <iframe sandbox="" title={`${printer.fallback.document.copy} copy`} srcDoc={printer.fallback.document.html}
+            style={{ width: "100%", height: "min(58vh, 600px)", border: 0, background: "white" }} />
+          <button type="button" className="ghost-button" onClick={printer.acknowledge}>Clear this print notice</button>
+          {printer.fallback.retryable && <button type="button" className="secondary-button" disabled={printer.retrying} onClick={printer.retry}>Check printer and print this copy</button>}
+        </Modal>
+      )}
       <aside className="sidebar">
         <div className="brand app-brand">
           <div className="brand-mark image-mark">
@@ -8311,6 +8323,8 @@ export default function App() {
               ? "Live data is synced through the production backend."
               : "Bills, sessions, and settings are persisted on this device for fallback use."}
           </div>
+          <div className="helper-text" role="status">{printer.status}</div>
+          {printer.count > 0 && <button type="button" className="ghost-button" onClick={printer.show}>Review unconfirmed copies ({printer.count})</button>}
           <div className="sidebar-user-card" tabIndex={0}>
             <div className="sidebar-user-summary">
               <div>

@@ -1,4 +1,4 @@
-import { handoffStagingReceipt } from "./stagingReceiptPrinter";
+import type { ReceiptCopy } from "./receiptPrinter";
 import { jsPDF } from "jspdf";
 import * as XLSX from "xlsx";
 import type { Bill, BusinessProfile, Payment } from "./types";
@@ -103,87 +103,6 @@ export function exportRowsToPdf(rows: ReportRow[], filename: string, businessNam
   pdf.save(filename);
 }
 
-export async function downloadReceiptPdf(business: BusinessProfile, bill: Bill, allBills?: Bill[], allPayments?: Payment[]): Promise<void> {
-  const receipt = buildReceiptPreviewModel(business, bill, allBills, allPayments);
-  const width = 80 * 72 / 25.4;
-  const margin = 4 * 72 / 25.4;
-  const printableWidth = width - margin * 2;
-  const lineHeight = 10;
-  const pdf = new jsPDF({ unit: "pt", format: [width, 300] });
-  pdf.setFont("courier", "normal");
-  pdf.setFontSize(8);
-  const rows: Array<{ left: string; right?: string; bold?: boolean; centered?: boolean; size: number }> = [];
-  function addRow(left: string, right?: string, bold = false, centered = false, size = 8) {
-    pdf.setFontSize(size);
-    pdf.setFont(centered ? "helvetica" : "courier", bold ? "bold" : "normal");
-    const amount = right ? pdfSafeText(right) : undefined;
-    const available = printableWidth - (amount ? pdf.getTextWidth(amount) + 6 : 0);
-    const lines: string[] = pdf.splitTextToSize(pdfSafeText(left), available);
-    lines.forEach((text, i) => rows.push({ left: text, right: i === lines.length - 1 ? amount : undefined, bold, centered, size }));
-  }
-
-  const balances = receiptBalanceRows(bill);
-  const amountPaid = balances.find((row) => row.label === "Amount paid");
-  const remaining = balances.find((row) => row.label === "Remaining due");
-  addRow(receipt.brandTitle, undefined, true, true, 12);
-  if (receipt.brandSubtitle) addRow(receipt.brandSubtitle, undefined, false, true);
-  for (const line of receipt.infoLines) addRow(line, undefined, false, true);
-  addRow(balances[0].value, undefined, true);
-  addRow("");
-  for (const row of receipt.metaRows) {
-    if (!balances.some((balance) => balance.label === row.label)) {
-      const label = row.label === "Bill No" ? "Bill" : row.label === "Issued At" ? "Issued" : row.label;
-      addRow(label + ": " + row.value);
-    }
-  }
-  const separator = "-".repeat(Math.floor(printableWidth / pdf.getTextWidth("-")));
-  addRow(separator);
-  for (const item of receipt.entries) {
-    addRow(item.title);
-    addRow(item.detail.replaceAll(" × ", " x "), item.amount);
-  }
-  addRow("Subtotal", receipt.subtotal);
-  addRow("Discount", receipt.discount);
-  if (receipt.roundOff) addRow("Round off", receipt.roundOff);
-  addRow("TOTAL", receipt.total, true);
-  if (amountPaid) addRow("Paid", amountPaid.value);
-  if (remaining) addRow("Balance due", remaining.value);
-  if (receipt.previousDueSummary) {
-    const previous = receipt.previousDueSummary;
-    addRow(separator);
-    addRow("Previous dues paid", previous.total);
-    addRow("Bills: " + previous.billNumbers);
-    addRow("Cash", previous.cash);
-    addRow("UPI", previous.upi);
-  }
-  addRow(separator);
-  if (receipt.footer) addRow(receipt.footer);
-
-  // Size paper after wrapping all fields. A very long copy continues on additional
-  // labelled pages within jsPDF's maximum supported page dimension.
-  const rowsPerPage = 600;
-  for (const copy of receiptCopyLabels(bill)) {
-    for (let start = 0; start < rows.length; start += rowsPerPage) {
-      const pageRows = rows.slice(start, start + rowsPerPage);
-      const height = margin * 2 + lineHeight + pageRows.reduce((sum, row) => sum + row.size + 2, 0);
-      pdf.addPage([width, height], height < width ? "landscape" : "portrait");
-      let y = margin + 7;
-      pdf.setFont("courier", "bold");
-      pdf.setFontSize(8);
-      pdf.text(copy + (start ? " COPY (CONTINUED)" : " COPY"), width / 2, y, { align: "center" });
-      for (const row of pageRows) {
-        y += row.size + 2;
-        pdf.setFontSize(row.size);
-        pdf.setFont(row.centered ? "helvetica" : "courier", row.bold ? "bold" : "normal");
-        pdf.text(row.left, row.centered ? width / 2 : margin, y, { align: row.centered ? "center" : "left" });
-        if (row.right) pdf.text(row.right, width - margin, y, { align: "right" });
-      }
-    }
-  }
-  pdf.deletePage(1); // The initial page was used to measure text before sizing the copies.
-  pdf.save(`${bill.billNumber}.pdf`);
-}
-
 type ReceiptBalance = Pick<Bill, "status" | "amountPaid" | "amountDue"> &
   Partial<Pick<Bill, "total" | "receiptBalanceUnverified">>;
 
@@ -192,7 +111,7 @@ export function receiptCopyLabels(bill: ReceiptBalance): ("CUSTOMER" | "VENUE")[
   return paid ? ["CUSTOMER", "VENUE"] : ["CUSTOMER"];
 }
 
-function receiptSheets(business: BusinessProfile, bill: Bill, allBills?: Bill[], allPayments?: Payment[], venueOnly = false): string {
+function receiptArticles(business: BusinessProfile, bill: Bill, allBills?: Bill[], allPayments?: Payment[], venueOnly = false) {
   const receipt = buildReceiptPreviewModel(business, bill, allBills, allPayments);
   const safe = (value: string) => escapeHtml(value.replaceAll("₹", "Rs "));
   const row = (label: string, value: string) =>
@@ -216,8 +135,9 @@ function receiptSheets(business: BusinessProfile, bill: Bill, allBills?: Bill[],
       row(r.label === "Amount paid" ? "Paid" : "Balance due", r.value)).join("")}
     ${extra ? `<hr>${row("Previous dues paid",extra.total)}${row("Bills",extra.billNumbers)}${row("Cash / UPI",extra.cash+" / "+extra.upi)}` : ""}
     <hr><div>${safe(receipt.footer)}</div>`;
-  return receiptCopyLabels(bill).filter(copy => !venueOnly || copy === "VENUE").map(copy =>
-    `<article class="receipt-shell" data-copy="${copy}"><header>${copy} COPY</header>${content}</article>`).join("");
+  return receiptCopyLabels(bill).filter(copy => !venueOnly || copy === "VENUE").map(copy => ({
+    copy, article: `<article class="receipt-shell" data-copy="${copy}"><header>${copy} COPY</header>${content}</article>`
+  }));
 }
 
 function wrapReceiptSheets(billNumber: string, copies: string): string {
@@ -241,28 +161,13 @@ function wrapReceiptSheets(billNumber: string, copies: string): string {
 }
 
 export function receiptHtml(business: BusinessProfile, bill: Bill, allBills?: Bill[], allPayments?: Payment[]): string {
-  return wrapReceiptSheets(bill.billNumber, receiptSheets(business, bill, allBills, allPayments));
+  return wrapReceiptSheets(bill.billNumber, receiptArticles(business, bill, allBills, allPayments).map(row => row.article).join(""));
 }
 
-function openReceiptSheets(billNumber: string, sheets: string, automatic: boolean) {
-  if (!sheets) return;
-  const html = wrapReceiptSheets(billNumber, sheets);
-  const receiptWindow = window.open("", "_blank", "width=420,height=720");
-  receiptWindow?.document.write(html);
-  receiptWindow?.document.close();
-  if (automatic) void handoffStagingReceipt(billNumber, html);
-}
-
-export function openReceiptWindow(business: BusinessProfile, bill: Bill, allBills?: Bill[], allPayments?: Payment[], settledPreviousBills: Bill[] = [], automatic = false): void {
-  const sheets = receiptSheets(business, bill, allBills, allPayments);
-  const previous = settledPreviousBills.map(b => receiptSheets(business, b, allBills, allPayments, true)).join("");
-  openReceiptSheets(bill.billNumber, sheets + previous, automatic);
-}
-
-export function openSettlementVenueCopies(data: Pick<import("./types").AppData, "bills" | "payments" | "businessProfile">, ids: Set<string>): void {
-  const settled = data.bills.filter(b => ids.has(b.id) && receiptCopyLabels(b).includes("VENUE"));
-  if (settled.length) openReceiptSheets(settled[0].billNumber,
-    settled.map(b => receiptSheets(data.businessProfile, b, data.bills, data.payments, true)).join(""), true);
+export function receiptCopies(business: BusinessProfile, bill: Bill, allBills: Bill[], payments: Payment[], venueOnly = false): ReceiptCopy[] {
+  return receiptArticles(business, bill, allBills, payments, venueOnly).map(({copy, article}) => ({
+    billId: bill.id, billNumber: bill.billNumber, copy, html: wrapReceiptSheets(bill.billNumber, article)
+  }));
 }
 
 export function buildReceiptPreviewModel(business: BusinessProfile, bill: Bill, allBills?: Bill[], allPayments?: Payment[]): ReceiptPreviewModel {

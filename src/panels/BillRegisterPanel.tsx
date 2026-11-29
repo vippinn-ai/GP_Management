@@ -2,7 +2,7 @@ import { Fragment, useDeferredValue, useEffect, useState, useMemo } from "react"
 import type { Bill, BillStatus, BillPaymentMode, Payment, PendingReceivableGroup, Station } from "../types";
 import type { NormalizedBillRegisterQuery } from "../dataGateway";
 import type { ReceiptPreviewModel } from "../exporters";
-import { openReceiptWindow, downloadReceiptPdf, receiptHtml } from "../exporters";
+import { receiptHtml } from "../exporters";
 import { currency, formatDateTime, toBusinessDayKey, toLocalDateKey, addDays } from "../utils";
 
 type QuickFilter = "all" | "pending" | "today" | "yesterday" | "this_week" | "issued" | "voided";
@@ -618,20 +618,6 @@ export function BillRegisterPanel(props: {
 
           {selected && (
             <div className="bill-register-preview-actions">
-              <button
-                className="secondary-button"
-                type="button"
-                onClick={() => openReceiptWindow(props.businessProfile, selected, props.allBills, props.allPayments)}
-              >
-                Print Receipt
-              </button>
-              <button
-                className="secondary-button"
-                type="button"
-                onClick={() => downloadReceiptPdf(props.businessProfile, selected, props.allBills, props.allPayments)}
-              >
-                Download PDF
-              </button>
               {selected.status === "pending" && props.canSettlePendingBills && (
                 <button className="primary-button" type="button" disabled={!normalizedRowsActionable} onClick={() => props.onSettlePendingBill(selected.id)}>
                   Settle Bill
