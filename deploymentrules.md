@@ -210,6 +210,16 @@ A pre-built seed file for the current production configuration is saved at:
 - [ ] Run `npm run deploy:production`
 - [ ] Verify login works on production URL after deploy
 - [ ] Verify a station session can be started and billed
+- [ ] Complete the production test bill cleanup below for every bill issued during verification.
+
+### Production test bill cleanup
+
+Use staging for checkout tests whenever it can answer the question. This checklist applies to every production test that issues a bill, including tests outside a deployment.
+
+1. Before issuing a test bill, include its creation, verification and void in the production approval scope. Use a unique test customer label and record each bill number, amount, payment mode and business date.
+2. Once checkout verification finishes, void each test bill through **Bill Register → Void**, with a reason identifying the test. If verification fails or times out, check whether a bill was issued and clean up every confirmed test bill. Keep the original payment and void history for audit.
+3. Refresh the production report for the bill and payment business dates. Verify the bill is **Voided** and contributes **₹0 to gross revenue and ₹0 to collections** in each affected payment mode. Record before-and-after figures. If other transactions changed the totals, reconcile the exact bill and linked payment records against the report's inclusion rules.
+4. Save the bill numbers, void confirmation and report evidence with the test result. Keep the test open and report any outstanding bill or discrepancy until both exclusions are verified.
 
 ---
 
