@@ -9,6 +9,7 @@ const reads = vi.hoisted(() => ({
   bootstrap: vi.fn(),
   missedCatalog: vi.fn(),
   floor: vi.fn(),
+  coherentTab: vi.fn(),
   overlay: vi.fn(),
   subscribe: vi.fn()
 }));
@@ -27,6 +28,7 @@ vi.mock("./normalizedReads", () => ({
   loadMissedCatalogEdits: reads.missedCatalog,
   loadInventoryCategoryNames: async () => ["Drinks"],
   loadNormalizedLiveData: reads.floor,
+  readCoherentCustomerTab: reads.coherentTab,
   loadNormalizedLiveDataByIds: async () => ({ sessions: [], customerTabs: [], sessionPauseLogs: [] }),
   loadNormalizedExpenseAdminData: async () => ({}),
   loadNormalizedStockMovements: async () => [],
@@ -102,6 +104,79 @@ describe("normalized game floor recovery", () => {
     await transport().receive({ ...event, event_type: "inventory_item_created" });
     await transport().receive(event);
     expect(changed.mock.lastCall?.[0].appData.inventoryItems).toContainEqual(updated);
+    dispose();
+  });
+
+  it("chains two confirmed Apply receipts over the original floor and requires complete later peer rows", async () => {
+    const times = [0, 1, 2, 3].map(n => "2026-11-29T00:00:00.00000" + n + "Z");
+    const tab = { id: "tab", status: "open", items: [], comboApplications: [], remoteRevision: times[0] };
+    reads.bootstrap.mockResolvedValue({ organizationId: "org-primary", appData: { customerTabs: [tab] } });
+    const gateway = createNormalizedRemoteDataGateway({ ...flags, rpcOperationalWrites: true });
+    await gateway.loadAppDataSnapshot();
+    const changed = vi.fn<(s: RemoteAppDataSnapshot) => void>();
+    const dispose = gateway.subscribeToAppData(changed);
+    for (const n of [1, 2]) {
+      reads.commit.mockResolvedValueOnce({ organizationId: "org-primary", tabComboCommit: {
+        before: times[n - 1], after: times[n], applied: { customerTabId: "tab", comboApplication: { id: "app" + n },
+          auditLog: { id: "audit" + n }, items: [{ id: "line" + n, comboApplicationId: "app" + n }] }
+      } });
+      await gateway.commitOperationalMutation!({ id: "apply" + n, kind: "applyCustomerTabCombo" } as never);
+    }
+    const latest = () => changed.mock.lastCall![0].appData.customerTabs.find(t => t.id === tab.id)!;
+    for (const _ of [1, 2]) {
+      await transport().receive(event);
+      expect(latest().remoteRevision).toBe(times[2]);
+      expect(latest().items.map(item => item.id)).toEqual(["line1", "line2"]);
+    }
+    expect(reads.coherentTab).not.toHaveBeenCalled();
+    const later = { ...latest(), remoteRevision: times[3] };
+    reads.overlay.mockResolvedValueOnce({ appData: { customerTabs: [later] }, refreshedSlices: ["live"] });
+    reads.coherentTab.mockResolvedValueOnce(undefined);
+    await transport().receive(event);
+    expect(latest().remoteRevision).toBeUndefined();
+    reads.coherentTab.mockResolvedValueOnce({ ...later, items: [...later.items, { id: "peer-item" }] });
+    await transport().receive(event);
+    expect(latest().remoteRevision).toBe(times[3]);
+    expect(latest().items.map(item => item.id)).toEqual(["line1", "line2", "peer-item"]);
+    await transport().receive(event);
+    expect(latest().items.map(item => item.id)).toContain("peer-item");
+    expect(reads.coherentTab).toHaveBeenCalledTimes(2);
+    dispose();
+  });
+
+  it("serializes explicit refresh with a delayed peer recovery and includes receipts received during the read", async () => {
+    const times = [0, 1, 2].map(n => "2026-11-29T00:00:00.00000" + n + "Z");
+    const base = { id: "tab", status: "open", items: [], comboApplications: [], remoteRevision: times[0] };
+    const peer = { ...base, remoteRevision: times[1], items: [{ id: "line1", comboApplicationId: "app1" }],
+      comboApplications: [{ id: "app1" }] };
+    const complete = { ...peer, items: [...peer.items, { id: "peer-item" }] };
+    const makeCommand = (n: number, requiresCoherentRead = false) => {
+      reads.commit.mockResolvedValueOnce({ organizationId: "org-primary", tabComboCommit: { requiresCoherentRead,
+        before: times[n - 1], after: times[n], applied: { customerTabId: "tab", comboApplication: { id: "app" + n },
+          auditLog: { id: "audit" + n }, items: [{ id: "line" + n, comboApplicationId: "app" + n }] } } });
+      return gateway.commitOperationalMutation!({ id: "apply" + n, kind: "applyCustomerTabCombo" } as never);
+    };
+    reads.bootstrap.mockResolvedValue({ organizationId: "org-primary", appData: { customerTabs: [base] } });
+    const gateway = createNormalizedRemoteDataGateway({ ...flags, rpcOperationalWrites: true });
+    await gateway.loadAppDataSnapshot();
+    const changed = vi.fn<(s: RemoteAppDataSnapshot) => void>();
+    const dispose = gateway.subscribeToAppData(changed);
+    await makeCommand(1, true);
+    reads.overlay.mockResolvedValueOnce({ appData: { customerTabs: [peer] }, refreshedSlices: ["live"] });
+    let finish!: (value: unknown) => void;
+    reads.coherentTab.mockReturnValueOnce(new Promise(resolve => { finish = resolve; })).mockResolvedValue(complete);
+    const delayed = transport().receive(event);
+    await vi.waitFor(() => expect(reads.coherentTab).toHaveBeenCalledTimes(1));
+    reads.bootstrap.mockResolvedValue({ organizationId: "org-primary", appData: { customerTabs: [complete] } });
+    const refresh = gateway.loadAppDataSnapshot();
+    await makeCommand(2);
+    expect(reads.bootstrap).toHaveBeenCalledTimes(1);
+    finish(complete);
+    await delayed;
+    const recovered = changed.mock.lastCall![0].appData.customerTabs[0];
+    expect(recovered.remoteRevision).toBe(times[2]);
+    expect(recovered.items.map(line => line.id)).toEqual(["line1", "peer-item", "line2"]);
+    expect((await refresh).appData.customerTabs[0].remoteRevision).toBe(times[2]);
     dispose();
   });
 

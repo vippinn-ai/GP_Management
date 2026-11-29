@@ -418,7 +418,7 @@ describe("useAppSync session restore", () => {
     fireEvent.click(screen.getByText("manual retry"));
 
     await waitFor(() => expect(screen.getByTestId("restore-state")).toHaveTextContent("ready"));
-    expect(applyRemoteSnapshot).toHaveBeenCalledWith(snapshot("Fresh rebase source", 9));
+    expect(applyRemoteSnapshot).toHaveBeenCalledWith(snapshot("Fresh rebase source", 9), "user-1");
   });
 
   it("uses realtime snapshots to leave cached read-only mode", async () => {

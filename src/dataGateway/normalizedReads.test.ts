@@ -5,6 +5,7 @@ import {
   buildNormalizedComboData,
   buildNormalizedConfigData,
   buildNormalizedLiveData,
+  readCoherentCustomerTab,
   loadNormalizedAppDataOverlay,
   loadNormalizedCatalogData,
   loadNormalizedInventoryItemsByIds,
@@ -717,5 +718,37 @@ describe("normalized floor overlay readiness", () => {
     await expect.poll(() => ["inventory_items", "combos", "sessions"].every(table => started.has(table))).toBe(true);
     finishCatalog(Response.json({ message: "catalog unavailable" }, { status: 403 }));
     await expect(snapshot).rejects.toMatchObject({ message: "catalog unavailable" });
+  });
+});
+
+describe("complete targeted customer tab recovery", () => {
+  it.each(["open", "closed"])("reads every page of %s tab history and withholds a racing parent", async status => {
+    let racing = false;
+    let parents = 0;
+    const client = createClient("https://floor.example.test", "test-key", {
+      auth: { persistSession: false, autoRefreshToken: false },
+      global: { fetch: async input => {
+        const url = new URL(String(input));
+        const table = url.pathname.split("/").pop();
+        expect(url.searchParams.get("organization_id")).toBe("eq.venue");
+        if (table === "customer_tabs") {
+          expect(url.searchParams.get("id")).toBe("eq.tab");
+          return Response.json([{ id: "tab", status, updated_at: racing ? String(++parents) : "2026-11-29T00:00:00Z" }]);
+        }
+        expect(url.searchParams.get("customer_tab_id")).toBe("eq.tab");
+        const offset = Number(url.searchParams.get("offset"));
+        // A server-side row cap smaller than the requested page size.
+        const count = table === "customer_tab_items" ? 3 : 1;
+        return Response.json([{ id: table + String(offset), customer_tab_id: "tab" }], {
+          headers: { "content-range": offset + "-" + offset + "/" + count }
+        });
+      } }
+    });
+    const tab = await readCoherentCustomerTab("venue", "tab", client);
+    expect(tab).toMatchObject({ status, remoteRevision: "2026-11-29T00:00:00Z" });
+    expect(tab?.items).toHaveLength(3);
+    expect(tab?.comboApplications).toHaveLength(1);
+    racing = true;
+    expect(await readCoherentCustomerTab("venue", "tab", client)).toBeUndefined();
   });
 });

@@ -1,4 +1,4 @@
-import { applyConfirmedTabCombo, hasObservedTabCombo, tabRevisionToken } from "./tabComboReceipt";
+import { overlayTabComboReceipt, hasObservedTabCombo, tabRevisionToken } from "./tabComboReceipt";
 import type { BackendFeatureFlags } from "./featureFlags";
 import { invokeAdminDataChangeRpc } from "./adminDataRpcClient";
 import { appStateRemoteDataGateway } from "./appStateGateway";
@@ -19,6 +19,7 @@ import {
   type OperationalEventRow
 } from "./normalizedRealtime";
 import {
+  readCoherentCustomerTab,
   loadMissedCatalogEdits,
   loadMissedComboDefinitions,
   loadInventoryCategoryNames,
@@ -421,25 +422,52 @@ async function loadNormalizedBootstrapSnapshot(): Promise<RemoteAppDataSnapshot>
 export function createNormalizedRemoteDataGateway(_flags: BackendFeatureFlags): RemoteDataGateway {
   let lastSnapshot: RemoteAppDataSnapshot | null = null;
   let needsFullRecovery = false;
+  let ordered = Promise.resolve();
+  // Reconnect and explicit login/refresh reads publish through the same sequence.
+  function inSnapshotOrder<T>(work: () => Promise<T>): Promise<T> {
+    const result = ordered.then(work);
+    ordered = result.then(() => undefined, () => undefined);
+    return result;
+  }
+  let receiptGeneration = 0;
   // An unrelated event can publish an older catalog between the RPC receipt
   // and this terminal receiving its own creation event. Keep confirmed rows
   // visible while the independently maintained subscription catches up.
   const unobservedDefinitions = new Map<string, OperationalRpcCommitResult>();
-  function withAcknowledgedDefinitions(snapshot: RemoteAppDataSnapshot): RemoteAppDataSnapshot {
-    let data = snapshot.appData;
-    for (const [id, receipt] of unobservedDefinitions) {
+  async function withAcknowledgedDefinitions(snapshot: RemoteAppDataSnapshot): Promise<RemoteAppDataSnapshot> {
+    const generation = receiptGeneration;
+    let direct = snapshot.appData;
+    const receipts = [...unobservedDefinitions];
+    const laterTabs = new Set<string>();
+    const coherentTabs = new Set<string>();
+    for (const [, receipt] of receipts) {
+      const commit = receipt.tabComboCommit;
+      if (!commit || !snapshot.organizationId || receipt.organizationId !== snapshot.organizationId) continue;
+      const tab = direct.customerTabs.find(row => row.id === commit.applied.customerTabId);
+      const token = tabRevisionToken(tab?.remoteRevision);
+      const after = tabRevisionToken(commit.after);
+      if (tab?.status === "open" && (commit.requiresCoherentRead || (token && after && token > after))) laterTabs.add(tab.id);
+    }
+    for (const id of laterTabs) {
+      const tab = await readCoherentCustomerTab(snapshot.organizationId!, id);
+      if (tab) {
+        coherentTabs.add(id);
+        direct = { ...direct, customerTabs: direct.customerTabs.map(entry => entry.id === id ? tab : entry) };
+      }
+    }
+    if (receiptGeneration !== generation) return withAcknowledgedDefinitions(snapshot);
+    if (direct !== snapshot.appData && lastSnapshot === snapshot) lastSnapshot = { ...snapshot, appData: direct };
+    let data = direct;
+    for (const [id, receipt] of receipts) {
       if (receipt.organizationId !== snapshot.organizationId) continue;
       if (receipt.tabComboCommit) {
         const commit = receipt.tabComboCommit;
-        const observed = snapshot.appData.customerTabs.find(tab => tab.id === commit.applied.customerTabId);
-        if (hasObservedTabCombo(observed, commit)) {
+        const observed = direct.customerTabs.find(tab => tab.id === commit.applied.customerTabId);
+        if (observed?.status === "closed" || (hasObservedTabCombo(observed, commit) &&
+            (!laterTabs.has(observed!.id) || coherentTabs.has(observed!.id)))) {
           unobservedDefinitions.delete(id);
-        } else if (observed?.status === "open" && tabRevisionToken(observed.remoteRevision) !== tabRevisionToken(commit.before)) {
-          // A parent and its separately read children can straddle a write. Display its rows but require
-          // a coherent read before their revision can authorize a destructive action.
-          data = { ...data, customerTabs: data.customerTabs.map(tab => tab.id === observed.id ? { ...tab, remoteRevision: undefined } : tab) };
         } else {
-          data = applyConfirmedTabCombo(data, commit);
+          data = overlayTabComboReceipt(data, commit);
         }
         continue;
       }
@@ -463,24 +491,27 @@ export function createNormalizedRemoteDataGateway(_flags: BackendFeatureFlags): 
     }
     return data === snapshot.appData ? snapshot : { ...snapshot, appData: data };
   }
-  const gateway: RemoteDataGateway = {
-    async loadAppDataSnapshot() {
-      if (_flags.normalizedBootstrap) {
-        lastSnapshot = await loadNormalizedBootstrapSnapshot();
-        return withAcknowledgedDefinitions(lastSnapshot);
-      }
-      const snapshot = await appStateRemoteDataGateway.loadAppDataSnapshot();
-      const overlay = await loadNormalizedAppDataOverlay({
-        normalizedConfigReads: _flags.normalizedConfigReads,
-        normalizedCatalogReads: _flags.normalizedCatalogReads,
-        normalizedComboReads: _flags.normalizedComboReads,
-        normalizedLiveReads: _flags.normalizedLiveReads
-      });
-      lastSnapshot = {
-        ...snapshot,
-        appData: mergeNormalizedAppDataOverlay(snapshot.appData, overlay.appData)
-      };
+  async function loadDirectSnapshot() {
+    if (_flags.normalizedBootstrap) {
+      lastSnapshot = await loadNormalizedBootstrapSnapshot();
       return lastSnapshot;
+    }
+    const snapshot = await appStateRemoteDataGateway.loadAppDataSnapshot();
+    const overlay = await loadNormalizedAppDataOverlay({
+      normalizedConfigReads: _flags.normalizedConfigReads,
+      normalizedCatalogReads: _flags.normalizedCatalogReads,
+      normalizedComboReads: _flags.normalizedComboReads,
+      normalizedLiveReads: _flags.normalizedLiveReads
+    });
+    lastSnapshot = {
+      ...snapshot,
+      appData: mergeNormalizedAppDataOverlay(snapshot.appData, overlay.appData)
+    };
+    return lastSnapshot;
+  }
+  const gateway: RemoteDataGateway = {
+    loadAppDataSnapshot() {
+      return inSnapshotOrder(async () => withAcknowledgedDefinitions(await loadDirectSnapshot()));
     },
     async saveAppData(appData, activeUserId, expectedVersion, telemetryOptions) {
       if (_flags.normalizedBootstrap) {
@@ -508,22 +539,20 @@ export function createNormalizedRemoteDataGateway(_flags: BackendFeatureFlags): 
         const client = getSupabaseClient();
         let active = true;
         let joined = false;
-        let ordered = Promise.resolve();
         function enqueue(work: () => Promise<void>) {
-          ordered = ordered.then(() => active ? work() : undefined)
+          return inSnapshotOrder(async () => { if (active) await work(); })
             .catch((error) => {
               if (active) {
                 needsFullRecovery = true;
                 onError?.(error instanceof Error ? error : new Error("Unable to refresh the game floor."));
               }
             });
-          return ordered;
         }
         const applyEvent = async (event: OperationalEventRow) => {
           const startedAt = Date.now();
           try {
             if (!lastSnapshot) {
-              lastSnapshot = await gateway.loadAppDataSnapshot();
+              lastSnapshot = await loadDirectSnapshot();
             }
             // A staff member can receive events from more than one organization.
             // Apply changes only to the organization selected by this snapshot.
@@ -532,7 +561,7 @@ export function createNormalizedRemoteDataGateway(_flags: BackendFeatureFlags): 
             if (!active) return;
             if (overlay.requiresFullRefresh) {
               lastSnapshot = {
-                ...(await gateway.loadAppDataSnapshot()),
+                ...(await loadDirectSnapshot()),
                 refreshedSlices: overlay.refreshedSlices
               };
             } else {
@@ -555,7 +584,8 @@ export function createNormalizedRemoteDataGateway(_flags: BackendFeatureFlags): 
               status: "success",
               skippedFullSnapshot: !overlay.requiresFullRefresh
             });
-            if (active) onChange(withAcknowledgedDefinitions(lastSnapshot));
+            const published = await withAcknowledgedDefinitions(lastSnapshot);
+            if (active) onChange(published);
           } catch (error) {
             recordCompactRealtimeTelemetry({
               eventPayload: event,
@@ -573,7 +603,7 @@ export function createNormalizedRemoteDataGateway(_flags: BackendFeatureFlags): 
           }
         };
         const unsubscribe = subscribeToOperationalEvents(client,
-          (event) => _flags.normalizedGameHop ? enqueue(() => applyEvent(event)) : applyEvent(event),
+          (event) => enqueue(() => applyEvent(event)),
           _flags.normalizedGameHop ? () => { void enqueue(async () => {
             // Cover changes while disconnected and between initial load and subscribe.
             const previous = lastSnapshot;
@@ -615,7 +645,8 @@ export function createNormalizedRemoteDataGateway(_flags: BackendFeatureFlags): 
             if (active) {
               needsFullRecovery = false;
               lastSnapshot = snapshot;
-              onChange(withAcknowledgedDefinitions(snapshot));
+              const published = await withAcknowledgedDefinitions(snapshot);
+              if (active) onChange(published);
             }
           }); } : undefined
         );
@@ -629,6 +660,7 @@ export function createNormalizedRemoteDataGateway(_flags: BackendFeatureFlags): 
       const receipt = await invokeOperationalMutationRpc(mutation);
       if ((mutation.kind === "createInventoryItem" && receipt.editedCatalogItem) || receipt.savedCombo || receipt.tabComboCommit) {
         unobservedDefinitions.set(mutation.id, receipt);
+        receiptGeneration++;
       }
       return receipt;
     };

@@ -68,7 +68,7 @@ export function useAppSync(params: {
   setRemoteRestoreState: (state: RemoteRestoreState) => void;
   setRestoreRetrySignal: (value: number | ((previous: number) => number)) => void;
   setActiveTab: (tab: TabId) => void;
-  applyRemoteSnapshot?: (snapshot: RemoteAppDataSnapshot) => void;
+  applyRemoteSnapshot?: (snapshot: RemoteAppDataSnapshot, viewerId?: string) => void;
   dataGateway?: RemoteDataGateway;
 }): void {
   const {
@@ -142,7 +142,7 @@ export function useAppSync(params: {
             return;
           }
           if (applyRemoteSnapshot) {
-            applyRemoteSnapshot(snapshot);
+            applyRemoteSnapshot(snapshot, sessionResult.profile.id);
           } else {
             skipRemotePersistRef.current = true;
             setAppData(normalizeAppDataCustomers(snapshot.appData));

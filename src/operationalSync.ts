@@ -1120,7 +1120,15 @@ export function applyOperationalMutation(
   return appData;
 }
 
-export function rebasePendingMutations(remoteData: AppData, mutations: OperationalMutation[]): OperationalRebaseResult {
+type OperationalViewer = { userId?: string | null; organizationId?: string };
+
+export function canViewPendingMutation(mutation: OperationalMutation, viewer?: OperationalViewer) {
+  if (mutation.kind !== "applyCustomerTabCombo" || !mutation.confirmTabCombo) return true;
+  return Boolean(viewer?.userId && viewer.organizationId &&
+    mutation.userId === viewer.userId && mutation.organizationId === viewer.organizationId);
+}
+
+export function rebasePendingMutations(remoteData: AppData, mutations: OperationalMutation[], viewer?: OperationalViewer): OperationalRebaseResult {
   let appData = cloneValue(remoteData);
   const pendingMutations: OperationalMutation[] = [];
   const conflicts: OperationalMutation[] = [];
@@ -1128,6 +1136,10 @@ export function rebasePendingMutations(remoteData: AppData, mutations: Operation
   for (const mutation of mutations.filter((entry) => entry.status !== "conflict")) {
     // A closed row can be the result of our own interrupted command. Only the
     // server ledger can distinguish that outcome from another operator's action.
+    if (!canViewPendingMutation(mutation, viewer)) {
+      pendingMutations.push(mutation);
+      continue;
+    }
     if (hasPinnedOperationalCommand(mutation)) {
       if (mutation.kind === "applyCustomerTabCombo" && mutation.confirmTabCombo && mutation.optimistic !== false &&
           appData.customerTabs.some(tab => tab.id === mutation.entityId && tab.status === "open") && mutation.status !== "failed") {
@@ -1167,13 +1179,15 @@ export function rebasePendingMutations(remoteData: AppData, mutations: Operation
 export function hasPendingOperationalMutationForEntity(
   mutations: OperationalMutation[],
   entityType: OperationalMutation["entityType"],
-  entityId?: string
+  entityId?: string,
+  viewer?: OperationalViewer
 ) {
   if (!entityId) {
     return false;
   }
   return mutations.some(
     (mutation) =>
+      canViewPendingMutation(mutation, viewer) &&
       mutation.entityType === entityType &&
       mutation.entityId === entityId &&
       (mutation.status === "pending" || mutation.status === "syncing" || mutation.status === "failed")

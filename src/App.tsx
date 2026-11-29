@@ -218,6 +218,7 @@ import {
   getOperationalMutationForDispatch,
   getOperationalConflictMessages,
   hasPendingOperationalMutationForEntity,
+  canViewPendingMutation,
   hasPinnedOperationalCommand,
   findPendingInventoryCreation,
   isOperationalMutationSyncable,
@@ -474,7 +475,15 @@ export default function App() {
   const [appData, setAppData] = useState<AppData>(() =>
     normalizeAppDataCustomers(loadAppData({ useStoredCache: !backendConfigured }))
   );
-  const [activeUserId, setActiveUserId] = useState<string | null>(null);
+  const [activeUserId, updateActiveUserId] = useState<string | null>(null);
+  const activeUserIdRef = useRef<string | null>(null);
+  const displayedOrganizationRef = useRef<string | undefined>(undefined);
+  const setActiveUserId = useCallback((id: string | null) => {
+    activeUserIdRef.current = id;
+    if (!id) displayedOrganizationRef.current = undefined;
+    updateActiveUserId(id);
+  }, []);
+  const operationalViewer = () => ({ userId: activeUserIdRef.current, organizationId: displayedOrganizationRef.current });
   const [activeTab, setActiveTab] = useState<TabId>("dashboard");
   const [activityFilters, setActivityFilters] = useState<ActivityFeedFilters>({});
   const [online, setOnline] = useState<boolean>(navigator.onLine);
@@ -902,15 +911,17 @@ export default function App() {
     return nextAppData;
   }
 
-  const applyRemoteSnapshotWithPending = useCallback((snapshot: RemoteAppDataSnapshot) => {
+  const applyRemoteSnapshotWithPending = useCallback((snapshot: RemoteAppDataSnapshot, viewerId = activeUserIdRef.current) => {
+    const sameVenue = snapshot.organizationId === displayedOrganizationRef.current;
+    displayedOrganizationRef.current = snapshot.organizationId;
     const activePending = pendingOperationalMutationsRef.current.filter(
       (mutation) => mutation.status !== "conflict" && (mutation.id !== snapshot.sourceMutationId || hasPinnedOperationalCommand(mutation))
     );
     const normalizedRemoteData = normalizeAppDataCustomers({
       ...snapshot.appData,
-      inventoryItems: keepNewerInventoryRows(snapshot.appData.inventoryItems, appDataRef.current.inventoryItems)
+      inventoryItems: sameVenue ? keepNewerInventoryRows(snapshot.appData.inventoryItems, appDataRef.current.inventoryItems) : snapshot.appData.inventoryItems
     });
-    const rebased = rebasePendingMutations(normalizedRemoteData, activePending);
+    const rebased = rebasePendingMutations(normalizedRemoteData, activePending, { userId: viewerId, organizationId: snapshot.organizationId });
     const nextMutations = [
       ...rebased.pendingMutations,
       ...rebased.conflicts,
@@ -1050,7 +1061,7 @@ export default function App() {
   useEffect(() => {
     const attentionMutations = pendingOperationalMutations.filter(
       (mutation) =>
-        (mutation.status === "failed" || mutation.status === "conflict") &&
+        canViewPendingMutation(mutation, operationalViewer()) && (mutation.status === "failed" || mutation.status === "conflict") &&
         !mutation.acknowledgementRequired &&
         !alertedOperationalMutationIdsRef.current.has(mutation.id)
     );
@@ -1059,7 +1070,7 @@ export default function App() {
     }
     attentionMutations.forEach((mutation) => alertedOperationalMutationIdsRef.current.add(mutation.id));
     showLiveSyncAlert(`Live action could not sync:\n\n${attentionMutations.map(getOperationalAttentionMessage).join("\n\n")}`);
-  }, [pendingOperationalMutations]);
+  }, [pendingOperationalMutations, activeUserId]);
 
   useAppSync({
     backendConfigured,
@@ -2195,7 +2206,7 @@ export default function App() {
   }
 
   function hasPendingOperationalForCustomerTab(customerTabId?: string) {
-    return hasPendingOperationalMutationForEntity(pendingOperationalMutations, "customer_tab", customerTabId);
+    return hasPendingOperationalMutationForEntity(pendingOperationalMutations, "customer_tab", customerTabId, operationalViewer());
   }
 
   async function hydrateNormalizedFinancialDelta(
@@ -2429,7 +2440,7 @@ export default function App() {
       return;
     }
     let syncableMutations = pendingOperationalMutationsRef.current.filter(
-      isOperationalMutationSyncable
+      mutation => isOperationalMutationSyncable(mutation) && canViewPendingMutation(mutation, operationalViewer())
     );
     if (syncableMutations.length === 0) {
       return;
@@ -2462,11 +2473,20 @@ export default function App() {
           if (!mutation) {
             continue;
           }
+          if (!canViewPendingMutation(mutation, operationalViewer())) {
+            updatePendingOperationalMutations(queue => queue.map(entry =>
+              entry.id === mutation.id ? { ...entry, status: "pending" } : entry));
+            continue;
+          }
           try {
             if (hasPinnedOperationalCommand(mutation) && mutation.userId !== activeUserId) {
               throw new Error("Sign in as the operator who submitted this action to recover it.");
             }
             const result = await defaultRemoteDataGateway.commitOperationalMutation(mutation);
+            if (!canViewPendingMutation(mutation, operationalViewer())) {
+              syncedIds.add(mutation.id);
+              continue;
+            }
             const lineReconciliation = getCustomerTabLineIdReconciliation(mutation, result);
             let reconciledData = reconcileOperationalRpcResult(appDataRef.current, mutation, result);
             if (result.tabComboCommit) {
@@ -2551,7 +2571,7 @@ export default function App() {
               .map((mutation) =>
                 mutation.status === "syncing" ? { ...mutation, status: "pending" as const } : mutation
               );
-            const rebased = rebasePendingMutations(normalizeAppDataCustomers(snapshot.appData), rebaseQueue);
+            const rebased = rebasePendingMutations(normalizeAppDataCustomers(snapshot.appData), rebaseQueue, { userId: activeUserIdRef.current, organizationId: snapshot.organizationId });
             skipRemotePersistRef.current = true;
             appDataRef.current = rebased.appData;
             setAppData(rebased.appData);
@@ -2606,7 +2626,7 @@ export default function App() {
               .map((mutation) => failedMutations.find((failed) => failed.id === mutation.id) ?? mutation)
           );
           const failureMessage = failedMutations.map((mutation) => mutation.failureReason).filter(Boolean).join(" ");
-          const remainingConflicts = getOperationalConflictMessages(pendingOperationalMutationsRef.current);
+          const remainingConflicts = getOperationalConflictMessages(pendingOperationalMutationsRef.current.filter(entry => canViewPendingMutation(entry, operationalViewer())));
           setRemoteError(failureMessage || (remainingConflicts.length > 0 ? remainingConflicts.join(" ") : ""));
         }
         syncedIds.forEach((mutationId) => {
@@ -2646,7 +2666,7 @@ export default function App() {
             { status: "synced" }
           );
         });
-        const remainingConflicts = getOperationalConflictMessages(pendingOperationalMutationsRef.current);
+        const remainingConflicts = getOperationalConflictMessages(pendingOperationalMutationsRef.current.filter(entry => canViewPendingMutation(entry, operationalViewer())));
         setRemoteError(remainingConflicts.length > 0 ? remainingConflicts.join(" ") : "");
       }
     } catch (error) {
@@ -2657,10 +2677,10 @@ export default function App() {
           const snapshot = await defaultRemoteDataGateway.loadAppDataSnapshot();
           const currentQueue = pendingOperationalMutationsRef.current.filter(
             (mutation) =>
-              mutation.status === "syncing" ||
-              isOperationalMutationSyncable(mutation)
+              syncIds.has(mutation.id) && !hasPinnedOperationalCommand(mutation) &&
+              (mutation.status === "syncing" || isOperationalMutationSyncable(mutation))
           );
-          const rebased = rebasePendingMutations(normalizeAppDataCustomers(snapshot.appData), currentQueue);
+          const rebased = rebasePendingMutations(normalizeAppDataCustomers(snapshot.appData), currentQueue, { userId: activeUserIdRef.current, organizationId: snapshot.organizationId });
           skipRemotePersistRef.current = true;
           appDataRef.current = rebased.appData;
           setAppData(rebased.appData);
@@ -2697,7 +2717,7 @@ export default function App() {
           } else {
             const conflictIds = new Set(rebased.conflicts.map((mutation) => mutation.id));
             updatePendingOperationalMutations((previous) => [
-              ...previous.filter((mutation) => !conflictIds.has(mutation.id) && mutation.status === "conflict"),
+              ...previous.filter((mutation) => !conflictIds.has(mutation.id) && (!syncIds.has(mutation.id) || mutation.status === "conflict")),
               ...rebased.conflicts
             ]);
             rebased.conflicts.forEach((mutation) => {
@@ -2783,7 +2803,7 @@ export default function App() {
       operationalSyncInFlightRef.current = false;
       if (
         pendingOperationalMutationsRef.current.some(
-          isOperationalMutationSyncable
+          mutation => isOperationalMutationSyncable(mutation) && canViewPendingMutation(mutation, operationalViewer())
         )
       ) {
         scheduleOperationalSync(1200);
@@ -2930,11 +2950,11 @@ export default function App() {
 
   function retryOperationalSyncNow() {
     pendingOperationalMutationsRef.current
-      .filter(canRetryFromSyncPanel)
+      .filter(mutation => canRetryFromSyncPanel(mutation) && canViewPendingMutation(mutation, operationalViewer()))
       .forEach((mutation) => alertedOperationalMutationIdsRef.current.delete(mutation.id));
     updatePendingOperationalMutations((previous) =>
       previous.map((mutation) =>
-        canRetryFromSyncPanel(mutation)
+        canRetryFromSyncPanel(mutation) && canViewPendingMutation(mutation, operationalViewer())
           ? { ...mutation, status: "pending", failureReason: undefined }
           : mutation
       )
@@ -2946,7 +2966,7 @@ export default function App() {
     pendingOperationalMutationsRef.current
       .filter((mutation) => mutation.status === "conflict")
       .forEach((mutation) => alertedOperationalMutationIdsRef.current.delete(mutation.id));
-    updatePendingOperationalMutations((previous) => previous.filter((mutation) => mutation.status !== "conflict"));
+    updatePendingOperationalMutations((previous) => previous.filter((mutation) => mutation.status !== "conflict" || !canViewPendingMutation(mutation, operationalViewer())));
     setRemoteError("");
   }
 
@@ -3472,9 +3492,7 @@ export default function App() {
       void runBlockingAction("Signing in...", async () => {
         const profile = await signInWithUsername(loginUsername, loginPassword);
         const snapshot = await defaultRemoteDataGateway.loadAppDataSnapshot();
-        skipRemotePersistRef.current = true;
-        setAppData(normalizeAppDataCustomers(snapshot.appData));
-        setRemoteVersion(snapshot.version);
+        applyRemoteSnapshotWithPending(snapshot, profile.id);
         setActiveUserId(profile.id);
         setLoginError("");
         setRemoteError("");
@@ -4741,7 +4759,7 @@ export default function App() {
       return;
     }
     if (pendingOperationalMutationsRef.current.some(entry => entry.kind === "applyCustomerTabCombo" &&
-        entry.confirmTabCombo && entry.entityId === customerTabId && entry.status === "failed")) {
+        entry.confirmTabCombo && canViewPendingMutation(entry, operationalViewer()) && entry.entityId === customerTabId && entry.status === "failed")) {
       showLiveSyncAlert("Recover the unconfirmed combo application in Live actions before applying another combo.");
       return;
     }
@@ -4782,7 +4800,7 @@ export default function App() {
     if (!mutation) return;
     if (backendConfigured && BACKEND_FEATURE_FLAGS.normalizedTabRejection) {
       const venue = getCachedNormalizedOrganizationId();
-      if (!venue) {
+      if (!venue || venue !== displayedOrganizationRef.current) {
         showLiveSyncAlert("Refresh this venue before applying the combo.");
         return;
       }
@@ -5368,7 +5386,7 @@ export default function App() {
         mutation.retryPolicy === "manual" &&
         mutation.status === "failed"
     );
-    if (hasPendingOperationalMutationForEntity(pendingOperationalMutationsRef.current.filter(entry => entry.id !== retryMutation?.id), "customer_tab", customerTabId)) {
+    if (hasPendingOperationalMutationForEntity(pendingOperationalMutationsRef.current.filter(entry => entry.id !== retryMutation?.id), "customer_tab", customerTabId, operationalViewer())) {
       showLiveSyncAlert("This customer tab has pending sync changes. Please wait for sync to finish before rejecting it.");
       scheduleOperationalSync(0);
       return;
@@ -5387,7 +5405,7 @@ export default function App() {
       return;
     }
     const latestTab = appDataRef.current.customerTabs.find(entry => entry.id === customerTabId);
-    if (BACKEND_FEATURE_FLAGS.normalizedTabRejection && (!latestTab || latestTab.status !== "open" ||
+    if (BACKEND_FEATURE_FLAGS.normalizedTabRejection && (!latestTab || latestTab.status !== "open" || !tabRevisionToken(tab.remoteRevision) ||
         tabRevisionToken(latestTab.remoteRevision) !== tabRevisionToken(tab.remoteRevision))) {
       showLiveSyncAlert("The tab changed. Review the updated tab before rejecting it.");
       return;
@@ -7877,14 +7895,15 @@ export default function App() {
     })
     .sort((a, b) => b.daysOverdue - a.daysOverdue);
   const allPendingReceivables = analyticsSummaryData?.pendingReceivables ?? clientAllPendingReceivables;
-  const pendingOperationalCount = pendingOperationalMutations.filter(
+  const visibleOperationalMutations = pendingOperationalMutations.filter(mutation => canViewPendingMutation(mutation, operationalViewer()));
+  const pendingOperationalCount = visibleOperationalMutations.filter(
     (mutation) => mutation.status === "pending" || mutation.status === "syncing" || mutation.status === "failed"
   ).length;
-  const failedOperationalCount = pendingOperationalMutations.filter((mutation) => mutation.status === "failed").length;
-  const retryableFailedOperationalCount = pendingOperationalMutations.filter(
+  const failedOperationalCount = visibleOperationalMutations.filter((mutation) => mutation.status === "failed").length;
+  const retryableFailedOperationalCount = visibleOperationalMutations.filter(
     canRetryFromSyncPanel
   ).length;
-  const conflictOperationalCount = pendingOperationalMutations.filter((mutation) => mutation.status === "conflict").length;
+  const conflictOperationalCount = visibleOperationalMutations.filter((mutation) => mutation.status === "conflict").length;
   const operationalStatusLabel =
     conflictOperationalCount > 0
       ? `${conflictOperationalCount} conflict${conflictOperationalCount !== 1 ? "s" : ""}`

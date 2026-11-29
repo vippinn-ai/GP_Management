@@ -20,7 +20,7 @@ import type {
 } from "../types";
 
 export interface OperationalRpcCommitResult {
-  tabComboCommit?: { before: string; after: string; applied: ApplyCustomerTabComboPayload };
+  tabComboCommit?: { before: string; after: string; requiresCoherentRead?: boolean; applied: ApplyCustomerTabComboPayload };
   savedCombo?: ComboPackage;
   editedCatalogItem?: InventoryItem;
   canonicalChange?: Partial<Pick<AppData, "sessions" | "sessionPauseLogs" | "customerTabs" | "auditLogs" | "stockMovements">>;

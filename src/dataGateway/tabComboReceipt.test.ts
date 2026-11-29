@@ -17,6 +17,7 @@ const applied: ApplyCustomerTabComboPayload = { customerTabId: "tab", comboAppli
 const mutation: OperationalMutation = { id: "mutation", kind: "applyCustomerTabCombo", confirmTabCombo: true,
   tabComboBaseRevision: before, entityId: "tab", entityType: "customer_tab", userId: "operator", organizationId: "venue",
   retryPolicy: "manual", label: "Apply", status: "syncing", createdAt: before, baseVersion: 7, payload: applied };
+const viewer = { userId: "operator", organizationId: "venue" };
 const legacy = { mutation_id: "mutation", organization_id: "venue", entity_id: "tab", entity_type: "customer_tab", event_id: "event" };
 const receipt = { ...legacy, tab_revision_before: before, tab_revision_after: after, actor_id: "operator", combo_application_id: "app" };
 const changed = { operational_events: ["event"], customer_tabs: ["tab"], customer_tab_combo_applications: ["app"],
@@ -40,8 +41,8 @@ describe("Apply Combo acknowledgement before Reject", () => {
       } } });
     const result = await invokeOperationalMutationRpc(mutation, { client, organizationId: "venue" });
     const evidence = result.tabComboCommit!;
-    const optimistic = rebasePendingMutations(source(before), [mutation]);
-    expect(hasPendingOperationalMutationForEntity(optimistic.pendingMutations, "customer_tab", "tab")).toBe(true);
+    const optimistic = rebasePendingMutations(source(before), [mutation], viewer);
+    expect(hasPendingOperationalMutationForEntity(optimistic.pendingMutations, "customer_tab", "tab", viewer)).toBe(true);
     const synced = applyConfirmedTabCombo(optimistic.appData, evidence);
     expect(synced.customerTabs[0]).toMatchObject({ remoteRevision: after, items: [applied.items[0]], comboApplications: [applied.comboApplication] });
     expect(synced.auditLogs).toEqual([applied.auditLog]);
@@ -51,6 +52,17 @@ describe("Apply Combo acknowledgement before Reject", () => {
     const closed = source(before);
     closed.customerTabs[0].status = "closed";
     expect(applyConfirmedTabCombo(closed, evidence)).toBe(closed);
+  });
+  it("keeps pending Apply recoverable for its owner when another operator or venue has the same tab ID", () => {
+    for (const other of [{ ...viewer, userId: "other" }, { ...viewer, organizationId: "other" }, {}, undefined]) {
+      const rebased = rebasePendingMutations(source(before), [mutation], other);
+      expect(rebased.appData).toEqual(source(before));
+      expect(rebased.pendingMutations).toEqual([mutation]);
+      expect(hasPendingOperationalMutationForEntity(rebased.pendingMutations, "customer_tab", "tab", other)).toBe(false);
+      const owned = rebasePendingMutations(source(before), rebased.pendingMutations, viewer);
+      expect(owned.appData.customerTabs[0].items).toEqual(applied.items);
+      expect(owned.pendingMutations[0]).toMatchObject({ id: mutation.id, status: "pending" });
+    }
   });
   it("requires the application, every line, and an equal or newer parent before retiring receipt protection", () => {
     const proof = readTabComboReceipt(mutation, "venue", receipt, changed)!;
@@ -64,7 +76,9 @@ describe("Apply Combo acknowledgement before Reject", () => {
   });
   it("acknowledges a verified historical event without inventing a revision or accepting unseen changes", () => {
     expect(readTabComboReceipt(mutation, "venue", legacy, changed)).toBeUndefined();
-    expect(readTabComboReceipt({ ...mutation, tabComboBaseRevision: peer }, "venue", receipt, changed)).toBeUndefined();
+    const mismatched = readTabComboReceipt({ ...mutation, tabComboBaseRevision: peer }, "venue", receipt, changed)!;
+    expect(mismatched.requiresCoherentRead).toBe(true);
+    expect(applyConfirmedTabCombo(source(before), mismatched).customerTabs[0].remoteRevision).toBeUndefined();
     expect(canRetryFromSyncPanel({ ...mutation, status: "failed" })).toBe(true);
   });
   it("holds incomplete, contradictory, application-only, or misbound receipts for same-ID recovery", () => {

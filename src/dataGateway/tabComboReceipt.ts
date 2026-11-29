@@ -38,8 +38,8 @@ export function readTabComboReceipt(mutation: OperationalMutation, org: string, 
     throw new Error("The tab revision could not be verified. Recover the original action in Live actions.");
   }
   // A peer may have committed between the operator seeing this tab and our server lock.
-  if (tabRevisionToken(mutation.tabComboBaseRevision) !== beforeToken) return;
-  return { before: row.tab_revision_before, after: row.tab_revision_after, applied };
+  return { before: row.tab_revision_before, after: row.tab_revision_after, applied,
+    requiresCoherentRead: tabRevisionToken(mutation.tabComboBaseRevision) !== beforeToken };
 }
 
 export function hasObservedTabCombo(tab: CustomerTab | undefined, commit: NonNullable<OperationalRpcCommitResult["tabComboCommit"]>) {
@@ -51,10 +51,22 @@ export function hasObservedTabCombo(tab: CustomerTab | undefined, commit: NonNul
       line.comboApplicationId === commit.applied.comboApplication.id)));
 }
 
+// Only the direct, unrepaired snapshot can prove receipt convergence. The overlay
+// itself may include predecessors from earlier receipts for this same tab.
+export function overlayTabComboReceipt(data: AppData, commit: NonNullable<OperationalRpcCommitResult["tabComboCommit"]>) {
+  const tab = data.customerTabs.find(entry => entry.id === commit.applied.customerTabId);
+  if (!tab || tab.status !== "open") return data;
+  if (!commit.requiresCoherentRead && tabRevisionToken(tab.remoteRevision) === tabRevisionToken(commit.before)) return applyConfirmedTabCombo(data, commit);
+  return { ...data, customerTabs: data.customerTabs.map(entry => entry.id === tab.id ? { ...entry, remoteRevision: undefined } : entry) };
+}
+
 export function applyConfirmedTabCombo(data: AppData, commit: NonNullable<OperationalRpcCommitResult["tabComboCommit"]>): AppData {
   const { before, after, applied } = commit;
   const tab = data.customerTabs.find(entry => entry.id === applied.customerTabId);
-  if (!tab || tab.status !== "open" || tabRevisionToken(tab.remoteRevision) !== tabRevisionToken(before)) return data;
+  if (!tab || tab.status !== "open") return data;
+  if (commit.requiresCoherentRead) return { ...data, customerTabs: data.customerTabs.map(entry =>
+    entry.id === tab.id ? { ...entry, remoteRevision: undefined } : entry) };
+  if (tabRevisionToken(tab.remoteRevision) !== tabRevisionToken(before)) return data;
   const applications = tab.comboApplications ?? [];
   const newItems = applied.items.filter(item => !tab.items.some(existing => existing.id === item.id));
   const current = { ...tab, remoteRevision: after, items: [...tab.items, ...newItems],

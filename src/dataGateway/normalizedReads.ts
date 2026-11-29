@@ -1521,6 +1521,41 @@ export async function loadNormalizedLiveData(
   });
 }
 
+// Reconcile a peer's later revision only after reading the entire tab at that revision.
+export async function readCoherentCustomerTab(org: string, id: string, client: SupabaseClient = getSupabaseClient()) {
+  const readParent = () => readMany<CustomerTabRow>(client.from("customer_tabs").select("*")
+    .eq("organization_id", org).eq("id", id), "checking the customer tab revision");
+  const [parent] = await readParent();
+  if (!parent?.updated_at) return;
+
+
+  async function children<T>(table: string, order: string): Promise<T[]> {
+    const rows: T[] = [];
+    const pageSize = 200;
+    let expectedCount: number | undefined;
+    for (;;) {
+      const response = await withNormalizedReadTimeout(client.from(table).select("*", { count: "exact" }).eq("organization_id", org)
+        .eq("customer_tab_id", id).order(order).order("id").range(rows.length, rows.length + pageSize - 1),
+        "reading all rows for the changed customer tab");
+      if (response.error) throw response.error;
+      if (!Array.isArray(response.data) || typeof response.count !== "number") throw new Error("The complete customer tab could not be verified.");
+      expectedCount ??= response.count;
+      if (response.count !== expectedCount) throw new Error("The customer tab changed during recovery.");
+      rows.push(...response.data as T[]);
+      if (rows.length === response.count) return rows;
+      if (!response.data.length || rows.length > response.count) throw new Error("The customer tab changed during recovery.");
+    }
+  }
+  const [items, comboApplications] = await Promise.all([
+    children<CustomerTabItemRow>("customer_tab_items", "added_at"),
+    children<CustomerTabComboApplicationRow>("customer_tab_combo_applications", "applied_at")
+  ]);
+  const [final] = await readParent();
+  if (final?.updated_at === parent.updated_at && final.status === parent.status) {
+    return mapNormalizedCustomerTab(parent, { items, comboApplications });
+  }
+}
+
 export async function loadNormalizedLiveDataByIds(
   organizationId: string,
   ids: { sessionIds?: string[]; customerTabIds?: string[] },
