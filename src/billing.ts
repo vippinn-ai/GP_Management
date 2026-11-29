@@ -94,10 +94,25 @@ export function buildCheckoutPaymentResult(
   return { amountPaid, amountDue, status, paymentRecords };
 }
 
+// Metered charges can carry fractional paise. Round each bill exactly as it is
+// presented on the receipt before adding selected dues or allocating tenders.
+const paiseFormat = new Intl.NumberFormat("en-US", {
+  useGrouping: false, minimumFractionDigits: 2, maximumFractionDigits: 2
+});
+function settlementPaise(rupees: number): number {
+  if (!Number.isFinite(rupees) || rupees < 0) return NaN;
+  const paise = Number(paiseFormat.format(rupees).replace(".", ""));
+  return Number.isSafeInteger(paise) ? paise : NaN;
+}
+
+export function getSettlementDue(bills: Pick<Bill, "amountDue">[]): number {
+  return bills.reduce((sum, bill) => sum + settlementPaise(bill.amountDue), 0) / 100;
+}
+
 export function getSettlementAmount(draft: SettlementDraft): number {
-  if (draft.paymentMode === "split") return draft.cashAmount + draft.upiAmount;
-  if (draft.paymentMode === "cash") return draft.cashAmount;
-  return draft.upiAmount;
+  const cash = draft.paymentMode === "upi" ? 0 : settlementPaise(draft.cashAmount);
+  const upi = draft.paymentMode === "cash" ? 0 : settlementPaise(draft.upiAmount);
+  return (cash + upi) / 100;
 }
 
 /**
@@ -111,7 +126,8 @@ export function computeSettlement(
   total: number,
   draft: SettlementDraft
 ): SettlementResult {
-  const settlementAmount = getSettlementAmount(draft);
+  const settlementAmount = draft.paymentMode === "split" ? draft.cashAmount + draft.upiAmount
+    : draft.paymentMode === "cash" ? draft.cashAmount : draft.upiAmount;
   // Base fields for error returns — computeSettlement is only called on pending bills so "pending" is always the unchanged status.
   const noChange = {
     newAmountPaid: currentAmountPaid,
@@ -150,26 +166,27 @@ export function computeSettlement(
 export function computeReceivableSettlement(
   bills: Bill[],
   draft: SettlementDraft,
-  billBusinessDates: Record<string, string> = {}
+  billBusinessDates: Record<string, string> = {},
+  standaloneV2Adjustment = false
 ): ReceivableSettlementResult {
   const settlementAmount = getSettlementAmount(draft);
   const pendingBills = bills
-    .filter((bill) => bill.status === "pending" && bill.amountDue > PAYMENT_TOLERANCE)
+    .filter((bill) => bill.status === "pending" && settlementPaise(bill.amountDue) > 0)
     .sort((left, right) => {
       const leftDate = billBusinessDates[left.id] ?? left.issuedAt;
       const rightDate = billBusinessDates[right.id] ?? right.issuedAt;
       if (leftDate !== rightDate) return leftDate.localeCompare(rightDate);
       return left.issuedAt.localeCompare(right.issuedAt);
     });
-  const totalDue = pendingBills.reduce((sum, bill) => sum + bill.amountDue, 0);
+  const totalDue = getSettlementDue(pendingBills);
 
   if (pendingBills.length === 0) {
     return { allocations: [], settlementAmount, error: "No pending bills were selected." };
   }
-  if (settlementAmount <= 0) {
+  if (!Number.isFinite(settlementAmount) || settlementAmount <= 0) {
     return { allocations: [], settlementAmount, error: "Settlement amount must be greater than zero." };
   }
-  if (settlementAmount > totalDue + PAYMENT_TOLERANCE) {
+  if (settlementAmount > totalDue) {
     return {
       allocations: [],
       settlementAmount,
@@ -177,44 +194,35 @@ export function computeReceivableSettlement(
     };
   }
 
-  let remaining = settlementAmount;
-  let remainingCash = draft.paymentMode === "cash" || draft.paymentMode === "split" ? draft.cashAmount : 0;
-  let remainingUpi = draft.paymentMode === "upi" || draft.paymentMode === "split" ? draft.upiAmount : 0;
+  let remaining = settlementPaise(settlementAmount);
+  let remainingCash = draft.paymentMode === "upi" ? 0 : settlementPaise(draft.cashAmount);
   const allocations: ReceivableSettlementAllocation[] = [];
 
   for (const bill of pendingBills) {
-    if (remaining <= PAYMENT_TOLERANCE) break;
-    const amount = Math.min(bill.amountDue, remaining);
+    if (remaining === 0) break;
+    const due = settlementPaise(bill.amountDue);
+    const allocated = Math.min(due, remaining);
+    const cash = Math.min(remainingCash, allocated);
+    const upi = allocated - cash;
     const paymentRecords: PaymentRecord[] = [];
-
-    if (draft.paymentMode === "cash") {
-      paymentRecords.push({ mode: "cash", amount });
-    } else if (draft.paymentMode === "upi") {
-      paymentRecords.push({ mode: "upi", amount });
-    } else {
-      const cashAmount = Math.min(remainingCash, amount);
-      if (cashAmount > PAYMENT_TOLERANCE) {
-        paymentRecords.push({ mode: "cash", amount: cashAmount });
-        remainingCash -= cashAmount;
-      }
-      const upiAmount = amount - cashAmount;
-      if (upiAmount > PAYMENT_TOLERANCE) {
-        paymentRecords.push({ mode: "upi", amount: upiAmount });
-        remainingUpi -= upiAmount;
-      }
+    if (cash > 0) paymentRecords.push({ mode: "cash", amount: cash / 100 });
+    if (upi > 0) paymentRecords.push({ mode: "upi", amount: upi / 100 });
+    const newAmountDue = (due - allocated) / 100;
+    // The installed standalone v2 adjustment requires a remaining due of
+    // exactly one paisa to be marked issued. Preserve that paisa as collectible.
+    if (standaloneV2Adjustment && due - allocated === 1) {
+      return { allocations: [], settlementAmount, error: "This payment would leave ₹0.01 due. Enter the full amount or leave at least ₹0.02 due." };
     }
-
-    const newAmountPaid = bill.amountPaid + amount;
-    const newAmountDue = Math.max(0, bill.total - newAmountPaid);
     allocations.push({
       billId: bill.id,
-      amount,
-      newAmountPaid,
+      amount: allocated / 100,
+      newAmountPaid: (settlementPaise(bill.amountPaid) + allocated) / 100,
       newAmountDue,
-      newStatus: newAmountDue < PAYMENT_TOLERANCE ? "issued" : "pending",
+      newStatus: newAmountDue === 0 ? "issued" : "pending",
       paymentRecords
     });
-    remaining -= amount;
+    remaining -= allocated;
+    remainingCash -= cash;
   }
 
   return { allocations, settlementAmount, error: null };

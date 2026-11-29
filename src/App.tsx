@@ -211,6 +211,7 @@ import {
   buildCheckoutPaymentResult,
   computeReceivableSettlement,
   getSettlementAmount,
+  getSettlementDue,
   validateCheckoutPayment
 } from "./billing";
 import {
@@ -2298,7 +2299,7 @@ export default function App() {
     return delta;
   }
 
-  async function commitFinancialCheckoutPatch(patch: FinancialCheckoutPatch): Promise<(FinancialCheckoutCommitResult & { confirmedBills?: Bill[] }) | null> {
+  async function commitFinancialCheckoutPatch(patch: FinancialCheckoutPatch): Promise<(FinancialCheckoutCommitResult & { confirmedBills?: Bill[]; confirmedPayments?: Payment[] }) | null> {
     if (!activeUserId || !defaultRemoteDataGateway.commitFinancialCheckout) {
       return null;
     }
@@ -2320,7 +2321,7 @@ export default function App() {
       setPendingRetryData(null);
       if (BACKEND_FEATURE_FLAGS.financialRpcV2) {
         const delta = await hydrateNormalizedFinancialDelta(patch, result);
-        return { ...result, confirmedBills: delta.bills };
+        return { ...result, confirmedBills: delta.bills, confirmedPayments: delta.payments };
       }
       return result;
     } catch (error) {
@@ -2341,7 +2342,7 @@ export default function App() {
     }
   }
 
-  async function commitFinancialAdjustmentPatch(patch: FinancialAdjustmentPatch): Promise<(FinancialAdjustmentCommitResult & { confirmedBills?: Bill[] }) | null> {
+  async function commitFinancialAdjustmentPatch(patch: FinancialAdjustmentPatch): Promise<(FinancialAdjustmentCommitResult & { confirmedBills?: Bill[]; confirmedPayments?: Payment[] }) | null> {
     if (!activeUserId || !defaultRemoteDataGateway.commitFinancialAdjustment) {
       return null;
     }
@@ -2363,7 +2364,7 @@ export default function App() {
       setPendingRetryData(null);
       if (BACKEND_FEATURE_FLAGS.financialRpcV2) {
         const delta = await hydrateNormalizedFinancialDelta(patch, result);
-        return { ...result, confirmedBills: delta.bills };
+        return { ...result, confirmedBills: delta.bills, confirmedPayments: delta.payments };
       }
       return result;
     } catch (error) {
@@ -2437,7 +2438,11 @@ export default function App() {
         financialAdjustmentMutationIdsRef.current.delete(mutationKey);
         if (onSuccess && result?.confirmedBills) {
           const updatedIds = new Set(patch.bills.map(bill => bill.id));
-          onSuccess({ ...nextAppData, bills: mergeBillsById(result.confirmedBills, nextAppData.bills.filter(b => !updatedIds.has(b.id))) });
+          onSuccess({
+            ...nextAppData,
+            bills: mergeBillsById(result.confirmedBills, nextAppData.bills.filter(b => !updatedIds.has(b.id))),
+            payments: mergePaymentsById(result.confirmedPayments ?? [], baseAppData.payments.filter(p => !updatedIds.has(p.billId)))
+          });
         } else {
           onSuccess?.(nextAppData);
         }
@@ -3754,9 +3759,8 @@ export default function App() {
 
   function getPendingSettlementDueForIds(billIds: string[]): number {
     const selected = new Set(billIds);
-    return sumBy(
-      appData.bills.filter((bill) => selected.has(bill.id) && bill.status === "pending" && bill.amountDue > 0),
-      (bill) => bill.amountDue
+    return getSettlementDue(
+      appData.bills.filter((bill) => selected.has(bill.id) && bill.status === "pending" && bill.amountDue > 0)
     );
   }
 
@@ -3771,7 +3775,7 @@ export default function App() {
       cashAmount: 0,
       upiAmount: 0
     };
-    return applyPendingSettlementAmount(draft, sumBy(pendingBillsForCustomer, (bill) => bill.amountDue));
+    return applyPendingSettlementAmount(draft, getSettlementDue(pendingBillsForCustomer));
   }
 
   function getPendingBillFocusSearch(pendingBillsForCustomer: Bill[], fallbackLabel: string): string {
@@ -6369,8 +6373,8 @@ export default function App() {
               nextAppData.bills.filter((bill) => !financialPatch.bills.some(updated => updated.id === bill.id))
             );
             confirmedReceiptPayments = mergePaymentsById(
-              financialResult.canonicalPayments ?? [],
-              nextAppData.payments.filter((payment) => payment.billId !== issuedBill.id)
+              mergePaymentsById(financialResult.confirmedPayments ?? [], financialResult.canonicalPayments ?? []),
+              nextAppData.payments.filter(payment => !financialPatch.bills.some(updated => updated.id === payment.billId))
             );
           }
           recordCheckoutTelemetrySample({
@@ -6419,7 +6423,7 @@ export default function App() {
       .filter(p => p.relatedCheckoutBillId === confirmedReceiptBill.id && p.billId !== confirmedReceiptBill.id)
       .map(p => p.billId));
     openReceiptWindow(nextAppData.businessProfile, confirmedReceiptBill, confirmedReceiptBills, confirmedReceiptPayments,
-      confirmedReceiptBills.filter(b => previousBillIds.has(b.id)));
+      confirmedReceiptBills.filter(b => previousBillIds.has(b.id)), true);
     downloadReceiptPdf(nextAppData.businessProfile, confirmedReceiptBill, confirmedReceiptBills, confirmedReceiptPayments);
     recordCheckoutTelemetrySample({
       stage: "checkout_total",
@@ -6461,7 +6465,7 @@ export default function App() {
       window.alert("No selected bills are pending.");
       return false;
     }
-    const result = computeReceivableSettlement(selectedBills, draft, billBusinessDates);
+    const result = computeReceivableSettlement(selectedBills, draft, billBusinessDates, backendConfigured && BACKEND_FEATURE_FLAGS.financialRpcV2);
     if (result.error) {
       window.alert(result.error);
       return false;
@@ -7979,7 +7983,7 @@ export default function App() {
         .map((billId) => appData.bills.find((bill) => bill.id === billId))
         .filter((bill): bill is Bill => Boolean(bill && bill.status === "pending" && bill.amountDue > 0))
     : [];
-  const checkoutPendingSettlementDue = sumBy(checkoutPendingSettlementBills, (bill) => bill.amountDue);
+  const checkoutPendingSettlementDue = getSettlementDue(checkoutPendingSettlementBills);
   const checkoutPendingSettlementAmount = checkoutState?.pendingSettlement
     ? getSettlementAmount(checkoutState.pendingSettlement)
     : 0;
@@ -10153,13 +10157,13 @@ export default function App() {
           .map((billId) => appData.bills.find((b) => b.id === billId))
           .filter((bill): bill is Bill => Boolean(bill && bill.status === "pending" && bill.amountDue > 0));
         if (pendingBillsToSettle.length === 0) return null;
-        const settlementDue = sumBy(pendingBillsToSettle, (bill) => bill.amountDue);
+        const settlementDue = getSettlementDue(pendingBillsToSettle);
         const settlementPaid = sumBy(pendingBillsToSettle, (bill) => bill.amountPaid);
         const settlementBillValue = sumBy(pendingBillsToSettle, (bill) => bill.total);
         const settlementTitle = pendingBillsToSettle.length === 1
           ? `Settle Bill - ${pendingBillsToSettle[0].billNumber}`
           : `Settle ${pendingBillsToSettle.length} Pending Bills`;
-        const settlementTotal = getSettlementAmount(settlementDraft);
+        const settlementPreview = computeReceivableSettlement(pendingBillsToSettle, settlementDraft, billBusinessDates, backendConfigured && BACKEND_FEATURE_FLAGS.financialRpcV2);
         return (
           <Modal title={settlementTitle} onClose={() => setSettlementDraft(null)}>
             <div className="form-grid">
@@ -10200,7 +10204,7 @@ export default function App() {
                   </button>
                 </div>
               )}
-              {settlementTotal > settlementDue && <div className="error-text field-span-full">Settlement amount exceeds selected due.</div>}
+              {settlementPreview.error && settlementPreview.settlementAmount > 0 && <div className="error-text field-span-full">{settlementPreview.error}</div>}
             </div>
             <div className="button-row">
               <button className="secondary-button" type="button" onClick={() => setSettlementDraft(null)}>Cancel</button>
@@ -10212,7 +10216,7 @@ export default function App() {
                     if (saved) setSettlementDraft(null);
                   });
                 }}
-                disabled={settlementTotal <= 0 || settlementTotal > settlementDue}
+                disabled={Boolean(settlementPreview.error)}
               >
                 Confirm Settlement
               </button>

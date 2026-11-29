@@ -3,6 +3,7 @@ import {
   validateCheckoutPayment,
   buildCheckoutPaymentResult,
   getSettlementAmount,
+  getSettlementDue,
   computeSettlement,
   computeReceivableSettlement,
   PAYMENT_TOLERANCE
@@ -346,6 +347,29 @@ function makePendingBill(id: string, amountDue: number, issuedAt: string, overri
 }
 
 describe("computeReceivableSettlement", () => {
+  it("settles the manually entered displayed amount for a fractional metered bill", () => {
+    const bill = makePendingBill("metered", 0.5458888888888889, "2026-11-30");
+    const draft = makeDraft({ billId: bill.id, cashAmount: 0.55 });
+    expect(getSettlementDue([bill])).toBe(getSettlementAmount(draft));
+    expect(computeReceivableSettlement([bill], draft).allocations).toEqual([{
+      billId: bill.id, amount: 0.55, newAmountPaid: 0.55, newAmountDue: 0,
+      newStatus: "issued", paymentRecords: [{ mode: "cash", amount: 0.55 }]
+    }]);
+    expect(computeReceivableSettlement([bill], { ...draft, cashAmount: 0.54 }, {}, true).error).toMatch(/leave ₹0.01/);
+    expect(computeReceivableSettlement([{ ...bill, amountDue: 0.01 }], { ...draft, cashAmount: 0.01 }, {}, true).allocations[0].newStatus).toBe("issued");
+    expect(computeReceivableSettlement([bill], { ...draft, cashAmount: 0.56 }).error).toMatch(/exceeds/);
+  });
+
+  it("sums each displayed due and allocates a one-paise split without losing money", () => {
+    const bills = ["first", "second"].map((id, index) => makePendingBill(id, 1.005, `2026-11-${20 + index}`));
+    const draft = makeDraft({ paymentMode: "split", cashAmount: 2.01, upiAmount: 0.01 });
+    expect(getSettlementDue(bills)).toBe(2.02);
+    const { allocations, error } = computeReceivableSettlement(bills, draft);
+    expect(error).toBeNull();
+    expect(allocations.map(a => a.newAmountDue)).toEqual([0, 0]);
+    expect(allocations[1].paymentRecords).toEqual([{ mode: "cash", amount: 1 }, { mode: "upi", amount: 0.01 }]);
+  });
+
   it("settles selected pending bills oldest first", () => {
     const newer = makePendingBill("newer", 200, "2026-06-03T10:00:00.000Z");
     const older = makePendingBill("older", 100, "2026-06-01T10:00:00.000Z");

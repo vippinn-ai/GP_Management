@@ -1,3 +1,4 @@
+import { handoffStagingReceipt } from "./stagingReceiptPrinter";
 import { jsPDF } from "jspdf";
 import * as XLSX from "xlsx";
 import type { Bill, BusinessProfile, Payment } from "./types";
@@ -243,23 +244,25 @@ export function receiptHtml(business: BusinessProfile, bill: Bill, allBills?: Bi
   return wrapReceiptSheets(bill.billNumber, receiptSheets(business, bill, allBills, allPayments));
 }
 
-function openReceiptSheets(billNumber: string, sheets: string) {
+function openReceiptSheets(billNumber: string, sheets: string, automatic: boolean) {
   if (!sheets) return;
+  const html = wrapReceiptSheets(billNumber, sheets);
   const receiptWindow = window.open("", "_blank", "width=420,height=720");
-  receiptWindow?.document.write(wrapReceiptSheets(billNumber, sheets));
+  receiptWindow?.document.write(html);
   receiptWindow?.document.close();
+  if (automatic) void handoffStagingReceipt(billNumber, html);
 }
 
-export function openReceiptWindow(business: BusinessProfile, bill: Bill, allBills?: Bill[], allPayments?: Payment[], settledPreviousBills: Bill[] = []): void {
+export function openReceiptWindow(business: BusinessProfile, bill: Bill, allBills?: Bill[], allPayments?: Payment[], settledPreviousBills: Bill[] = [], automatic = false): void {
   const sheets = receiptSheets(business, bill, allBills, allPayments);
   const previous = settledPreviousBills.map(b => receiptSheets(business, b, allBills, allPayments, true)).join("");
-  openReceiptSheets(bill.billNumber, sheets + previous);
+  openReceiptSheets(bill.billNumber, sheets + previous, automatic);
 }
 
 export function openSettlementVenueCopies(data: Pick<import("./types").AppData, "bills" | "payments" | "businessProfile">, ids: Set<string>): void {
   const settled = data.bills.filter(b => ids.has(b.id) && receiptCopyLabels(b).includes("VENUE"));
   if (settled.length) openReceiptSheets(settled[0].billNumber,
-    settled.map(b => receiptSheets(data.businessProfile, b, data.bills, data.payments, true)).join(""));
+    settled.map(b => receiptSheets(data.businessProfile, b, data.bills, data.payments, true)).join(""), true);
 }
 
 export function buildReceiptPreviewModel(business: BusinessProfile, bill: Bill, allBills?: Bill[], allPayments?: Payment[]): ReceiptPreviewModel {
@@ -271,18 +274,6 @@ export function buildReceiptPreviewModel(business: BusinessProfile, bill: Bill, 
     ? allBills?.find((entry) => entry.id === bill.replacedByBillId)
     : undefined;
   const infoLines = [business.address, business.primaryPhone, business.secondaryPhone].filter(Boolean) as string[];
-  const splitPaymentTotals =
-    bill.paymentMode === "split"
-      ? (allPayments ?? [])
-          .filter((payment) => payment.billId === bill.id)
-          .reduce(
-            (totals, payment) => ({
-              cash: totals.cash + (payment.mode === "cash" ? payment.amount : 0),
-              upi: totals.upi + (payment.mode === "upi" ? payment.amount : 0)
-            }),
-            { cash: 0, upi: 0 }
-          )
-      : null;
   const previousDuePayments = (allPayments ?? []).filter(
     (payment) => payment.relatedCheckoutBillId === bill.id && payment.billId !== bill.id
   );
@@ -322,14 +313,8 @@ export function buildReceiptPreviewModel(business: BusinessProfile, bill: Bill, 
       { label: "Issued At", value: formatDateTime(bill.issuedAt) },
       ...(bill.customerName ? [{ label: "Customer", value: bill.customerName }] : []),
       ...(bill.customerPhone ? [{ label: "Phone", value: bill.customerPhone }] : []),
-      { label: "Payment", value: bill.paymentMode.toUpperCase() },
+      ...receiptPaymentRows(bill, allPayments),
       ...receiptBalanceRows(bill),
-      ...(splitPaymentTotals
-        ? [
-            { label: "Cash Paid", value: currency(splitPaymentTotals.cash) },
-            { label: "UPI Paid", value: currency(splitPaymentTotals.upi) }
-          ]
-        : []),
       ...(bill.replacementOfBillId
         ? [{ label: "Replaces", value: replacementOfBill?.billNumber ?? bill.replacementOfBillId }]
         : []),
@@ -348,6 +333,34 @@ export function buildReceiptPreviewModel(business: BusinessProfile, bill: Bill, 
     previousDueSummary,
     footer: business.receiptFooter
   };
+}
+
+export function receiptPaymentRows(bill: Pick<Bill, "id" | "paymentMode" | "amountPaid" | "receiptBalanceUnverified" | "receiptPaymentModeUnverified">, payments: Payment[] = []) {
+  const recordedMode = !bill.receiptPaymentModeUnverified && bill.paymentMode
+    ? bill.paymentMode.toUpperCase() : "METHOD UNAVAILABLE";
+  if (recordedMode === "CASH" || recordedMode === "UPI") {
+    return [{ label: "Payment", value: recordedMode }];
+  }
+  if (bill.amountPaid === 0 && !bill.receiptBalanceUnverified) {
+    return [{ label: "Payment", value: recordedMode }];
+  }
+  const totals = { cash: 0, upi: 0 };
+  const unknown = [{ label: "Payment", value: "METHOD UNAVAILABLE" }];
+  const seen = new Set<string>();
+  for (const p of payments.filter(p => p.billId === bill.id)) {
+    const paise = Math.round(p.amount * 100);
+    if (!p.id || seen.has(p.id) || (p.mode !== "cash" && p.mode !== "upi") || !Number.isSafeInteger(paise) || paise <= 0) return unknown;
+    seen.add(p.id);
+    totals[p.mode] += paise;
+  }
+  const paid = totals.cash + totals.upi;
+  if (bill.receiptBalanceUnverified || !paid || paid !== Math.round(bill.amountPaid * 100)) return unknown;
+  if (!totals.cash || !totals.upi) return [{ label: "Payment", value: totals.cash ? "CASH" : "UPI" }];
+  return [
+    { label: "Payment", value: "SPLIT (CASH + UPI)" },
+    { label: "Cash Paid", value: currency(totals.cash / 100) },
+    { label: "UPI Paid", value: currency(totals.upi / 100) }
+  ];
 }
 
 export function receiptBalanceRows(bill: ReceiptBalance) {

@@ -74,6 +74,11 @@ export function buildFinancialCheckoutPatch(params: {
   mutationId: string;
 }): FinancialCheckoutPatch {
   const changedBills = ensurePatchRecord(getChangedRecords(params.baseAppData.bills, params.nextAppData.bills), params.bill);
+  const payments = getNewRecords(params.baseAppData.payments, params.nextAppData.payments);
+  const collectedPaiseByBill = new Map<string, number>();
+  for (const payment of payments) {
+    collectedPaiseByBill.set(payment.billId, (collectedPaiseByBill.get(payment.billId) ?? 0) + Math.round(payment.amount * 100));
+  }
   const baseBillsById = new Map(params.baseAppData.bills.map((bill) => [bill.id, bill]));
   const baseInventoryById = new Map(params.baseAppData.inventoryItems.map((item) => [item.id, item]));
   const changedSessions = getChangedRecords(params.baseAppData.sessions, params.nextAppData.sessions);
@@ -89,7 +94,7 @@ export function buildFinancialCheckoutPatch(params: {
     baseAppStateVersion: params.baseVersion,
     bill: params.bill,
     bills: changedBills,
-    payments: getNewRecords(params.baseAppData.payments, params.nextAppData.payments),
+    payments,
     stockMovements: getNewRecords(params.baseAppData.stockMovements, params.nextAppData.stockMovements),
     auditLogs: getNewRecords(params.baseAppData.auditLogs, params.nextAppData.auditLogs),
     customers: getChangedRecords(params.baseAppData.customers, params.nextAppData.customers),
@@ -109,7 +114,7 @@ export function buildFinancialCheckoutPatch(params: {
           expectedStatus: previous.status,
           expectedAmountDue: previous.amountDue,
           intendedAmountDue: bill.amountDue,
-          settlementAmount: bill.amountPaid - previous.amountPaid
+          settlementAmount: (collectedPaiseByBill.get(bill.id) ?? 0) / 100
         }
       ];
     }),
