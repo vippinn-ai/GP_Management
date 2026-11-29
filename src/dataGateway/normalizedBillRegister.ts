@@ -1,4 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { readSectionSnapshot } from "../sectionSnapshot";
 import { getSupabaseClient } from "../backend";
 import { resolveNormalizedOrganizationId } from "./normalizedOrganization";
 import { addDays, getPendingBillsForCustomer } from "../utils";
@@ -347,7 +348,7 @@ export function mapNormalizedBill(row: BillRow, params: {
   billDiscount?: AppliedDiscount;
 } = {}): Bill {
   const raw = toRecord(row.raw_data);
-  return {
+  const bill: Bill = {
     id: row.id,
     billNumber: row.bill_number,
     status: toStringValue(raw.status, row.status) as BillStatus,
@@ -392,6 +393,9 @@ export function mapNormalizedBill(row: BillRow, params: {
     settledAt: toOptionalString(raw.settledAt) ?? toOptionalString(row.settled_at),
     settledByUserId: toOptionalString(raw.settledByUserId) ?? toOptionalString(row.settled_by_user_id)
   };
+  const snapshot = readSectionSnapshot(raw.sectionPricing, bill, raw.lines);
+  if (snapshot) bill.sectionPricing = snapshot;
+  return bill;
 }
 
 export function mapNormalizedPayment(row: PaymentRow): Payment {

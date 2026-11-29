@@ -290,7 +290,23 @@ export interface BillLine {
   comboId?: string;
 }
 
+export const receiptSections = ["Food", "Bar", "Gaming", "Other"] as const;
+export type ReceiptSection = typeof receiptSections[number];
+export type SectionDiscounts = Partial<Record<ReceiptSection, DraftDiscountInput>>;
+export interface SectionPricing {
+  version: 1;
+  taxMode: "off";
+  sections: Array<{
+    section: ReceiptSection; subtotal: number; lineDiscount: number; sectionDiscount: number;
+    wholeBillShare: number; discount: number; total: number;
+  }>;
+  lines: Array<{lineId: string; section: ReceiptSection; billedMinutes?: number; hourlyRate?: number}>;
+  sectionDiscounts: SectionDiscounts;
+  wholeBillDiscount?: DraftDiscountInput;
+}
+
 export interface Bill {
+  sectionPricing?: SectionPricing;
   id: string;
   billNumber: string;
   status: BillStatus;
@@ -434,6 +450,9 @@ export interface DraftDiscountInput {
 }
 
 export interface DraftBillLine {
+  receiptSection?: ReceiptSection;
+  billedMinutes?: number;
+  hourlyRate?: number;
   id: string;
   type: LineType;
   description: string;
@@ -472,6 +491,8 @@ export interface DraftLineDiscountMap {
 }
 
 export interface CheckoutState {
+  sectionDiscounts?: SectionDiscounts;
+  receiptSectionOverrides?: Record<string, ReceiptSection>;
   hopRevision?: string;
   mode: "session" | "customer_tab" | "bill_replacement";
   mutationId?: string;

@@ -139,11 +139,12 @@ import type {
   VoidPendingDraft,
   VoidPendingGroupDraft
 } from "./types";
+import { sectionCheckout } from "./sectionPricing";
+import { receiptSections, type ReceiptSection } from "./types";
 import { DEFAULT_INVENTORY_CATEGORIES, DEFAULT_EXPENSE_CATEGORIES, tabsByRole, ALL_TABS, getCategoryIcon } from "./constants";
 import { getCategoryImage } from "./categoryImages";
 import {
   addAuditLog,
-  buildBillPreview,
   clampNumber,
   cloneBillLinesForReplacement,
   cloneValue,
@@ -1269,7 +1270,10 @@ export default function App() {
   const normalizedBillHistoryReadsEnabled = backendConfigured && BACKEND_FEATURE_FLAGS.normalizedBillHistoryReads;
   const normalizedCustomerSearchReadsEnabled = backendConfigured && BACKEND_FEATURE_FLAGS.normalizedCustomerSearchReads;
   const normalizedCustomerHistoryReadsEnabled = backendConfigured && (BACKEND_FEATURE_FLAGS.normalizedBootstrap || BACKEND_FEATURE_FLAGS.normalizedCustomerSearchReads);
-  const normalizedReportReadsEnabled = backendConfigured && BACKEND_FEATURE_FLAGS.normalizedReportReads;
+  // The cached analytics RPC predates section discounts. Load the bounded
+  // normalized report rows to compute category revenue for affected periods.
+  const normalizedReportReadsEnabled = backendConfigured &&
+    (BACKEND_FEATURE_FLAGS.normalizedReportReads || BACKEND_FEATURE_FLAGS.analyticsSummaryReads);
   const watchRecurringReport = normalizedReportReadsEnabled && online && activeTab === "reports" && canAccessTab("reports");
   useEffect(() => {
     const gateway = defaultRemoteDataGateway;
@@ -5631,7 +5635,8 @@ export default function App() {
       collectMode: "cash" as const,
       roundOffEnabled: bill.roundOffEnabled,
       lineDiscounts: replacementLineDiscounts,
-      billDiscount: bill.billDiscount
+      sectionDiscounts: bill.sectionPricing?.sectionDiscounts,
+      billDiscount: bill.sectionPricing ? bill.sectionPricing.wholeBillDiscount : bill.billDiscount
         ? {
             type: bill.billDiscount.type,
             value: bill.billDiscount.value,
@@ -6000,14 +6005,23 @@ export default function App() {
       })
     ]);
     // Audit query for zero-price bills: SELECT data->'bills' FROM app_data WHERE (data->'bills') @> '[{"total":0}]'::jsonb;
-    const preview = buildBillPreview(
+    const preview = sectionCheckout(
       sourceLines,
       effectiveLineDiscounts,
       checkoutState.billDiscount,
-      checkoutState.roundOffEnabled
+      checkoutState.roundOffEnabled, baseAppData.inventoryItems, checkoutState.sectionDiscounts, checkoutState.receiptSectionOverrides
     );
     if (preview.isZeroTotal) {
       window.alert("Bill total is Rs 0 - add items or remove any full discounts before issuing.");
+      return;
+    }
+    const headerDiscounts = [...Object.values(preview.sectionPricing.sectionDiscounts), checkoutState.billDiscount];
+    if (headerDiscounts.some(discount => discount?.type === "percentage" && discount.value > 100)) {
+      window.alert("Percentage discounts must be between 0 and 100.");
+      return;
+    }
+    if (Object.values(preview.sectionPricing.sectionDiscounts).some(d => d && !d.reason.trim())) {
+      window.alert("Enter a reason for each section discount.");
       return;
     }
     const discountEntries = Object.values(checkoutState.lineDiscounts).filter(
@@ -6081,15 +6095,15 @@ export default function App() {
       });
     }
     const billDiscount =
-      checkoutState.billDiscount && checkoutState.billDiscount.value > 0
+      preview.effectiveBillDiscount && preview.billDiscountAmount > 0
         ? {
             id: createId("discount"),
             scope: "bill" as const,
             targetId: billId,
-            type: checkoutState.billDiscount.type,
-            value: checkoutState.billDiscount.value,
+            type: preview.effectiveBillDiscount.type,
+            value: preview.effectiveBillDiscount.value,
             amount: preview.billDiscountAmount,
-            reason: checkoutState.billDiscount.reason,
+            reason: preview.effectiveBillDiscount.reason,
             appliedByUserId: activeUser.id,
             appliedAt: issuedAt
           }
@@ -6139,6 +6153,7 @@ export default function App() {
         total: preview.total,
         lineDiscounts,
         billDiscount,
+        sectionPricing: preview.sectionPricing,
         lines: preview.processedLines,
         receiptType: "digital" as const,
         replacementOfBillId: replacementBill?.id,
@@ -7969,11 +7984,11 @@ export default function App() {
     })
   ]) : {};
   const checkoutPreview = checkoutState
-    ? buildBillPreview(
+    ? sectionCheckout(
         checkoutLines,
         checkoutLineDiscounts,
         checkoutState.billDiscount,
-        checkoutState.roundOffEnabled
+        checkoutState.roundOffEnabled, appData.inventoryItems, checkoutState.sectionDiscounts, checkoutState.receiptSectionOverrides
       )
     : null;
   const checkoutPendingSettlementBills = checkoutState?.pendingSettlement
@@ -8018,8 +8033,9 @@ export default function App() {
   const clientSessionRevenue = sumBy(paymentAllocations, (allocation) => allocation.sessionRevenue);
   const clientItemRevenue = sumBy(paymentAllocations, (allocation) => allocation.itemRevenue);
   const clientTotalDiscounts = sumBy(paymentAllocations, (allocation) => allocation.totalDiscounts);
-  const sessionRevenue = analyticsSummary?.sessionRevenue ?? clientSessionRevenue;
-  const itemRevenue = analyticsSummary?.itemRevenue ?? clientItemRevenue;
+  const useSectionBreakdown = paidBillsInRange.some(bill => bill.sectionPricing !== undefined);
+  const sessionRevenue = useSectionBreakdown ? clientSessionRevenue : analyticsSummary?.sessionRevenue ?? clientSessionRevenue;
+  const itemRevenue = useSectionBreakdown ? clientItemRevenue : analyticsSummary?.itemRevenue ?? clientItemRevenue;
   const totalDiscounts = analyticsSummary?.totalDiscounts ?? clientTotalDiscounts;
   const clientOneTimeExpenses = sumBy(filteredExpenses, (expense) => expense.amount);
   const oneTimeExpenses = analyticsSummary?.oneTimeExpenses ?? clientOneTimeExpenses;
@@ -9901,7 +9917,23 @@ export default function App() {
                   const lineDiscount = getDiscountAmount(subtotal, discount);
                   return (
                     <tr key={line.id}>
-                      <td>{line.description}</td>
+                      <td>{line.description}
+                        {line.type === "inventory_item" && !line.comboApplicationId && (
+                          <select
+                            aria-label={`Receipt section for ${line.description}`}
+                            value={checkoutPreview.sectionPricing.lines.find(saved => saved.lineId === line.id)?.section ?? "Other"}
+                            onChange={event => {
+                              const section = event.target.value as ReceiptSection;
+                              setCheckoutState(previous => previous && ({
+                                ...previous,
+                                receiptSectionOverrides: {...previous.receiptSectionOverrides, [line.id]: section}
+                              }));
+                            }}
+                          >
+                            {receiptSections.map(section => <option key={section}>{section}</option>)}
+                          </select>
+                        )}
+                      </td>
                       <td>
                         {checkoutState.mode === "bill_replacement" && line.type === "inventory_item" && !line.comboApplicationId ? (
                           <NumericInput
@@ -10027,6 +10059,33 @@ export default function App() {
               </tbody>
             </table>
           </div>
+          {checkoutPreview.sectionPricing.sections.map(({section, subtotal, total}) => {
+            const discount = checkoutState.sectionDiscounts?.[section] ?? {type: "amount" as const, value: 0, reason: ""};
+            const changeDiscount = (patch: Partial<typeof discount>) => setCheckoutState(previous => previous && ({
+              ...previous,
+              sectionDiscounts: {...previous.sectionDiscounts, [section]: {...discount, ...patch}}
+            }));
+            return (
+              <fieldset key={section}>
+                <legend>{section} · {currency(subtotal)} subtotal · {currency(total)} net</legend>
+                <div className="form-grid three-columns">
+                  <label>{section} Discount Type
+                    <select value={discount.type} onChange={event => changeDiscount({type: event.target.value as DiscountType})}>
+                      <option value="amount">Amount</option>
+                      <option value="percentage">%</option>
+                    </select>
+                  </label>
+                  <label>{section} Discount Value
+                    <NumericInput mode="decimal" min={0} value={discount.value}
+                      onValueChange={value => changeDiscount({value})} />
+                  </label>
+                  <label>{section} Discount Reason
+                    <input value={discount.reason} onChange={event => changeDiscount({reason: event.target.value})} />
+                  </label>
+                </div>
+              </fieldset>
+            );
+          })}
           <div className="form-grid three-columns">
             <label><span>Bill Discount Type</span><select value={checkoutState.billDiscount?.type ?? "amount"} onChange={(event) => setCheckoutState((p) => p ? { ...p, billDiscount: { type: event.target.value as DiscountType, value: p.billDiscount?.value ?? 0, reason: p.billDiscount?.reason ?? "" } } : p)}><option value="amount">Amount</option><option value="percentage">%</option></select></label>
             <label><span>Bill Discount Value</span><NumericInput mode="decimal" min={0} value={checkoutState.billDiscount?.value ?? 0} onValueChange={(value) => setCheckoutState((p) => p ? { ...p, billDiscount: { type: p.billDiscount?.type ?? "amount", value, reason: p.billDiscount?.reason ?? "" } } : p)} /></label>
@@ -10035,7 +10094,8 @@ export default function App() {
           <div className="checkout-summary">
             <div><span className="muted">Subtotal</span><strong>{checkoutSummaryCurrency(checkoutPreview.subtotal)}</strong></div>
             <div><span className="muted">Line Discounts</span><strong>{checkoutSummaryCurrency(checkoutPreview.lineDiscountAmount)}</strong></div>
-            <div><span className="muted">Bill Discount</span><strong>{checkoutSummaryCurrency(checkoutPreview.billDiscountAmount)}</strong></div>
+            <div><span className="muted">Section Discounts</span><strong>{checkoutSummaryCurrency(checkoutPreview.sectionAmount)}</strong></div>
+            <div><span className="muted">Bill Discount</span><strong>{checkoutSummaryCurrency(checkoutPreview.wholeAmount)}</strong></div>
             <div><span className="muted">Round Off</span><strong>{currency(checkoutPreview.roundOffAmount)}</strong></div>
             <div><span className="muted">Total</span><strong>{checkoutSummaryCurrency(checkoutPreview.total)}</strong></div>
             {checkoutState.paymentMode === "split" && (

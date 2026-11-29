@@ -1,3 +1,4 @@
+import { validatedSectionPricing } from "./sectionSnapshot";
 import type {
   AppData,
   Bill,
@@ -743,6 +744,8 @@ export function getSessionCheckoutLines(session: Session, chargeSummary: Session
           : `${session.stationNameSnapshot} session (${formatMinutes(chargeSummary.billedMinutes)})`,
         quantity: 1,
         unitPrice: subtotal,
+        billedMinutes: comboLines.length > 0 ? extraMinutes : chargeSummary.billedMinutes,
+        ...(chargeSummary.segments.length && chargeSummary.segments.every(segment => segment.hourlyRate === hourlyRate) ? { hourlyRate } : {}),
         linkedSessionId: session.id
       });
     }
@@ -788,8 +791,12 @@ export function getCustomerTabCheckoutLines(
 }
 
 export function cloneBillLinesForReplacement(bill: AppData["bills"][number]): DraftBillLine[] {
+  const pricingByLine = new Map(bill.sectionPricing?.lines.map(saved => [saved.lineId, saved]));
   return bill.lines.map((line) => ({
     id: line.id,
+    receiptSection: pricingByLine.get(line.id)?.section ?? (line.type === "session_charge" ? "Gaming" : "Other"),
+    billedMinutes: pricingByLine.get(line.id)?.billedMinutes,
+    hourlyRate: pricingByLine.get(line.id)?.hourlyRate,
     type: line.type,
     description: line.description,
     quantity: line.quantity,
@@ -1042,6 +1049,41 @@ export function allocatePaymentRevenueToBill(bill: Bill, paymentAmount: number):
     return { sessionRevenue: 0, itemRevenue: 0, totalDiscounts: 0 };
   }
   const ratio = paymentAmount / bill.total;
+  const snapshot = validatedSectionPricing(bill);
+  if (snapshot) {
+    // Session/consumables are line types, distinct from the cashier's Food,
+    // Bar, Gaming and Other sections. A section can contain both types.
+    const lineById = new Map(bill.lines.map(line => [line.id, line]));
+    const bySection = new Map<string, number[]>();
+    for (const item of snapshot.lines) {
+      const line = lineById.get(item.lineId)!;
+      const weights = bySection.get(item.section) ?? [0, 0, 0];
+      const bucket = line.type === "session_charge" || line.type === "combo_package" ? 0 :
+        line.type === "inventory_item" ? 1 : 2;
+      weights[bucket] += line.total;
+      bySection.set(item.section, weights);
+    }
+    const buckets = [0, 0, 0];
+    for (const group of snapshot.sections) {
+      const weights = bySection.get(group.section)!;
+      const basis = sumBy(weights, n => n);
+      if (basis > 0) weights.forEach((weight, i) => { buckets[i] += group.total * weight / basis; });
+    }
+    const net = sumBy(buckets, n => n);
+    if (net > 0) {
+      // Split payment paise, including its share of bill rounding. The third
+      // bucket retains manual adjustments, which neither existing KPI covers.
+      const paidPaise = Math.round((paymentAmount + Number.EPSILON) * 100);
+      const exact = buckets.map(n => paidPaise * n / net);
+      const shares = exact.map(Math.floor);
+      const ordered = exact.map((n,i) => ({i, remainder:n-shares[i]}))
+        .sort((a,b) => b.remainder-a.remainder || a.i-b.i);
+      const leftover = paidPaise - sumBy(shares, n => n);
+      for (const {i} of ordered.slice(0,leftover)) shares[i]++;
+      return { sessionRevenue:shares[0]/100, itemRevenue:shares[1]/100,
+        totalDiscounts:bill.totalDiscountAmount * ratio };
+    }
+  }
   return {
     sessionRevenue: sumBy(bill.lines.filter((line) => line.type === "session_charge" || line.type === "combo_package"), (line) => line.total * ratio),
     itemRevenue: sumBy(bill.lines.filter((line) => line.type === "inventory_item"), (line) => line.total * ratio),

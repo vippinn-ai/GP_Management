@@ -456,3 +456,31 @@ describe("normalized bill register page model", () => {
     )).toEqual(["bill-original", "bill-old-due"]);
   });
 });
+
+describe("normalized receipt section metadata", () => {
+  it("restores original item group evidence and rejects stale raw line identities", () => {
+    const line = { id: "line", type: "inventory_item" as const, description: "Water", quantity: 1,
+      unitPrice: 100, subtotal: 100, discountAmount: 0, total: 100 };
+    const snapshot = { version: 1, taxMode: "off", sectionDiscounts: {},
+      sections: [{ section: "Bar", subtotal: 100, discount: 0, lineDiscount: 0, sectionDiscount: 0, wholeBillShare: 0, total: 100 }],
+      lines: [{lineId: "line", section: "Bar"}] };
+    const row = { ...createBillRow(), raw_data: { sectionPricing: snapshot } };
+    expect(mapNormalizedBill(row, { lines: [line] }).sectionPricing).toEqual(snapshot);
+    expect(mapNormalizedBill(row, { lines: [{ ...line, id: "changed" }] }).sectionPricing).toBeUndefined();
+    expect(mapNormalizedBill(createBillRow(), { lines: [line] }).sectionPricing).toBeUndefined();
+  });
+});
+
+it("keeps normalized metered prices and restores the saved cross-section paise split on register reload", () => {
+  const ids = ["a", "b"];
+  const group = (section: string, amount: number) => ({section, subtotal:amount, lineDiscount:0,
+    sectionDiscount:0, wholeBillShare:0, discount:0, total:amount});
+  const snapshot = {version:1, taxMode:"off", sections:[group("Gaming",10.01),group("Other",10)],
+    sectionDiscounts:{}, lines:[{lineId:"a",section:"Gaming"},{lineId:"b",section:"Other"}]};
+  const raw = { sectionPricing:snapshot, lines:ids.map(id=>({id,subtotal:10.005,discountAmount:0})) };
+  const row = {...createBillRow(), subtotal:20.01,total:20.01,amount_due:20.01,raw_data:raw};
+  const mapped = mapNormalizedBill(row,{lines:ids.map(id=>({id,type:"session_charge",description:id,
+    quantity:1,unitPrice:10.01,subtotal:10.01,total:10.01,discountAmount:0}))});
+  expect(mapped.lines.map(x=>x.unitPrice)).toEqual([10.01,10.01]);
+  expect(mapped.sectionPricing?.sections).toEqual(snapshot.sections);
+});
