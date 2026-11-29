@@ -272,11 +272,14 @@ try {
     productionLegacyUpgrade:true,olderCommitReplayedAfterUpgrade:true,otherRpcsAndGrantsPreserved:true,mixedVersionReplay:true,
     snapshotTableUnavailable:true,pausedContinuationAndStock:true,replay:true,conflictRollback:true,legacyGuard:true,
     concurrentRejections:true,concurrentCheckoutLost:true,concurrentRejectionLost:true,...counts.rows[0]}, null, 2));
-  if (process.argv.includes("--catalog-edit") || process.argv.includes("--stock-movement") || process.argv.includes("--item-availability") || process.argv.includes("--item-creation")) {
+  if (process.argv.includes("--catalog-edit") || process.argv.includes("--stock-movement") || process.argv.includes("--item-availability") || process.argv.includes("--item-creation") || process.argv.includes("--combo-definition")) {
     await admin.query("alter table public.unavailable_legacy_document rename to app_state");
     const { verifyInventoryItemEdit } = await import("./verify-f07-inventory-item-edit-local.mjs");
     await verifyInventoryItemEdit({admin, operator, observer, actor, mustFail, waitForBlock});
-    if (process.argv.includes("--item-creation")) {
+    if (process.argv.includes("--combo-definition")) {
+      const { verifyComboDefinition } = await import("./verify-f07-combo-definition-local.mjs");
+      await verifyComboDefinition({admin, operator, observer, actor, secondActor, mustFail, waitForBlock});
+    } else if (process.argv.includes("--item-creation")) {
       const { verifyItemCreation } = await import("./verify-f07-inventory-creation-local.mjs");
       await verifyItemCreation({admin, operator, observer, actor, secondActor, mustFail, waitForBlock});
     } else if (process.argv.includes("--item-availability")) {
