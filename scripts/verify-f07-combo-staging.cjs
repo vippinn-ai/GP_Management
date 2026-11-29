@@ -15,7 +15,7 @@ module.exports = async function verifyCombo(ctx) {
   const rows = (table, params) => read(table, { organization_id: "eq." + org, ...params });
   if (phase === "combo-cleanup") return require("./cleanup-f07-combo-staging.cjs")(ctx);
   const skus = [];
-  for (const suffix of ["sku-a", "sku-b"]) {
+  for (const suffix of phase === "combo-fixture" ? ["sku-a"] : ["sku-a", "sku-b"]) {
     const m = JSON.parse(fs.readFileSync(path.join(dir, "owned-item-" + suffix + ".json")));
     assert.equal(m.run, run);
     assert.equal(m.name, "F07 Catalog " + run + " " + suffix);
@@ -245,6 +245,7 @@ module.exports = async function verifyCombo(ctx) {
     flush();
   }
   await save(false);
+  if (phase === "combo-fixture") return;
   if (history) {
     tab = await require("./staging-combo-tab-history.cjs")({ ...ctx, rows, name, comboId, skus });
     await tab.apply(false);

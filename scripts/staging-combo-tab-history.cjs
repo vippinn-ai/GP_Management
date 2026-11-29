@@ -15,7 +15,8 @@ module.exports = async function openComboHistory({
   comboId,
   skus,
   first,
-  second
+  second,
+  availability
 }) {
   const fixture = "F07 Combo Tab " + run + " " + trial;
   const readTab = () =>
@@ -57,19 +58,25 @@ module.exports = async function openComboHistory({
   const applications = [],
     lines = [];
   const card = b.locator(".combo-sale-card").filter({ has: b.getByText(name, { exact: true }) });
+  const pick = (edit) => ({
+    sku: skus[edit && !availability ? 1 : 0],
+    price: edit && !availability ? 35 : 25,
+    qty: edit && !availability ? 2 : 1
+  });
   const visibleDefinition = async (edit) => {
-    const sku = skus[edit ? 1 : 0],
-      price = edit ? 35 : 25,
-      qty = edit ? 2 : 1;
+    const { sku, price, qty } = pick(edit);
     await Promise.all([
       card.getByText("₹" + price.toFixed(2), { exact: true }).waitFor({ timeout: 60000 }),
       card.getByText("Includes " + qty + " x " + sku.name, { exact: true }).waitFor({ timeout: 60000 })
     ]);
   };
-  const apply = async (edit) => {
-    const sku = skus[edit ? 1 : 0],
-      price = edit ? 35 : 25,
-      qty = edit ? 2 : 1;
+  const apply = async (edit, beforeForward) => {
+    const revision = availability
+      ? (await rows("combos", { id: "eq." + comboId, select: "definition_revision" }))[0].definition_revision
+      : edit
+        ? 2
+        : 1;
+    const { sku, price, qty } = pick(edit);
     await visibleDefinition(edit);
     // Capture existing snapshots before the second click, including their immutable raw payloads.
     assert.deepEqual(await appRows(), applications);
@@ -99,7 +106,7 @@ module.exports = async function openComboHistory({
             app.price === price &&
             /^combo-app-[a-z0-9-]+$/.test(app.id)
         );
-        assert.equal(app.definitionRevision, edit ? 2 : 1);
+        assert.equal(app.definitionRevision, revision);
         assert.equal(app.fixedItems.length, 1);
         assert.deepEqual(app.choices, []);
         const fixed = app.fixedItems[0];
@@ -127,6 +134,7 @@ module.exports = async function openComboHistory({
         appId = app.id;
         lineId = line.id;
         sent = true;
+        if (beforeForward) await beforeForward();
       } catch (e) {
         guardError = e.message;
         report.tabGuardError = e.message;
@@ -141,11 +149,42 @@ module.exports = async function openComboHistory({
       card.getByRole("button", { name: "Apply", exact: true }).click()
     ]);
     const ack = await response.json();
-    assert(response.ok() && ack.event_id && ack.mutation_id === mid, JSON.stringify(ack));
     assert(!guardError, guardError);
     await b.unroute(rpc, guard);
+    if (beforeForward) {
+      assert(!response.ok() && JSON.stringify(ack).includes("combo_definition_changed"), JSON.stringify(ack));
+      assert.deepEqual(await appRows(), applications);
+      assert.deepEqual(await lineRows(), lines);
+      assert.deepEqual(await rows("operational_events", { "metadata->>mutation_id": "eq." + mid, select: "id" }), []);
+      report.rejectedStaleApply = {
+        mutationId: mid,
+        applicationId: appId,
+        lineId,
+        revision,
+        code: "combo_definition_changed"
+      };
+      await stock();
+      // The fixture browser is newly signed in with an empty queue. Clear only this rejected command.
+      const key = "game-parlour-management-system/pending-operations/v1";
+      const clear = b.locator(".sync-detail-card").getByRole("button", { name: "Clear", exact: true });
+      const pending = await b.evaluate((k) => JSON.parse(localStorage.getItem(k) || "[]"), key);
+      if (pending.length) {
+        assert.equal(pending.length, 1);
+        assert.equal(pending[0].id, mid);
+        if (pending[0].status === "conflict") {
+          await clear.click();
+          await b.waitForFunction((k) => JSON.parse(localStorage.getItem(k) || "[]").length === 0, key);
+        }
+      }
+      flush();
+      return;
+    }
+    assert(response.ok() && ack.event_id && ack.mutation_id === mid, JSON.stringify(ack));
     const shown = b.locator(".combo-package-row").filter({ has: b.getByText(name, { exact: true }) });
-    await shown.getByText("₹" + price.toFixed(2), { exact: true }).waitFor();
+    await shown
+      .getByText("₹" + price.toFixed(2), { exact: true })
+      .first()
+      .waitFor();
     const nextApps = await appRows(),
       nextLines = await lineRows();
     assert.deepEqual(nextApps.slice(0, -1), applications);
@@ -153,7 +192,7 @@ module.exports = async function openComboHistory({
     const added = nextApps.at(-1),
       line = nextLines.at(-1);
     assert(added.id === appId && added.price === price && added.combo_id === comboId && added.fixed_items.length === 1);
-    assert.equal(added.raw_data.definitionRevision, edit ? 2 : 1);
+    assert.equal(added.raw_data.definitionRevision, revision);
     assert.equal(added.fixed_items[0].inventoryItemId, sku.id);
     assert.equal(added.fixed_items[0].quantity, qty);
     assert(
@@ -172,6 +211,7 @@ module.exports = async function openComboHistory({
     report.applications = applications.map((v, i) => ({
       applicationId: v.id,
       comboPrice: v.price,
+      revision: v.raw_data.definitionRevision,
       itemId: lines[i].inventory_item_id,
       includedQuantity: lines[i].quantity,
       includedUnitPrice: lines[i].unit_price,
@@ -179,14 +219,14 @@ module.exports = async function openComboHistory({
     }));
     (report.tabApplyEvents ||= []).push(ack.event_id);
     if (edit) {
-      await shown.getByText("₹25.00", { exact: true }).waitFor();
+      await shown.getByText("₹25.00", { exact: true }).first().waitFor();
       await tab
         .chip(b)
-        .getByText(/₹60\.00/)
+        .getByText(availability ? /₹50\.00/ : /₹60\.00/)
         .waitFor();
       assert.equal(
         applications.reduce((sum, app) => sum + app.price, 0),
-        60
+        availability ? 50 : 60
       );
     }
     await stock();
@@ -194,6 +234,23 @@ module.exports = async function openComboHistory({
   };
   const close = async () => {
     await tab.openPanel(a);
+    let expectedRevision;
+    if (availability) {
+      await b.reload({ waitUntil: "domcontentloaded" });
+      await tab.openPanel(b);
+      await tab.chip(b).evaluate((el) => el.click());
+      await tab
+        .chip(b)
+        .getByText(/₹50\.00/)
+        .waitFor();
+      const [current] = await rows("customer_tabs", {
+        id: "eq." + tab.id,
+        customer_name: "eq." + fixture,
+        select: "status,closed_bill_id,updated_at"
+      });
+      assert(current.status === "open" && current.closed_bill_id === null);
+      expectedRevision = current.updated_at;
+    }
     const reason = "F07 combo history completed " + run + " " + trial,
       ep = db + "/rest/v1/rpc/commit_customer_tab_rejection";
     for (const n of ["reject_customer_tab", "reject_customer_tab_v2"])
@@ -205,7 +262,8 @@ module.exports = async function openComboHistory({
         cmd.mutation_kind === "rejectCustomerTab" &&
         cmd.entity_type === "customer_tab" &&
         cmd.entity_id === tab.id &&
-        cmd.payload.reason === reason
+        cmd.payload.reason === reason &&
+        (!availability || cmd.payload.expected_revision === expectedRevision)
         ? r.continue()
         : r.abort();
     });
@@ -231,5 +289,7 @@ module.exports = async function openComboHistory({
     report.historicalRowsVerifiedAfterRejection = true;
     flush();
   };
-  return { apply, visibleDefinition, close };
+  const visibleAvailability = (active) =>
+    active ? visibleDefinition(false) : card.waitFor({ state: "detached", timeout: 60000 });
+  return { apply, visibleDefinition, visibleAvailability, close };
 };

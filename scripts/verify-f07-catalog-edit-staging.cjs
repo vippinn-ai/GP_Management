@@ -18,9 +18,21 @@ async function main() {
     run = process.env.E2E_RUN_ID,
     [phase, trial] = process.argv.slice(2);
   assert(dir && run && /^[a-z0-9-]{6,48}$/.test(run));
-  const comboPhase = ["combo-baseline", "combo-candidate", "combo-recovery", "combo-history", "combo-cleanup"].includes(
-    phase
-  );
+  const comboPhase = [
+    "combo-fixture",
+    "combo-baseline",
+    "combo-candidate",
+    "combo-recovery",
+    "combo-history",
+    "combo-cleanup"
+  ].includes(phase);
+  const comboAvailability = [
+    "combo-availability-baseline",
+    "combo-availability-candidate",
+    "combo-availability-recovery",
+    "combo-availability-history",
+    "combo-availability-cleanup"
+  ].includes(phase);
   const creationPhase = ["creation-candidate", "creation-recovery", "creation-gap"].includes(phase);
   const stockPhase = ["stock-baseline", "stock-candidate", "stock-recovery", "stock-denial"].includes(phase);
   const availabilityPhase = [
@@ -30,7 +42,8 @@ async function main() {
     "availability-denial"
   ].includes(phase);
   assert(
-    comboPhase ||
+    comboAvailability ||
+      comboPhase ||
       phase === "creation-cleanup" ||
       creationPhase ||
       availabilityPhase ||
@@ -172,8 +185,11 @@ async function main() {
           (availabilityPhase ? ",archived_at,archived_by_user_id,archive_reason" : "")
       });
     const version = async () => (await read("app_state", { id: "eq.primary", select: "version" }))[0].version;
-    if (comboPhase) {
-      await require("./verify-f07-combo-staging.cjs")({
+    if (comboPhase || comboAvailability) {
+      const verify = comboAvailability
+        ? require("./verify-f07-combo-availability-staging.cjs")
+        : require("./verify-f07-combo-staging.cjs");
+      await verify({
         phase,
         trial,
         run,
