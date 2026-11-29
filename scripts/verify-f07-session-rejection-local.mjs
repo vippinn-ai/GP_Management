@@ -272,14 +272,17 @@ try {
     productionLegacyUpgrade:true,olderCommitReplayedAfterUpgrade:true,otherRpcsAndGrantsPreserved:true,mixedVersionReplay:true,
     snapshotTableUnavailable:true,pausedContinuationAndStock:true,replay:true,conflictRollback:true,legacyGuard:true,
     concurrentRejections:true,concurrentCheckoutLost:true,concurrentRejectionLost:true,...counts.rows[0]}, null, 2));
-  if (process.argv.includes("--catalog-edit") || process.argv.includes("--stock-movement") || process.argv.includes("--item-availability") || process.argv.includes("--item-creation") || process.argv.includes("--combo-definition") || process.argv.includes("--combo-availability")) {
+  if (process.argv.includes("--catalog-edit") || process.argv.includes("--stock-movement") || process.argv.includes("--item-availability") || process.argv.includes("--item-creation") || process.argv.includes("--combo-definition") || process.argv.includes("--combo-availability") || process.argv.includes("--tab-combo-receipt")) {
     await admin.query("alter table public.unavailable_legacy_document rename to app_state");
     const { verifyInventoryItemEdit } = await import("./verify-f07-inventory-item-edit-local.mjs");
     await verifyInventoryItemEdit({admin, operator, observer, actor, mustFail, waitForBlock});
-    if (process.argv.includes("--combo-definition") || process.argv.includes("--combo-availability")) {
+    if (process.argv.includes("--combo-definition") || process.argv.includes("--combo-availability") || process.argv.includes("--tab-combo-receipt")) {
       const { verifyComboDefinition } = await import("./verify-f07-combo-definition-local.mjs");
       await verifyComboDefinition({admin, operator, observer, actor, secondActor, mustFail, waitForBlock});
-      if (process.argv.includes("--combo-availability")) {
+      if (process.argv.includes("--tab-combo-receipt")) {
+        const { verifyTabComboReceipt } = await import("./verify-f07-tab-combo-receipt-local.mjs");
+        await verifyTabComboReceipt({admin, operator, observer, actor, secondActor, mustFail, waitForBlock});
+      } else if (process.argv.includes("--combo-availability")) {
         const { verifyComboAvailability } = await import("./verify-f07-combo-availability-local.mjs");
         await verifyComboAvailability({admin, operator, observer, actor, secondActor, mustFail, waitForBlock});
       }
