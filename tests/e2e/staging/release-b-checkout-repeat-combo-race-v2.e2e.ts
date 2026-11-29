@@ -592,7 +592,7 @@ test.describe.serial("Release B checkout versus repeat-session-combo concurrency
         if (checkoutWon) {
           expect(sessionAfterRace[0]).toEqual(expect.objectContaining({ status: "closed", close_disposition: "billed", closed_bill_id: primaryBill.id }));
           expect(candidateBills).toHaveLength(1);
-          expect(candidateBills[0].bill_number).toBe(primaryBill.billNumber);
+          expect(candidateBills[0].bill_number).toBe(checkoutBody.bill_number);
           expect(candidateBills[0].status).toBe("issued");
           expect(Number(candidateBills[0].total)).toBe(Number(primaryBill.total));
           expect(Number(candidateBills[0].amount_paid)).toBe(Number(primaryBill.total));

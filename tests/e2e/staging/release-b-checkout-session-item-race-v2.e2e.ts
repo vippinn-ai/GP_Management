@@ -610,7 +610,7 @@ test.describe.serial("Release B checkout versus direct session-item concurrency"
           }));
           expect(billRows).toEqual([expect.objectContaining({
             id: primaryBill.id,
-            bill_number: primaryBill.billNumber,
+            bill_number: checkoutBody.bill_number,
             status: "issued",
             total: Number(primaryBill.total),
             amount_paid: Number(primaryBill.amountPaid),

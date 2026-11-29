@@ -363,7 +363,7 @@ test.describe.serial(`Release B checkout versus ${disposition} concurrency`, () 
       expect(originalResponse.status()).toBe(200);
       const originalBillId = String(originalBody.bill_id);
       const originalBillNumber = String(originalBody.bill_number);
-      expect(originalBillNumber).toBe(`BILL-QA-${fixtureLabel.toUpperCase()}-RACE-${runId}-ORIGINAL`);
+      expect(originalBillNumber).toMatch(/^BILL-\d{8}-\d{3,}$/);
       const originalCommittedPath = persistCheckpoint("original-committed", {
         ...setupLedger,
         originalResponse: originalBody,

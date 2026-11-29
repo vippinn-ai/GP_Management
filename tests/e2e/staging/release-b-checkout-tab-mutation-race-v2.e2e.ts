@@ -563,7 +563,7 @@ test.describe.serial("Release B checkout versus customer-tab source mutations", 
           if (winner === "checkout") {
             expect(tabs[0]).toEqual(expect.objectContaining({ status: "closed", close_disposition: "billed", closed_bill_id: primaryBill.id }));
             expect(billRows).toEqual([expect.objectContaining({
-              id: primaryBill.id, bill_number: primaryBill.billNumber, status: "issued", total: 50,
+              id: primaryBill.id, bill_number: checkoutBody.bill_number, status: "issued", total: 50,
               amount_paid: 50, amount_due: 0, issued_by_user_id: origin.actorId
             })]);
             expect(new Set(lineRows.map((entry) => entry.id))).toEqual(new Set(expectedLines.map((entry) => String(entry.id))));

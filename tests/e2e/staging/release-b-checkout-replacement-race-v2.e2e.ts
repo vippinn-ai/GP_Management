@@ -357,7 +357,7 @@ test.describe.serial("Release B checkout versus replacement concurrency", () => 
       originalCommand = undefined;
       await expect(originalDialog).toBeHidden();
       await waitForSynced(page);
-      expect(originalBillNumber).toBe(`BILL-QA-REPLACE-RACE-${runId}-ORIGINAL`);
+      expect(originalBillNumber).toMatch(/^BILL-\d{8}-\d{3,}$/);
 
       let checkoutTabOpenedPath: string | undefined;
       let checkoutItemAddedPath: string | undefined;

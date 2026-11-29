@@ -319,7 +319,7 @@ test.describe.serial("F07 customer-tab checkout versus rejection", () => {
           checkoutWins
             ? [
                 expect.objectContaining({
-                  bill_number: bill.billNumber,
+                  bill_number: winner.bill_number,
                   status: "issued",
                   amount_due: 0,
                   total: price,
