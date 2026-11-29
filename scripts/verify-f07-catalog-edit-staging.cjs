@@ -18,6 +18,9 @@ async function main() {
     run = process.env.E2E_RUN_ID,
     [phase, trial] = process.argv.slice(2);
   assert(dir && run && /^[a-z0-9-]{6,48}$/.test(run));
+  const comboPhase = ["combo-baseline", "combo-candidate", "combo-recovery", "combo-history", "combo-cleanup"].includes(
+    phase
+  );
   const creationPhase = ["creation-candidate", "creation-recovery", "creation-gap"].includes(phase);
   const stockPhase = ["stock-baseline", "stock-candidate", "stock-recovery", "stock-denial"].includes(phase);
   const availabilityPhase = [
@@ -27,7 +30,8 @@ async function main() {
     "availability-denial"
   ].includes(phase);
   assert(
-    phase === "creation-cleanup" ||
+    comboPhase ||
+      phase === "creation-cleanup" ||
       creationPhase ||
       availabilityPhase ||
       stockPhase ||
@@ -168,6 +172,33 @@ async function main() {
           (availabilityPhase ? ",archived_at,archived_by_user_id,archive_reason" : "")
       });
     const version = async () => (await read("app_state", { id: "eq.primary", select: "version" }))[0].version;
+    if (comboPhase) {
+      await require("./verify-f07-combo-staging.cjs")({
+        phase,
+        trial,
+        run,
+        dir,
+        org,
+        db,
+        host,
+        entry,
+        a,
+        b,
+        first,
+        second,
+        report,
+        read,
+        version,
+        flush,
+        inventoryPanel,
+        STAGING_PROJECT_REF,
+        PRODUCTION_PROJECT_REF
+      });
+      report.result = "passed";
+      flush();
+      console.log(JSON.stringify(report));
+      return;
+    }
     if (phase === "creation-cleanup") {
       await require("./cleanup-f07-creation-staging.cjs")({
         run,
