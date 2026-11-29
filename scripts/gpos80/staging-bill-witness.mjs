@@ -93,10 +93,10 @@ try {
     }
     if (!bill) throw Error("No matching " + phase + " during witness window");
     const seen = Date.now();
+    const payments = await request(
+      "/rest/v1/payments?" + scope + "&bill_id=eq." + encodeURIComponent(bill.id) + "&select=id,bill_id,amount,mode"
+    );
     if (throughSettlement) {
-      const payments = await request(
-        "/rest/v1/payments?" + scope + "&bill_id=eq." + encodeURIComponent(bill.id) + "&select=id,amount,mode"
-      );
       if (phase === "issue") {
         if (
           bill.status !== "pending" ||
@@ -162,9 +162,10 @@ try {
       lineDiscounts: []
     };
     const html = await templatePage.evaluate(
-      ({ model, profile }) => window.ReceiptTemplate.receiptHtml(profile, model),
+      ({ model, profile, payments }) => window.ReceiptTemplate.receiptHtml(profile, model, undefined, payments),
       {
         model,
+        payments: payments.map((p) => ({ id: p.id, billId: p.bill_id, amount: p.amount, mode: p.mode })),
         profile: profile.profile
       }
     );
