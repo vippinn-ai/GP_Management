@@ -25,7 +25,7 @@ with tempfile.TemporaryDirectory() as directory:
             dict(
                 id="b1",
                 billNumber="LEGACY-1",
-                issuedAt="2026-01-01T12:00:00+05:30",
+                issuedAt="2026-10-09T12:59:01.02457+00:00",
                 customerName="Guest",
                 customerId="cust",
                 status="pending",
@@ -35,7 +35,7 @@ with tempfile.TemporaryDirectory() as directory:
             )
         ],
         payments=[
-            dict(id="p1", billId="b1", mode="cash", amount=400, createdAt="2026-01-01T12:01:00+05:30")
+            dict(id="p1", billId="b1", mode="cash", amount=400, createdAt="2026-10-09T12:59:02.0071Z")
         ],
     )
     raw["customerTabs"] = [
@@ -46,9 +46,9 @@ with tempfile.TemporaryDirectory() as directory:
     source.write_text(json.dumps(raw))
     plan = dict(
         sourceVenue="TEST",
-        cutoverAt="2026-01-02T00:00:00+05:30",
-        reportFrom="2026-01-01",
-        reportTo="2026-01-01",
+        cutoverAt="2026-10-10T00:00:00.1+05:30",
+        reportFrom="2026-10-09",
+        reportTo="2026-10-09",
         mapping=dict(sessions={}, customerTabs={"t1": "guest-tab"}),
         destinations={"guest-tab": dict(customer="Guest", owner="owner")},
         billOwners={"b1": "owner"},
@@ -56,7 +56,7 @@ with tempfile.TemporaryDirectory() as directory:
         fenceEvidence=dict(
             org="TEST",
             db="fixture",
-            fenced_at="2026-01-01T14:00:00+05:30",
+            fenced_at="2026-10-09T19:00:00.65+05:30",
             tables=[
                 "app_state",
                 "sessions",
@@ -78,10 +78,11 @@ with tempfile.TemporaryDirectory() as directory:
     )
     with closing(store.dbopen(target)) as db:
         assert db.execute("SELECT COUNT(*) FROM payments").fetchone()[0] == 0
-        assert {r["kind"] for r in legacy_archive.search(db, "2026-01-01")["records"]} == {
+        assert {r["kind"] for r in legacy_archive.search(db, "2026-10-09")["records"]} == {
             "bill",
             "payment",
         }
+        assert legacy_archive.original(db, "bill", "b1")["record"] == raw["bills"][0]
         assert legacy_archive.original(db, "payment", "p1")["record"] == raw["payments"][0]
         assert db.execute("SELECT qty FROM game_stock").fetchone()[0] == 9
         assert (
@@ -98,7 +99,7 @@ with tempfile.TemporaryDirectory() as directory:
     original_status = raw["bills"][0]["status"]
     raw["bills"][0]["status"] = "issued"
     raw["payments"][0]["amount"] = 399
-    report = admit.legacy_check.compare(raw, {"bills": [], "tabs": []}, "2026-01-01", "2026-01-01")
+    report = admit.legacy_check.compare(raw, {"bills": [], "tabs": []}, "2026-10-09", "2026-10-09")
     assert "Legacy payment reconciliation failed b1" in report["exceptions"]
     assert "Issued legacy bill has a residual balance b1" in report["exceptions"]
     raw["bills"][0]["status"] = original_status

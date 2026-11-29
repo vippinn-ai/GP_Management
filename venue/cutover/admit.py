@@ -4,7 +4,6 @@ import argparse
 import hashlib
 from collections import defaultdict
 from contextlib import closing
-import datetime as dt
 import json
 import os
 from pathlib import Path
@@ -115,8 +114,10 @@ def admit(source, plan, provisioned, destination):
         }.issubset(fence["tables"]),
         "Dedicated legacy fence evidence incomplete",
     )
-    stamp = lambda x: dt.datetime.fromisoformat(x.replace("Z", "+00:00"))
-    s.require(stamp(fence["fenced_at"]) <= stamp(plan["cutoverAt"]), "Export predates writer fence")
+    s.require(
+        s.parse_timestamp(fence["fenced_at"]) <= s.parse_timestamp(plan["cutoverAt"]),
+        "Export predates writer fence",
+    )
     opening = handoff(data, plan)
     baseline = legacy_check.compare(data, opening, plan["reportFrom"], plan["reportTo"], plan["mapping"])
     s.require(not baseline["exceptions"], "Source reconciliation failed: " + str(baseline["exceptions"]))

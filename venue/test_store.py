@@ -39,6 +39,18 @@ class LedgerTest(unittest.TestCase):
     def report(self):
         return s.reports(self.db, "2000-01-01", "2099-01-01")
 
+    def test_source_timestamp_precision_and_business_day(self):
+        for digits in ("1", "12", "123", "1234", "02457", "000001"):
+            for offset in ("Z", "+00:00", "+05:30"):
+                with self.subTest(digits=digits, offset=offset):
+                    at = "2026-10-09T12:59:01." + digits + offset
+                    self.assertEqual(s.parse_timestamp(at).microsecond, int(digits.ljust(6, "0")))
+        self.assertEqual(s.day("2026-10-09T01:29:59.99999Z"), "2026-10-08")
+        self.assertEqual(s.day("2026-10-09T01:30:00Z"), "2026-10-09")
+        for at in ("2026-10-09T12:59:01.02457", "2026-10-09T12:59:01.1234567Z"):
+            with self.assertRaises(ValueError):
+                s.parse_timestamp(at)
+
     def test_split_and_old_dues_one_commit(self):
         old = self.bill()
         new = self.tab()

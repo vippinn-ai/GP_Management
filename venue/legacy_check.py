@@ -2,13 +2,11 @@
 
 import argparse
 from collections import Counter
-from datetime import datetime
 from decimal import Decimal
 import hashlib
 import json
 from pathlib import Path
-from store import IST
-from datetime import timedelta
+from store import day
 
 
 def cents(value):
@@ -34,12 +32,6 @@ def compare(data, handoff, start, end, mapping=None):
     stock = index(data["inventoryItems"])
     opening_bills = index(handoff["bills"])
     opening_tabs = index(handoff["tabs"])
-
-    def day(at):
-        dt = datetime.fromisoformat(at.replace("Z", "+00:00"))
-        if dt.utcoffset() is None:
-            raise ValueError("Expected timestamp with timezone")
-        return (dt.astimezone(IST) - timedelta(hours=7)).date().isoformat()
 
     paid_by_bill = Counter()
     eligible = 0

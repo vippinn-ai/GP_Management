@@ -58,8 +58,25 @@ def now():
     return datetime.now(timezone.utc).isoformat(timespec="microseconds")
 
 
+def parse_timestamp(value):
+    # PostgreSQL omits trailing fractional zeros. Python 3.9's fromisoformat
+    # accepts three or six fractional digits, so pad to exact microseconds.
+    fraction = re.search(r"(?<=:\d\d)[.,](\d+)(?=Z|[+-]|$)", value)
+    if fraction:
+        digits = fraction.group(1)
+        if len(digits) > 6:
+            raise ValueError("Timestamp exceeds microsecond precision")
+        value = value[: fraction.start()] + "." + digits.ljust(6, "0") + value[fraction.end() :]
+    if value.endswith("Z"):
+        value = value[:-1] + "+00:00"
+    parsed = datetime.fromisoformat(value)
+    if parsed.utcoffset() is None:
+        raise ValueError("Expected timestamp with timezone")
+    return parsed
+
+
 def day(at):
-    return (datetime.fromisoformat(at).astimezone(IST) - timedelta(hours=7)).date().isoformat()
+    return (parse_timestamp(at).astimezone(IST) - timedelta(hours=7)).date().isoformat()
 
 
 def uid(prefix):
@@ -196,7 +213,7 @@ def amounts(db, t):
 
 
 def bill_number(seq, at):
-    local = datetime.fromisoformat(at).astimezone(IST)
+    local = parse_timestamp(at).astimezone(IST)
     fy = local.year - int(local.month < 4)
     return f"V{fy%100:02d}-{seq:09d}"
 

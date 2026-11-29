@@ -2,7 +2,6 @@
 
 import argparse
 from contextlib import closing
-from datetime import datetime
 import json
 from pathlib import Path
 import sqlite3
@@ -12,16 +11,14 @@ import store as s
 
 def timestamp(value):
     s.string(value, 48)
-    dt = datetime.fromisoformat(value.replace("Z", "+00:00"))
-    s.require(dt.utcoffset() is not None, "Missing timestamp offset")
-    return dt
+    return s.parse_timestamp(value)
 
 
 def load(db, batch):
     fingerprint = s.digest(s.js(batch))
     source = s.string(batch["sourceVenue"], 128)
     cut = timestamp(batch["cutoverAt"])
-    s.require(cut <= datetime.fromisoformat(s.now()), "Cutover cannot be future dated")
+    s.require(cut <= s.parse_timestamp(s.now()), "Cutover cannot be future dated")
     s.require(
         isinstance(batch["bills"], list) and isinstance(batch["tabs"], list),
         "Expected bills and tabs arrays",
