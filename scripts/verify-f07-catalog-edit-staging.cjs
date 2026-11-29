@@ -30,6 +30,8 @@ async function main() {
     "tab-revision-reviewed-close",
     "tab-revision-baseline",
     "tab-revision-candidate",
+    "tab-revision-repeat",
+    "tab-revision-peer-before",
     "tab-revision-peer",
     "tab-revision-recovery",
     "tab-revision-cleanup"

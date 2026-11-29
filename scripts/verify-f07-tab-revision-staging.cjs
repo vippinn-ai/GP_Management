@@ -7,7 +7,9 @@ module.exports = async function verifyTabRevision(ctx) {
   const { a, b, db, org, phase, dir, run, trial, first, second, read, version, flush, report, tabWire } = ctx;
   const legacy = phase === "tab-revision-baseline",
     peer = phase === "tab-revision-peer",
-    lost = phase === "tab-revision-recovery";
+    lost = phase === "tab-revision-recovery",
+    peerFirst = phase === "tab-revision-peer-before",
+    repeat = phase === "tab-revision-repeat";
   const file = (name) => JSON.parse(fs.readFileSync(path.join(dir, name)));
   const combo = file("owned-combo-combo-fixture-seed.json"),
     sku = file("owned-item-sku-a.json");
@@ -34,7 +36,9 @@ module.exports = async function verifyTabRevision(ctx) {
   }
   const resume = process.env.F07_RESUME_EMPTY_TAB_FROM;
   assert(!resume || /^[a-z0-9-]{1,20}$/.test(resume));
-  const fixture = "F07 Combo Tab " + run + " " + (resume || trial),
+  const suffix =
+    legacy || phase === "tab-revision-reviewed-close" ? trial : phase.slice("tab-revision-".length) + "-" + trial;
+  const fixture = "F07 Combo Tab " + run + " " + (resume || suffix),
     reason = "F07 tab revision " + run + " " + trial;
   const getTab = () =>
     rows("customer_tabs", {
@@ -403,23 +407,57 @@ module.exports = async function verifyTabRevision(ctx) {
   tabWire.paused = true;
   report.openingRevision = opened.updated_at;
   flush();
+  if (peerFirst) {
+    await applyOne(a, first.subject, false);
+    await seen(a, 25);
+    assert.equal(
+      await tab
+        .chip(b)
+        .getByText(/₹25\.00/)
+        .count(),
+      0
+    );
+  }
   const visibleStart = performance.now();
   const shown = Promise.all([
     seen(b, 25).then(() => (report.actorVisibleMs = Math.round(performance.now() - visibleStart))),
-    seen(a, 25).then(() => (report.observerVisibleMs = Math.round(performance.now() - visibleStart)))
+    seen(a, peerFirst ? 50 : 25).then(() => (report.observerVisibleMs = Math.round(performance.now() - visibleStart)))
   ]);
-  const own = await applyOne(b, second.subject, true);
+  let own = await applyOne(b, second.subject, true);
   applyFinished = true;
-  reviewed.add(own.serverAfter);
+  if (!peerFirst) reviewed.add(own.serverAfter);
   await shown;
+  if (repeat) {
+    const next = await applyOne(b, second.subject, false);
+    assert.equal(next.serverBefore, own.serverAfter);
+    own = next;
+    await Promise.all([seen(b, 50), seen(a, 50)]);
+    reviewed.add(own.serverAfter);
+  }
   if (peer) {
     const other = await applyOne(a, first.subject, false);
     assert.equal(other.serverBefore, own.serverAfter);
     await seen(a, 50);
     await seen(b, 25);
   }
-  const { res, ack } = await rejectOnce("without-refresh");
-  const expectedConflict = legacy || peer;
+  let res, ack;
+  if (peerFirst) {
+    // A peer revision inside the actor's own receipt invalidates the unreviewed tab.
+    // Confirming the normal reason must leave the server tab open until the full contents are shown.
+    await seen(b, 25);
+    allowPrompt = true;
+    ticket = { label: "without-refresh" };
+    report.rejectAttempts.push(ticket);
+    const start = performance.now(),
+      priorAlerts = report.dialogs.length;
+    await btn(b).click();
+    await b.waitForTimeout(150);
+    assert(!ticket.sent && !report.guardError);
+    assert(report.dialogs.slice(priorAlerts).some((d) => d.type === "alert" && /refresh|review/i.test(d.message)));
+    ticket.clientRefusedMs = Math.round(performance.now() - start);
+    allowPrompt = false;
+  } else ({ res, ack } = await rejectOnce("without-refresh"));
+  const expectedConflict = legacy || peer || peerFirst;
   const history = await apps(),
     included = await lines();
   assert.equal(history.length, allCommands.length);
@@ -438,20 +476,22 @@ module.exports = async function verifyTabRevision(ctx) {
     );
   }
   if (expectedConflict) {
-    assert(!res.ok() && JSON.stringify(ack).includes("customer_tab_changed"), JSON.stringify(ack));
+    if (!peerFirst) assert(!res.ok() && JSON.stringify(ack).includes("customer_tab_changed"), JSON.stringify(ack));
     const c = await current();
     assert.equal(c.status, "open");
     assert.equal(c.closed_bill_id, null);
-    assert.notEqual(ticket.expected, ticket.server);
-    assert.equal(ticket.expected, legacy ? opened.updated_at : own.serverAfter);
-    report.conflictPreservedTab = true;
-    await b.waitForFunction(
-      ({ k, id }) => JSON.parse(localStorage.getItem(k) || "[]").some((v) => v.id === id && v.status === "conflict"),
-      { k: queueKey, id: ticket.mutationId }
-    );
-    const clear = b.locator(".sync-detail-card").getByRole("button", { name: "Clear", exact: true });
-    await clear.click();
-    await b.waitForFunction((k) => JSON.parse(localStorage.getItem(k) || "[]").length === 0, queueKey);
+    if (!peerFirst) {
+      assert.notEqual(ticket.expected, ticket.server);
+      assert.equal(ticket.expected, legacy || peerFirst ? opened.updated_at : own.serverAfter);
+      report.conflictPreservedTab = true;
+      await b.waitForFunction(
+        ({ k, id }) => JSON.parse(localStorage.getItem(k) || "[]").some((v) => v.id === id && v.status === "conflict"),
+        { k: queueKey, id: ticket.mutationId }
+      );
+      const clear = b.locator(".sync-detail-card").getByRole("button", { name: "Clear", exact: true });
+      await clear.click();
+      await b.waitForFunction((k) => JSON.parse(localStorage.getItem(k) || "[]").length === 0, queueKey);
+    } else report.conflictPreservedTab = true;
     releaseWire();
     // The user now deliberately reads the full, up-to-date tab before submitting a new command.
     await b.reload({ waitUntil: "domcontentloaded" });
