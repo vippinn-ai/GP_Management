@@ -30,6 +30,8 @@ import {
   getConsumablesCombos,
   normalizeAppDataCustomers,
   resolveCustomerProfile,
+  checkoutCustomerPhone,
+  checkoutCustomerId,
   resolveComboFixedSelections,
   resolveComboChoiceSelections,
   getSessionCheckoutLines
@@ -202,6 +204,28 @@ describe("normalizeAppDataCustomers", () => {
     expect(normalized.customers.map((customer) => customer.id)).toEqual(
       expect.arrayContaining(["customer-duplicate", "customer-canonical"])
     );
+  });
+});
+
+describe("checkout phone identity", () => {
+  const profiles = [{id: "A", phone: "111"}, {id: "B", phone: "222"}];
+  it("retains the source ID for phone-only edits and honors a different selection", () => {
+    const source = {customerId:"A", customerName:"Alex"};
+    const retained = checkoutCustomerId(source, {customerName:"Alex"});
+    expect(retained).toBe("A");
+    expect(checkoutCustomerPhone(profiles, retained, "")).toBe("111");
+    expect(checkoutCustomerPhone(profiles, retained, "333")).toBe("333");
+    expect(checkoutCustomerId(source, {customerId:"B", customerName:"Alex"})).toBe("B");
+    expect(checkoutCustomerId(source, {customerName:"Sam"})).toBeUndefined();
+  });
+  it("uses the selected profile when the source phone is blank", () => {
+    expect(checkoutCustomerPhone(profiles, "A", " ")).toBe("111");
+    expect(checkoutCustomerPhone(profiles, "B", "")).toBe("222");
+  });
+  it("preserves entered numbers and leaves unlinked or unknown customers blank", () => {
+    expect(checkoutCustomerPhone(profiles, "A", " 333 ")).toBe("333");
+    expect(checkoutCustomerPhone(profiles, undefined, "")).toBe("");
+    expect(checkoutCustomerPhone(profiles, "missing", "")).toBe("");
   });
 });
 

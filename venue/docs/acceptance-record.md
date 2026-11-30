@@ -11,6 +11,10 @@ Candidate `fe07792` on `codex/f14-gpos80-printing` extends `970548e` on the F03/
 
 Reproduce the suites using [acceptance instructions](../../tests/venue-e2e/README.md). For the Python suites run `python3 -B -m unittest discover -s venue` and `python3 -B -m unittest discover -s scripts/gpos80/bridge` in an environment with the bridge requirements installed. Venue tests need local loopback permission. Both front-end builds and the existing 676-test regression suite passed.
 
+## Physical POS acceptance on 30 November 2026
+
+Vipin confirmed that the application fit the Windows POS screen and the attached printer printed successfully on the tested till. This closes the screen and basic printing check for one of the three Windows tills. Physical qualification on the other two tills and the three-till internet outage rehearsal remain open.
+
 ## Conditions for release
 
 Shared staging, representative retained-history load, actual credentials and mappings, legacy writer fencing, bank statements, and a rehearsed handback require deployment-specific evidence. Confirm that functions currently operated from the cloud app are supported or have an agreed operating procedure before fencing that writer. Each delivered Windows till needs physical print and witnessed LAN-only cold-start acceptance. Qualify the actual acquirer and reader before enabling provider automation. Fiscal issuance requires accountant-approved examples and implementation for any uncovered documents or tax treatments. Production remains subject to Vipin's explicit approval.

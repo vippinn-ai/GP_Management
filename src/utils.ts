@@ -1451,6 +1451,23 @@ export function findExactCustomerProfileMatch(customers: Customer[], customerNam
   return matches.length === 1 ? matches[0] : undefined;
 }
 
+export function checkoutCustomerId(
+  source: { customerId?: string; customerName?: string } | undefined,
+  draft: { customerId?: string; customerName: string }
+): string | undefined {
+  if (draft.customerId) return draft.customerId;
+  // Editing just the phone clears the autocomplete selection. Keep the linked
+  // source identity when its customer name is still on the draft.
+  return source && normalizeCustomerName(source.customerName) === normalizeCustomerName(draft.customerName)
+    ? source.customerId : undefined;
+}
+
+export function checkoutCustomerPhone(customers: Pick<Customer, "id" | "phone">[], customerId?: string, enteredPhone?: string): string {
+  const phone = enteredPhone?.trim();
+  if (phone || !customerId) return phone ?? "";
+  return customers.find(customer => customer.id === customerId)?.phone?.trim() ?? "";
+}
+
 export function resolveCustomerProfile(
   appData: AppData,
   customerName?: string,

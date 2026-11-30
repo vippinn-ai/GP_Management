@@ -201,6 +201,8 @@ import {
   parseDateTimeInputValue,
   resolveCustomerTabWorkspaceSelection,
   resolveCustomerProfile,
+  checkoutCustomerPhone,
+  checkoutCustomerId,
   sumBy,
   toBusinessDayKey,
   toLocalDateKey,
@@ -4449,7 +4451,7 @@ export default function App() {
       sessionEndedAt: effectiveEndAt,
       customerId: session.customerId,
       customerName: session.customerName || "",
-      customerPhone: session.customerPhone || "",
+      customerPhone: checkoutCustomerPhone(appData.customers, session.customerId, session.customerPhone),
       paymentMode: "cash",
       splitCashAmount: 0,
       splitUpiAmount: 0,
@@ -5042,7 +5044,7 @@ export default function App() {
       customerTabId: selectedCustomerTab.id,
       customerId: selectedCustomerTab.customerId,
       customerName: selectedCustomerTab.customerName,
-      customerPhone: selectedCustomerTab.customerPhone ?? "",
+      customerPhone: checkoutCustomerPhone(appData.customers, selectedCustomerTab.customerId, selectedCustomerTab.customerPhone),
       paymentMode: "cash",
       splitCashAmount: 0,
       splitUpiAmount: 0,
@@ -5098,7 +5100,7 @@ export default function App() {
       customerTabId: tab.id,
       customerId: tab.customerId,
       customerName: tab.customerName,
-      customerPhone: tab.customerPhone ?? "",
+      customerPhone: checkoutCustomerPhone(appData.customers, tab.customerId, tab.customerPhone),
       paymentMode: "cash",
       splitCashAmount: 0,
       splitUpiAmount: 0,
@@ -6116,7 +6118,9 @@ export default function App() {
             appliedAt: issuedAt
           }
         : undefined;
-    const preferredCustomerId = previewSession?.customerId ?? customerTab?.customerId;
+    const preferredCustomerId = checkoutState.mode === "bill_replacement"
+      ? undefined : checkoutCustomerId(previewSession ?? customerTab, checkoutState);
+    const billingPhone = checkoutCustomerPhone(baseAppData.customers, preferredCustomerId, checkoutState.customerPhone);
     const nextAppData = createCheckoutDraft(baseAppData, {
       sessionIds: [session?.id, ...(checkoutState.hoppedSessionIds ?? [])],
       customerTabId: customerTab?.id,
@@ -6127,13 +6131,13 @@ export default function App() {
       ],
       preferredCustomerId,
       customerName: checkoutState.customerName,
-      customerPhone: checkoutState.customerPhone
+      customerPhone: billingPhone
     });
     const draft = nextAppData;
       const billCustomerId = resolveCustomerProfile(
         draft,
         checkoutState.customerName,
-        checkoutState.customerPhone,
+        billingPhone,
         previewSession?.startedAt ?? customerTab?.createdAt ?? issuedAt,
         preferredCustomerId
       );
@@ -6147,7 +6151,7 @@ export default function App() {
         issuedByUserId: activeUser.id,
         customerId: billCustomerId,
         customerName: checkoutState.customerName.trim() || undefined,
-        customerPhone: checkoutState.customerPhone.trim() || undefined,
+        customerPhone: billingPhone || undefined,
         paymentMode: checkoutState.paymentMode,
         stationId: previewSession?.stationId ?? replacementBill?.stationId,
         sessionId: previewSession?.id ?? replacementBill?.sessionId,
@@ -6274,7 +6278,7 @@ export default function App() {
           targetSession.startedAt = checkoutState.sessionStartedAt ?? targetSession.startedAt;
           targetSession.customerId = billCustomerId;
           targetSession.customerName = checkoutState.customerName.trim() || undefined;
-          targetSession.customerPhone = checkoutState.customerPhone.trim() || undefined;
+          targetSession.customerPhone = billingPhone || undefined;
           targetSession.status = "closed";
           targetSession.endedAt = effectiveClosedAt;
           targetSession.closedBillId = billId;
@@ -6289,7 +6293,7 @@ export default function App() {
         if (targetTab) {
           targetTab.customerId = billCustomerId;
           targetTab.customerName = checkoutState.customerName.trim() || targetTab.customerName;
-          targetTab.customerPhone = checkoutState.customerPhone.trim() || undefined;
+          targetTab.customerPhone = billingPhone || undefined;
           targetTab.status = "closed";
           targetTab.closedAt = issuedAt;
           targetTab.closedBillId = billId;
@@ -6311,8 +6315,8 @@ export default function App() {
         if ((session.customerName ?? "") !== checkoutState.customerName.trim()) {
           detailChanges.push(`customer name: ${formatAuditValue(session.customerName)} -> ${formatAuditValue(checkoutState.customerName)}`);
         }
-        if ((session.customerPhone ?? "") !== checkoutState.customerPhone.trim()) {
-          detailChanges.push(`customer phone: ${formatAuditValue(session.customerPhone)} -> ${formatAuditValue(checkoutState.customerPhone)}`);
+        if ((session.customerPhone ?? "") !== billingPhone) {
+          detailChanges.push(`customer phone: ${formatAuditValue(session.customerPhone)} -> ${formatAuditValue(billingPhone)}`);
         }
         if ((checkoutState.sessionStartedAt ?? session.startedAt) !== session.startedAt) {
           detailChanges.push(`start time: ${formatDateTime(session.startedAt)} -> ${formatDateTime(checkoutState.sessionStartedAt ?? session.startedAt)}`);
@@ -6329,8 +6333,8 @@ export default function App() {
         if (customerTab.customerName !== checkoutState.customerName.trim()) {
           detailChanges.push(`customer name: ${formatAuditValue(customerTab.customerName)} -> ${formatAuditValue(checkoutState.customerName)}`);
         }
-        if ((customerTab.customerPhone ?? "") !== checkoutState.customerPhone.trim()) {
-          detailChanges.push(`customer phone: ${formatAuditValue(customerTab.customerPhone)} -> ${formatAuditValue(checkoutState.customerPhone)}`);
+        if ((customerTab.customerPhone ?? "") !== billingPhone) {
+          detailChanges.push(`customer phone: ${formatAuditValue(customerTab.customerPhone)} -> ${formatAuditValue(billingPhone)}`);
         }
         if (detailChanges.length > 0) {
           addAuditLog(draft, activeUser.id, "customer_tab_checkout_details_updated", "customer_tab", customerTab.id, `Updated during checkout: ${detailChanges.join("; ")}`);
