@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { receiptCopies } from "../exporters";
+import { receiptTaxComponents, receiptTaxTable } from "../receiptTaxTable";
 import { sectionCheckout } from "../sectionPricing";
 import { calculateSessionCharge } from "../pricing";
 import { getSessionCheckoutLines } from "../utils";
@@ -56,14 +57,52 @@ function previewCopies() {
   }], true)];
 }
 
-export default function TaxReceiptPreview() {
+const sampleSections = [
+  {id: "food", label: "Food", item: "Grilled sandwich", rateBasisPoints: 250},
+  {id: "alcohol", label: "Alcohol", item: "Beer", rateBasisPoints: 600},
+  {id: "games", label: "Games", item: "Pool Table 1 · 1 hour", rateBasisPoints: 900},
+  {id: "other", label: "Other", item: "Cigarettes", rateBasisPoints: undefined}
+];
+
+function ExampleRates() {
+  // At a ₹100 base, one basis point is one paisa of component tax.
+  const totalPaise = sampleSections.reduce((sum, section) =>
+    sum + (section.rateBasisPoints ?? 0) * receiptTaxComponents(section.id).length, 0);
+  return <>
+    <p>Each section uses a ₹100.00 sample base. These rates illustrate the receipt layout. Checkout remains at zero tax.</p>
+    <article className="tax-example-slip" aria-label="Example tax receipt">
+      <header><strong>BREAK PERFECT</strong><br />Gaming Lounge<br />Example tax receipt</header>
+      {sampleSections.map(({id, label, item, rateBasisPoints}) => <section key={id}>
+        <h2>{label}</h2>
+        <div className="tax-example-line"><span>{item}</span><span>100.00</span></div>
+        <div dangerouslySetInnerHTML={{__html: receiptTaxTable(id, rateBasisPoints === undefined ? undefined : {
+          basePaise: 10000, rateBasisPoints
+        })}} />
+      </section>)}
+      <footer className="tax-example-line"><strong>Example tax total</strong><strong>₹{(totalPaise / 100).toFixed(2)}</strong></footer>
+    </article>
+  </>;
+}
+
+function CurrentCopies() {
   const [copies] = useState(previewCopies);
-  return <main className="tax-receipt-gallery">
-    <h1>Bill previews</h1>
+  return <>
     <p>Sample transaction · Tax collection off · ₹240 pool and sandwich combo</p>
     <div className="tax-receipt-pair">{copies.map(copy => <section key={copy.copy}>
       <h2>{copy.copy === "CUSTOMER" ? "At issue" : "After cash settlement"}</h2>
       <iframe sandbox="" title={copy.copy + " COPY"} srcDoc={copy.html} />
     </section>)}</div>
+  </>;
+}
+
+export default function TaxReceiptPreview() {
+  const showRates = new URLSearchParams(window.location.search).get("rates") === "example";
+  return <main className="tax-receipt-gallery">
+    <h1>Bill previews</h1>
+    <nav className="tax-preview-navigation" aria-label="Receipt preview">
+      <a href="?preview=tax-receipt" aria-current={showRates ? undefined : "page"}>Current bill copies</a>
+      <a href="?preview=tax-receipt&rates=example" aria-current={showRates ? "page" : undefined}>Example tax rates</a>
+    </nav>
+    {showRates ? <ExampleRates /> : <CurrentCopies />}
   </main>;
 }

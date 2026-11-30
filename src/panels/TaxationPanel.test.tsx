@@ -29,6 +29,10 @@ describe("Taxation administration", () => {
       fireEvent.change(food.getAllByLabelText("Draft percentage")[index],{target:{value:"2.5"}});
     }
     expect(food.getByText("Draft rate 5%")).toBeTruthy();
+    const rows = food.getByText("Preview draft tax on ₹100").closest("details")!.querySelectorAll("tbody tr");
+    expect(Array.from(rows, row => Array.from(row.children, cell => cell.textContent))).toEqual([
+      ["SGST", "2.5%", "2.50"], ["CGST", "2.5%", "2.50"]
+    ]);
     expect(screen.getByText("Tax collection is off. All sales use 0%.")).toBeTruthy();
     fireEvent.click(screen.getByRole("button",{name:"Save tax settings"}));
     await waitFor(() => expect(onSave).toHaveBeenCalled());

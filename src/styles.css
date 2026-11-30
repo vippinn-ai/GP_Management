@@ -3369,7 +3369,7 @@ span.catalog-card-icon-large {
 .tax-receipt-gallery > p { margin: 0 0 18px; }
 .tax-receipt-pair { display: grid; gap: 20px; grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); }
 .tax-receipt-pair h2 { font-size: 1.05rem; }
-.tax-receipt-pair iframe { display: block; width: 100%; height: 1120px; border: 1px solid #aaa; background: white; }
+.tax-receipt-pair iframe { display: block; width: 100%; height: 1450px; border: 1px solid #aaa; background: white; }
 
 .tax-fieldset { border: 0; padding: 0; margin: 1rem 0 0; min-width: 0; }
 .tax-category-list { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,16rem),1fr)); gap: .8rem; margin: .8rem 0; }
@@ -3377,3 +3377,25 @@ span.catalog-card-icon-large {
 .tax-category-heading, .tax-component, .tax-filters { display: flex; flex-wrap: wrap; align-items: end; gap: .75rem; margin-bottom: .75rem; }
 .tax-component label { flex: 1 1 7rem; }
 .tax-fieldset .table-wrap { max-height: 28rem; overflow: auto; margin: 1rem 0; }
+
+.tax-preview-navigation { display: flex; flex-wrap: wrap; gap: 1.25rem; margin: 0 0 1rem; }
+.tax-preview-navigation a { color: inherit; padding: .3rem 0; text-underline-offset: .22rem; }
+.tax-preview-navigation a[aria-current] { font-weight: 700; text-decoration-thickness: 2px; }
+.tax-example-slip { box-sizing: border-box; max-width: 80mm; background: white; color: black; padding: 4mm;
+  border: 1px solid #aaa; font: 12px/1.35 Arial,sans-serif; font-variant-numeric: tabular-nums; }
+.tax-example-slip header { text-align: center; padding-bottom: .6rem; }
+.tax-example-slip header strong { font-size: 17px; letter-spacing: 1px; }
+.tax-example-slip section { border-top: 1px solid; padding: .45rem 0; }
+.tax-example-slip h2 { font-size: 12px; margin: 0 0 .3rem; text-transform: uppercase; }
+.tax-example-line { display: flex; justify-content: space-between; gap: 1rem; }
+.tax-example-slip table { border-collapse: collapse; table-layout: fixed; width: 100%; margin-top: .35rem; font: inherit; }
+.tax-example-slip th, .tax-example-slip td { text-align: right; border: 0; padding: 2px 0; }
+.tax-example-slip :is(th,td):first-child { text-align: left; }
+.tax-example-slip thead { border-block: 1px dashed; }
+.tax-example-slip .rate { width: 24%; }
+.tax-example-slip .amt { width: 21%; }
+.tax-example-slip footer { padding-top: .35rem; border-top: 3px double; }
+
+.draft-tax-table { width: 100%; font-variant-numeric: tabular-nums; }
+.draft-tax-table :is(th,td) { text-align: right; }
+.draft-tax-table :is(th,td):first-child { text-align: left; }

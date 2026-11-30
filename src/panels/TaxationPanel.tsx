@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { defaultTaxCategoryId } from "../sectionPricing";
+import { draftReceiptComponents } from "../receiptTaxTable";
 import { standardTaxIds, type TaxCatalog, type TaxCategory } from "../taxCatalog";
 import type { InventoryItem } from "../types";
 
@@ -79,6 +80,12 @@ export function TaxationPanel({ config, ready, loadError, inventory, onSave, onR
           {!standardTaxIds.has(c.id) && <button type="button" className="ghost-button" disabled={!c.retired && Object.values(view.assignments).includes(c.id)}
             onClick={() => changeCategory(c.id, { retired: !c.retired })}>{c.retired ? "Restore category" : "Retire category"}</button>}
         </div>
+        <details><summary>Preview draft tax on ₹100</summary>
+          <table className="draft-tax-table"><thead><tr><th>Tax</th><th>Rate</th><th>Amount (₹)</th></tr></thead>
+            <tbody>{draftReceiptComponents(c.id, c.components).map(row => <tr key={row.name}>
+              <td>{row.name}</td><td>{row.rate}</td><td>{row.amount}</td>
+            </tr>)}</tbody></table>
+        </details>
         {c.components.map((r,i) => <div key={i} className="tax-component">
           <label>Component name<input required maxLength={24} value={r.name} placeholder="CGST, SGST or VAT" onChange={e =>
             changeCategory(c.id,{components:c.components.map((v,j) => i === j ? {...v,name:e.target.value} : v)})}/></label>

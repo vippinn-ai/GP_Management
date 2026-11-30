@@ -1,3 +1,4 @@
+import { receiptTaxTable } from "./receiptTaxTable";
 import { validatedSectionPricing } from "./sectionSnapshot";
 import type { ReceiptCopy } from "./receiptPrinter";
 import { jsPDF } from "jspdf";
@@ -152,7 +153,7 @@ function sectionItems(bill: Bill): string | undefined {
         }
         return `<tr><td>${escapeHtml(item)}</td><td>${escapeHtml(qty)}</td><td>${rate}</td><td>${amounts.format(share ?? line.subtotal)}</td></tr>`;
       }).join("")}</tbody></table>
-      ${summary("Subtotal", group.subtotal)}${summary("Discount", group.discount ? -group.discount : 0)}${pricing.version === 2 ? '<div class="amount section-summary"><span>Tax</span><span>--</span></div>' : ""}${summary("Total", group.total)}
+      ${summary("Subtotal", group.subtotal)}${summary("Discount", group.discount ? -group.discount : 0)}${pricing.version === 2 ? receiptTaxTable(group.section) : ""}${summary("Total", group.total)}
     </section>`;
   }).join("");
 }
@@ -225,6 +226,8 @@ function wrapReceiptSheets(billNumber: string, copies: string): string {
     .receipt-section th,.receipt-section td {text-align:right;vertical-align:top;padding:3px 0 3px 2px}
     .receipt-section th:first-child,.receipt-section td:first-child {text-align:left;padding:3px 5px 3px 0}
     .receipt-section thead th,.receipt-section tbody {border-bottom:1px dashed}
+    .receipt-section .receipt-tax {margin:4px 0}
+    .receipt-tax td,.receipt-tax th {white-space:nowrap}
     .grouped .amount {line-height:1.4}
     .section-summary:last-child {font-weight:bold;margin-top:2px}
     .grouped .receipt-total {font-size:14px;border-block:3px double;margin:9px 0 4px;padding:4px 0}
