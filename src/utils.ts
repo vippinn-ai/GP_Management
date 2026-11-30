@@ -1,3 +1,4 @@
+import { getLockedSessionRate } from "./pricing";
 import { validatedSectionPricing } from "./sectionSnapshot";
 import type {
   AppData,
@@ -602,7 +603,8 @@ export function getComboInventorySelections(combo: { fixedItems: ComboInventoryS
 }
 
 export function getSessionComboCheckoutLines(session: Session): DraftBillLine[] {
-  return (session.comboApplications ?? []).flatMap((combo, index) => {
+  const lockedHourlyRate = getLockedSessionRate(session)?.hourlyRate;
+  return (session.comboApplications ?? []).flatMap(combo => {
     const packageLine: DraftBillLine = {
       id: `line-combo-${combo.id}`,
       type: "combo_package",
@@ -618,6 +620,8 @@ export function getSessionComboCheckoutLines(session: Session): DraftBillLine[] 
         id: `line-combo-${combo.id}-game`,
         type: "combo_detail",
         description: `${formatMinutes(combo.includedMinutes)} ${session.stationNameSnapshot} play included`,
+        billedMinutes: combo.includedMinutes,
+        comboStandaloneValue: lockedHourlyRate === undefined ? undefined : combo.includedMinutes / 60 * lockedHourlyRate,
         quantity: 1,
         unitPrice: 0,
         linkedSessionId: session.id,
@@ -628,6 +632,7 @@ export function getSessionComboCheckoutLines(session: Session): DraftBillLine[] 
         id: `line-combo-${combo.id}-item-${itemIndex}`,
         type: "inventory_item" as const,
         description: `${item.name} (included in ${combo.comboName})`,
+        comboStandaloneValue: item.unitPrice * item.quantity,
         quantity: item.quantity,
         unitPrice: 0,
         linkedSessionId: session.id,
@@ -638,7 +643,7 @@ export function getSessionComboCheckoutLines(session: Session): DraftBillLine[] 
         comboId: combo.comboId
       }))
     ];
-    return index === 0 ? [packageLine, ...detailLines] : [packageLine, ...detailLines];
+    return [packageLine, ...detailLines];
   });
 }
 
@@ -657,6 +662,7 @@ export function getConsumablesComboCheckoutLines(comboApplications: Session["com
       id: `line-combo-${combo.id}-item-${itemIndex}`,
       type: "inventory_item" as const,
       description: `${item.name} (included in ${combo.comboName})`,
+      comboStandaloneValue: item.unitPrice * item.quantity,
       quantity: item.quantity,
       unitPrice: 0,
       inventoryItemId: item.inventoryItemId,
@@ -797,6 +803,7 @@ export function cloneBillLinesForReplacement(bill: AppData["bills"][number]): Dr
     receiptSection: pricingByLine.get(line.id)?.section ?? (line.type === "session_charge" ? "Gaming" : "Other"),
     billedMinutes: pricingByLine.get(line.id)?.billedMinutes,
     hourlyRate: pricingByLine.get(line.id)?.hourlyRate,
+    comboCategoryWeights: pricingByLine.get(line.id)?.allocations?.map(({ section, weight, sessionWeight }) => ({ section, weight, sessionWeight })),
     type: line.type,
     description: line.description,
     quantity: line.quantity,
@@ -1058,11 +1065,24 @@ export function allocatePaymentRevenueToBill(bill: Bill, paymentAmount: number, 
     const bySection = new Map<string, number[]>();
     for (const item of snapshot.lines) {
       const line = lineById.get(item.lineId)!;
-      const weights = bySection.get(item.section) ?? [0, 0, 0];
-      const bucket = line.type === "session_charge" || line.type === "combo_package" ? 0 :
-        line.type === "inventory_item" ? 1 : 2;
-      weights[bucket] += lineNets.get(item.lineId)!;
-      bySection.set(item.section, weights);
+      const net = lineNets.get(item.lineId)!;
+      if (item.allocations?.length) {
+        const charged = sumBy(item.allocations, share => share.subtotal);
+        for (const share of item.allocations) {
+          const weights = bySection.get(share.section) ?? [0, 0, 0];
+          const part = charged ? net * share.subtotal / charged : 0;
+          const sessionPart = part * share.sessionWeight / share.weight;
+          weights[0] += sessionPart;
+          weights[1] += part - sessionPart;
+          bySection.set(share.section, weights);
+        }
+      } else {
+        const weights = bySection.get(item.section) ?? [0, 0, 0];
+        const bucket = line.type === "session_charge" || line.type === "combo_package" ? 0 :
+          line.type === "inventory_item" ? 1 : 2;
+        weights[bucket] += net;
+        bySection.set(item.section, weights);
+      }
     }
     const buckets = [0, 0, 0];
     for (const group of snapshot.sections) {

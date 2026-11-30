@@ -619,6 +619,10 @@ begin
     );
   end if;
 
+  if v_bill#>>'{sectionPricing,version}' = '2' then
+    perform public.assert_checkout_tax_catalog(v_organization_id, v_bill->'sectionPricing');
+  end if;
+
   -- Lock source sessions, tabs, existing bills, and inventory in one stable order.
   foreach v_lock_id in array v_source_session_ids loop
     perform 1 from public.sessions

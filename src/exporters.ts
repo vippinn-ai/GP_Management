@@ -119,18 +119,26 @@ function sectionItems(bill: Bill): string | undefined {
   const byLine = new Map(pricing.lines.map(line => [line.lineId, line]));
   const hours = new Intl.NumberFormat("en-IN", { maximumFractionDigits: 2 });
   return pricing.sections.map(group => {
-    const items = bill.lines.filter(line => byLine.get(line.id)?.section === group.section);
+    const label = escapeHtml(group.label ?? group.section);
+    const items = bill.lines.flatMap(line => {
+      const saved = byLine.get(line.id);
+      if (!saved || (pricing.version === 2 && line.type === "combo_detail" && saved.billedMinutes === 0)) return [];
+      if (saved.allocations?.length) {
+        const part = saved.allocations.find(allocation => allocation.section === group.section);
+        return part ? [{line, saved, share: part.subtotal as number | undefined}] : [];
+      }
+      return saved.section === group.section ? [{line, saved, share: undefined}] : [];
+    });
     if (!items.length) return "";
     const summary = (label: string, value: number) =>
-      `<div class="amount section-summary"><span>${group.section} ${label}</span><span>${amounts.format(value)}</span></div>`;
-    return `<section class="receipt-section"><h2>${group.section}</h2>
+      `<div class="amount section-summary"><span>${escapeHtml(group.label ?? group.section)} ${label}</span><span>${amounts.format(value)}</span></div>`;
+    return `<section class="receipt-section"><h2>${label}</h2>
       <table><colgroup><col><col class="qty"><col class="rate"><col class="amt"></colgroup>
       <thead><tr><th>Item</th><th>Qty</th><th>Rate</th><th>Amount</th></tr></thead><tbody>
-      ${items.map(line => {
-        const saved = byLine.get(line.id)!;
+      ${items.map(({line, saved, share}) => {
         let qty = String(line.quantity);
-        let rate = amounts.format(line.unitPrice);
-        let item = line.description;
+        let rate = amounts.format(share === undefined ? line.unitPrice : share / line.quantity);
+        let item = share === undefined ? line.description : line.description + " (category share)";
         if (line.type === "session_charge" && saved.billedMinutes !== undefined) {
           // The committed description retains the checkout RPC's audit format.
           // Remove only the generated suffix matching this charge's saved time.
@@ -142,9 +150,9 @@ function sectionItems(bill: Bill): string | undefined {
           qty = (billedHours > 0 && billedHours < 0.01 ? "<0.01" : hours.format(billedHours)) + " h";
           rate = saved.hourlyRate === undefined ? "—" : amounts.format(saved.hourlyRate) + "/hr";
         }
-        return `<tr><td>${escapeHtml(item)}</td><td>${escapeHtml(qty)}</td><td>${rate}</td><td>${amounts.format(line.subtotal)}</td></tr>`;
+        return `<tr><td>${escapeHtml(item)}</td><td>${escapeHtml(qty)}</td><td>${rate}</td><td>${amounts.format(share ?? line.subtotal)}</td></tr>`;
       }).join("")}</tbody></table>
-      ${summary("Subtotal", group.subtotal)}${summary("Discount", group.discount ? -group.discount : 0)}${summary("Total", group.total)}
+      ${summary("Subtotal", group.subtotal)}${summary("Discount", group.discount ? -group.discount : 0)}${pricing.version === 2 ? '<div class="amount section-summary"><span>Tax</span><span>--</span></div>' : ""}${summary("Total", group.total)}
     </section>`;
   }).join("");
 }

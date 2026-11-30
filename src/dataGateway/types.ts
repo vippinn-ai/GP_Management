@@ -1,3 +1,4 @@
+import type { InventoryTaxAssignment } from "../taxCatalog";
 import type { RemoteAppDataSnapshot, SaveRemoteTelemetryOptions } from "../backend";
 import type { ApplyCustomerTabComboPayload, OperationalMutation } from "../operationalSync";
 import type {
@@ -140,6 +141,7 @@ export interface FinancialAdjustmentCommitResult {
 }
 
 export interface AdminDataChangePatch {
+  taxAssignment?: InventoryTaxAssignment;
   mutationId: string;
   entityType: "admin_data";
   entityId: string;

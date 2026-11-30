@@ -26,6 +26,7 @@ export const tabsByRole: Record<Role, Array<{ id: TabId; label: string }>> = {
     { id: "customers", label: "Customer Profiles" },
     { id: "activity", label: "Activity" },
     { id: "settings", label: "Settings" },
+    { id: "taxation", label: "Taxation" },
     { id: "users", label: "Users" }
   ],
   manager: [

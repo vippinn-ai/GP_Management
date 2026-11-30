@@ -1,3 +1,4 @@
+import { inventoryTaxRpcArgs } from "../taxCatalog";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { getSupabaseClient } from "../backend";
 import { resolveNormalizedOrganizationId } from "./normalizedOrganization";
@@ -217,7 +218,7 @@ export async function invokeAdminDataChangeRpc(
   let result: RpcResult<unknown>;
   try {
     result = await withAdminDataRpcTimeout(
-      client.rpc(ADMIN_DATA_RPC_NAME, { payload }) as unknown as PromiseLike<RpcResult<unknown>>,
+      client.rpc(patch.taxAssignment ? "commit_tax_inventory_change" : ADMIN_DATA_RPC_NAME, { payload, ...(patch.taxAssignment ? inventoryTaxRpcArgs(patch.taxAssignment) : {}) }) as unknown as PromiseLike<RpcResult<unknown>>,
       ADMIN_DATA_RPC_NAME
     );
   } catch (error) {

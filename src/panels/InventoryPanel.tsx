@@ -1,3 +1,5 @@
+import type { TaxCatalog } from "../taxCatalog";
+import { defaultTaxCategoryId } from "../sectionPricing";
 import { type FormEvent, useEffect, useMemo, useState } from "react";
 import type {
   InventoryItem,
@@ -156,7 +158,19 @@ function SaleVariantsEditor(props: {
   );
 }
 
+function InventoryTaxField({ catalog, item, onChange }: {
+  catalog: TaxCatalog; item: InventoryItem; onChange: (next: InventoryItem) => void;
+}) {
+  const suggested = catalog.assignments[item.id] ?? defaultTaxCategoryId(item);
+  return <label><span>Tax category</span>
+    <select value={item.taxCategoryId ?? ""} onChange={e => onChange({ ...item, taxCategoryId: e.target.value || undefined })}>
+      <option value="">{catalog.assignments[item.id] ? "Assigned" : "Suggested"} · {catalog.categories.find(c => c.id === suggested)?.name ?? "Other"}</option>
+      {catalog.categories.filter(c => !c.retired).map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+    </select>
+  </label>;
+}
 export function InventoryPanel(props: {
+  taxConfig?: TaxCatalog;
   inventoryItems: InventoryItem[];
   stockMovements: StockMovement[];
   itemForm: InventoryItem;
@@ -772,6 +786,7 @@ export function InventoryPanel(props: {
                     <option value="__other__">Other</option>
                   </select>
                 </label>
+                {props.taxConfig && <InventoryTaxField item={itemForm} catalog={props.taxConfig} onChange={props.onItemFormChange} />}
                 {useCustomItemCategory && (
                   <label>
                     <span>New Category</span>
@@ -1122,6 +1137,7 @@ export function InventoryPanel(props: {
                   <option value="__other__">Other</option>
                 </select>
               </label>
+              {props.taxConfig && <InventoryTaxField item={editItemForm} catalog={props.taxConfig} onChange={props.onEditItemFormChange} />}
               {useCustomEditItemCategory && (
                 <label>
                   <span>New Category</span>

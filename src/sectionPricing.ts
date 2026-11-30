@@ -1,11 +1,14 @@
 import {
   receiptSections,
+  type Bill,
+  type ComboCategoryWeight,
   type DraftBillLine,
   type DraftLineDiscountMap,
   type DraftDiscountInput,
   type InventoryItem,
   type ReceiptSection,
   type SectionDiscounts,
+  type SectionTaxCatalog,
   type SectionPricing
 } from "./types";
 import { buildBillPreview, getDiscountAmount } from "./utils";
@@ -28,6 +31,30 @@ function categorySection(category?: string): ReceiptSection {
   }
 }
 
+export function defaultTaxCategoryId(item: Pick<InventoryItem, "category" | "cigarettePack">): string {
+  if (item.cigarettePack) return "other";
+  switch (item.category.trim().toLowerCase()) {
+    case "food": case "soft drinks": case "non-alcoholic beverages": case "non-alcoholic drinks": case "water":
+      return "food";
+    case "bar": case "alcohol": case "alcoholic beverages":
+      return "alcohol";
+    default:
+      return "other";
+  }
+}
+
+export function replacementTaxCatalog(bill: Pick<Bill, "sectionPricing">, current: SectionTaxCatalog): SectionTaxCatalog | undefined {
+  if (bill.sectionPricing?.version !== 2) return;
+  const originals = bill.sectionPricing.sections.map(row => ({ id: row.section, name: row.label ?? row.section }));
+  const seen = new Set(originals.map(row => row.id));
+  return { revision: current.revision, categories: [...originals, ...current.categories.filter(row => !seen.has(row.id))], assignments: current.assignments };
+}
+
+export function validTaxCategoryId(id: unknown): id is string {
+  return typeof id === "string" && /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,119}$/.test(id)
+    && !Object.prototype.hasOwnProperty.call(Object.prototype, id) && id !== "prototype";
+}
+
 // Floors each share, then distributes the leftover paise by fractional remainder.
 // The fixed receipt section order breaks ties identically on every till.
 function distribute(total: number, weights: number[]): number[] {
@@ -48,34 +75,77 @@ export function sectionCheckout(
   discounts: DraftLineDiscountMap,
   whole: DraftDiscountInput | undefined,
   roundOff: boolean,
-  inventory: Pick<InventoryItem, "id" | "category">[],
+  inventory: Pick<InventoryItem, "id" | "category" | "taxCategoryId" | "cigarettePack">[],
   sectionDrafts: SectionDiscounts = {},
-  overrides: Record<string, ReceiptSection> = {}
+  overrides: Record<string, ReceiptSection> = {},
+  taxCatalog?: SectionTaxCatalog
 ) {
   const base = buildBillPreview(lines, discounts, undefined, false);
-  const catalog = new Map(inventory.map((item) => [item.id, item.category]));
-  const snapshots = lines.map((line) => {
-    const section =
-      overrides[line.id] ??
-      line.receiptSection ??
-      (line.type === "session_charge"
-        ? "Gaming"
-        : line.comboApplicationId
-          ? "Other"
-          : categorySection(catalog.get(line.inventoryItemId ?? "")));
+  const inventoryById = new Map(inventory.map(item => [item.id, item]));
+  const categoryLabels = new Map(taxCatalog?.categories.map(row => [row.id, row.name]));
+  const sectionOrder = taxCatalog ? [...categoryLabels.keys()] : receiptSections;
+  const snapshots: SectionPricing["lines"] = lines.map(line => {
+    const item = inventoryById.get(line.inventoryItemId ?? "");
+    let section = overrides[line.id] ?? line.receiptSection;
+    if (!section && taxCatalog) {
+      if (line.type === "session_charge" || line.type === "combo_detail") section = "games";
+      else if (item) section = taxCatalog.assignments[item.id] ?? item.taxCategoryId ?? defaultTaxCategoryId(item);
+    }
+    section ??= taxCatalog ? "other" : line.type === "session_charge" ? "Gaming" :
+      line.comboApplicationId ? "Other" : categorySection(item?.category);
+    if (taxCatalog && !categoryLabels.has(section)) section = "other";
     return { lineId: line.id, section, billedMinutes: line.billedMinutes, hourlyRate: line.hourlyRate };
   });
-  const groups = receiptSections
-    .map((section) => {
-      const members = base.processedLines.filter((_, i) => snapshots[i].section === section);
-      return {
-        section,
-        count: members.length,
-        gross: members.reduce((s, l) => s + l.subtotal, 0),
-        itemDiscount: members.reduce((s, l) => s + l.discountAmount, 0)
-      };
-    })
-    .filter((g) => g.count);
+  if (taxCatalog) {
+    // Keep charged package, included details and stock movements intact. Category
+    // allocations are subdivisions of that single charge, never additional sales.
+    const weightsByCombo = new Map<string, Map<string, ComboCategoryWeight>>();
+    const missingBasis = new Set<string>();
+    for (const [index, detail] of lines.entries()) {
+      if (!detail.comboApplicationId || detail.type === "combo_package" ||
+          (detail.type === "combo_detail" && detail.billedMinutes === 0)) continue;
+      if (detail.comboStandaloneValue === undefined || !Number.isFinite(detail.comboStandaloneValue)) {
+        missingBasis.add(detail.comboApplicationId);
+        continue;
+      }
+      if (detail.comboStandaloneValue <= 0) continue;
+      const weights = weightsByCombo.get(detail.comboApplicationId) ?? new Map<string, ComboCategoryWeight>();
+      const section = snapshots[index].section;
+      const row = weights.get(section) ?? {section, weight: 0, sessionWeight: 0};
+      row.weight += detail.comboStandaloneValue;
+      if (detail.type === "combo_detail") row.sessionWeight += detail.comboStandaloneValue;
+      weights.set(section, row);
+      weightsByCombo.set(detail.comboApplicationId, weights);
+    }
+    for (const [i, line] of lines.entries()) {
+      if (line.type !== "combo_package") continue;
+      const componentWeights = weightsByCombo.get(line.comboApplicationId ?? "");
+      if (!line.comboCategoryWeights && missingBasis.has(line.comboApplicationId ?? "")) continue;
+      const weights: ComboCategoryWeight[] = line.comboCategoryWeights ?? sectionOrder.flatMap(section => {
+        const weight = componentWeights?.get(section);
+        return weight ? [weight] : [];
+      });
+      if (!weights.length) continue;
+      const amounts = distribute(paise(base.processedLines[i].subtotal), weights.map(row => row.weight));
+      snapshots[i].section = weights[0].section;
+      snapshots[i].allocations = weights.map((row, j) => ({ ...row, subtotal: amounts[j] / 100 }));
+    }
+  }
+  const groupTotals = new Map<string, { gross: number; itemDiscount: number }>();
+  for (const [i, line] of base.processedLines.entries()) {
+    const saved = snapshots[i];
+    const shares = saved.allocations ?? [{ section: saved.section, subtotal: line.subtotal }];
+    for (const share of shares) {
+      const group = groupTotals.get(share.section) ?? { gross: 0, itemDiscount: 0 };
+      group.gross += share.subtotal;
+      group.itemDiscount += saved.allocations && line.subtotal ? line.discountAmount * (share.subtotal / line.subtotal) : line.discountAmount;
+      groupTotals.set(share.section, group);
+    }
+  }
+  const groups = sectionOrder.flatMap(section => {
+    const totals = groupTotals.get(section);
+    return totals ? [{ section, ...totals }] : [];
+  });
   const gross = distribute(
     paise(base.subtotal),
     groups.map((g) => g.gross)
@@ -96,7 +166,7 @@ export function sectionCheckout(
       extra -= transfer;
     }
   }
-  const sectionDiscounts: SectionDiscounts = {};
+  const sectionDiscounts: SectionDiscounts = Object.create(null);
   const sectionCuts = groups.map(({ section }, i) => {
     const draft = sectionDrafts[section];
     if (!draft || !(draft.value > 0) || !net[i]) return 0;
@@ -120,6 +190,7 @@ export function sectionCheckout(
   const allocatedWhole = distribute(Math.max(0, remaining - paise(rawTotal)), bases);
   const sections = groups.map(({ section }, i) => ({
     section,
+    ...(taxCatalog ? { label: categoryLabels.get(section)!, taxAmount: 0 as const, taxRate: 0 as const } : {}),
     subtotal: gross[i] / 100,
     lineDiscount: (gross[i] - net[i]) / 100,
     sectionDiscount: sectionCuts[i] / 100,
@@ -128,7 +199,8 @@ export function sectionCheckout(
     total: (bases[i] - allocatedWhole[i]) / 100
   }));
   const sectionPricing: SectionPricing = {
-    version: 1,
+    version: taxCatalog ? 2 : 1,
+    ...(taxCatalog ? { catalogRevision: taxCatalog.revision ?? 0 } : {}),
     taxMode: "off",
     sections,
     lines: snapshots,

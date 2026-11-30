@@ -214,6 +214,7 @@ export interface SaleVariant {
 }
 
 export interface InventoryItem {
+  taxCategoryId?: string;
   catalogRevision?: number;
   catalogRowVersion?: number;
   id: string;
@@ -291,16 +292,28 @@ export interface BillLine {
 }
 
 export const receiptSections = ["Food", "Bar", "Gaming", "Other"] as const;
-export type ReceiptSection = typeof receiptSections[number];
+// Version 1 uses the historical receiptSections. Version 2 uses stable tax category IDs.
+export type ReceiptSection = string;
+export interface ComboCategoryWeight {
+  section: ReceiptSection;
+  weight: number;
+  sessionWeight: number;
+}
+export interface SectionTaxCatalog {
+  revision?: number;
+  categories: ReadonlyArray<{ id: string; name: string }>;
+  assignments: Readonly<Record<string, string>>;
+}
 export type SectionDiscounts = Partial<Record<ReceiptSection, DraftDiscountInput>>;
 export interface SectionPricing {
-  version: 1;
+  version: 1 | 2;
+  catalogRevision?: number;
   taxMode: "off";
   sections: Array<{
-    section: ReceiptSection; subtotal: number; lineDiscount: number; sectionDiscount: number;
+    section: ReceiptSection; label?: string; taxRate?: 0; taxAmount?: 0; subtotal: number; lineDiscount: number; sectionDiscount: number;
     wholeBillShare: number; discount: number; total: number;
   }>;
-  lines: Array<{lineId: string; section: ReceiptSection; billedMinutes?: number; hourlyRate?: number}>;
+  lines: Array<{lineId: string; section: ReceiptSection; billedMinutes?: number; hourlyRate?: number; allocations?: Array<ComboCategoryWeight & {subtotal:number}>}>;
   sectionDiscounts: SectionDiscounts;
   wholeBillDiscount?: DraftDiscountInput;
 }
@@ -450,6 +463,10 @@ export interface DraftDiscountInput {
 }
 
 export interface DraftBillLine {
+  // Standalone value of a bundled detail, used only to apportion the package.
+  comboStandaloneValue?: number;
+  // Saved weights on replacements or when replaying issued documents.
+  comboCategoryWeights?: ComboCategoryWeight[];
   receiptSection?: ReceiptSection;
   billedMinutes?: number;
   hourlyRate?: number;
@@ -468,7 +485,7 @@ export interface DraftBillLine {
   comboId?: string;
 }
 
-export type TabId = "dashboard" | "sale" | "inventory" | "bills" | "reports" | "customers" | "activity" | "settings" | "users";
+export type TabId = "dashboard" | "sale" | "inventory" | "bills" | "reports" | "customers" | "activity" | "settings" | "taxation" | "users";
 export type NumericInputMode = "integer" | "decimal";
 export type ReportPreset = "today" | "yesterday" | "last_7_days" | "this_month" | "last_month" | "this_year" | "custom";
 export type InventoryReportPreset = "today" | "yesterday" | "last_7_days" | "last_30_days" | "custom";

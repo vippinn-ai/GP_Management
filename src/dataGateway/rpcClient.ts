@@ -1,3 +1,4 @@
+import { inventoryTaxRpcArgs } from "../taxCatalog";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { ExpenseTemplate } from "../types";
 import { isExpenseTemplateCommand, type TemplatePayload, isExpenseCommand, type ExpenseCreatePayload, type ExpenseDeletePayload } from "../operationalSync";
@@ -274,7 +275,7 @@ export async function invokeOperationalMutationRpc(
   let result: RpcResult<unknown>;
   try {
     result = await withOperationalRpcTimeout(
-      client.rpc(rpcName, { payload }) as unknown as PromiseLike<RpcResult<unknown>>,
+      client.rpc(mutation.taxAssignment ? "commit_tax_inventory_change" : rpcName, { payload, ...(mutation.taxAssignment ? inventoryTaxRpcArgs(mutation.taxAssignment) : {}) }) as unknown as PromiseLike<RpcResult<unknown>>,
       rpcName
     );
   } catch (error) {

@@ -28,6 +28,10 @@ function getRuleAt(rules: PricingRule[], date: Date): PricingRule | undefined {
 }
 
 
+export function getLockedSessionRate(session: Session): PricingRule | undefined {
+  return getRuleAt(session.pricingSnapshot, new Date(session.startedAt));
+}
+
 function buildPauseIntervals(
   session: Session,
   pauseLogs: SessionPauseLog[],
@@ -81,8 +85,7 @@ export function calculateSessionCharge(
     pauseIntervals
   );
   // Rate is locked at session start time — no band-switching mid-session.
-  const rules = session.pricingSnapshot;
-  const startRule = getRuleAt(rules, startTime);
+  const startRule = getLockedSessionRate(session);
   const hourlyRate = startRule?.hourlyRate ?? 0;
   const rateLabel = startRule?.label ?? "No rate";
 

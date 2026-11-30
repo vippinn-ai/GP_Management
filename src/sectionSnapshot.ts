@@ -1,4 +1,4 @@
-import { sectionCheckout } from "./sectionPricing";
+import { sectionCheckout, validTaxCategoryId } from "./sectionPricing";
 import { receiptSections } from "./types";
 import type {
   Bill,
@@ -6,7 +6,9 @@ import type {
   DraftLineDiscountMap,
   DraftDiscountInput,
   ReceiptSection,
-  SectionPricing
+  SectionPricing,
+  SectionTaxCatalog,
+  ComboCategoryWeight
 } from "./types";
 
 type Authority = Pick<
@@ -23,7 +25,7 @@ export function validatedSectionPricing(bill: Bill, lineNets?: Map<string, numbe
 
 const names = new Set<string>(receiptSections);
 const record = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === "object" && !Array.isArray(v);
-const section = (v: unknown): v is ReceiptSection => typeof v === "string" && names.has(v);
+const legacySection = (v: unknown): v is ReceiptSection => typeof v === "string" && names.has(v);
 const nonnegative = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v) && v >= 0;
 const paise = (n: number) => Math.round((n + Number.EPSILON) * 100);
 function readDiscount(v: unknown): DraftDiscountInput | undefined {
@@ -50,7 +52,7 @@ export function readSectionSnapshot(
 ): SectionPricing | undefined {
   if (
     !record(value) ||
-    value.version !== 1 ||
+    (value.version !== 1 && value.version !== 2) ||
     value.taxMode !== "off" ||
     !Array.isArray(value.sections) ||
     !Array.isArray(value.lines) ||
@@ -58,6 +60,19 @@ export function readSectionSnapshot(
     !bill.lines.length
   )
     return;
+  let catalog: SectionTaxCatalog | undefined;
+  if (value.version === 2) {
+    if (typeof value.catalogRevision !== "number" || !Number.isSafeInteger(value.catalogRevision) || value.catalogRevision < 0) return;
+    const categories: Array<{ id: string; name: string }> = [];
+    for (const row of value.sections) {
+      if (!record(row) || !validTaxCategoryId(row.section) || typeof row.label !== "string" ||
+          !row.label.trim() || row.label.length > 120 || row.taxRate !== 0 || row.taxAmount !== 0) return;
+      categories.push({ id: row.section, name: row.label });
+    }
+    catalog = { revision: value.catalogRevision, categories, assignments: {} };
+  }
+  const categoryIds = new Set(catalog?.categories.map(row => row.id));
+  const section = (v: unknown): v is string => catalog ? typeof v === "string" && categoryIds.has(v) : legacySection(v);
   const inputs: SectionPricing["sectionDiscounts"] = {};
   for (const [name, raw] of Object.entries(value.sectionDiscounts)) {
     const input = readDiscount(raw);
@@ -107,6 +122,19 @@ export function readSectionSnapshot(
       amounts.discountAmount > amounts.subtotal
     )
       return;
+    let weights: ComboCategoryWeight[] | undefined;
+    if (raw.allocations !== undefined) {
+      if (!catalog || line.type !== "combo_package" || !Array.isArray(raw.allocations) || !raw.allocations.length) return;
+      weights = [];
+      const ids = new Set<string>();
+      for (const allocation of raw.allocations) {
+        if (!record(allocation) || !section(allocation.section) || ids.has(allocation.section) ||
+            !nonnegative(allocation.weight) || !allocation.weight || !nonnegative(allocation.sessionWeight) || allocation.sessionWeight > allocation.weight || !nonnegative(allocation.subtotal)) return;
+        ids.add(allocation.section);
+        weights.push({ section: allocation.section, weight: allocation.weight, sessionWeight: allocation.sessionWeight });
+      }
+      if (weights[0].section !== raw.section) return;
+    }
     // Replay using the saved extended amounts. Sale variants and timed charges
     // have already been priced in these rows, independently of today's catalog.
     lines.push({
@@ -116,13 +144,14 @@ export function readSectionSnapshot(
       quantity: 1,
       unitPrice: amounts.subtotal,
       receiptSection: raw.section,
+      comboCategoryWeights: weights,
       ...(raw.billedMinutes !== undefined ? { billedMinutes: raw.billedMinutes } : {}),
       ...(raw.hourlyRate !== undefined ? { hourlyRate: raw.hourlyRate } : {})
     });
     if (amounts.discountAmount)
       discounts[line.id] = { type: "amount", value: amounts.discountAmount, reason: "Original line discount" };
   }
-  const replay = sectionCheckout(lines, discounts, whole, false, [], inputs, Object.create(null));
+  const replay = sectionCheckout(lines, discounts, whole, false, [], inputs, Object.create(null), catalog);
   const replayed = replay.sectionPricing;
   if (
     Object.keys(inputs).length !== Object.keys(replayed.sectionDiscounts).length ||
@@ -133,6 +162,11 @@ export function readSectionSnapshot(
     paise(replay.total) !== paise(bill.total - bill.roundOffAmount)
   )
     return;
+  for (const [i, line] of replayed.lines.entries()) {
+    if (!line.allocations) continue;
+    const raw = value.lines[i];
+    if (!line.allocations.every((row, j) => row.subtotal === raw.allocations[j].subtotal)) return;
+  }
   const reported = new Map<ReceiptSection, Record<string, unknown>>();
   for (const row of value.sections) {
     if (!record(row) || !section(row.section) || reported.has(row.section)) return;

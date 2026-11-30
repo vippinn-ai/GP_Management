@@ -5,6 +5,7 @@ import { watchVisibleRecurringReport } from "./hooks/watchVisibleRecurringReport
 import { useClock } from "./hooks/useClock";
 import { useAppSync, type RemoteRestoreState } from "./hooks/useAppSync";
 import { RepeatComboAction } from "./components/RepeatComboAction";
+import { DraftReceiptPreview } from "./components/DraftReceiptPreview";
 import { Modal } from "./components/Modal";
 import { LoadingOverlay } from "./components/LoadingOverlay";
 import { AppLoadingScreen } from "./components/AppLoadingScreen";
@@ -14,6 +15,9 @@ import { NumericInput } from "./components/NumericInput";
 import { CustomerAutocompleteFields, type CustomerAutocompleteSuggestionProps } from "./components/CustomerAutocompleteFields";
 import { SellableInventoryPicker } from "./components/SellableInventoryPicker";
 import { UsersPanel } from "./panels/UsersPanel";
+import { useTaxCatalog } from "./hooks/useTaxCatalog";
+import { TaxationPanel } from "./panels/TaxationPanel";
+import type { InventoryTaxAssignment } from "./taxCatalog";
 import { SettingsPanel } from "./panels/SettingsPanel";
 import { InventoryPanel } from "./panels/InventoryPanel";
 import { CustomersPanel } from "./panels/CustomersPanel";
@@ -139,8 +143,8 @@ import type {
   VoidPendingDraft,
   VoidPendingGroupDraft
 } from "./types";
-import { sectionCheckout } from "./sectionPricing";
-import { receiptSections, type ReceiptSection } from "./types";
+import { replacementTaxCatalog, sectionCheckout } from "./sectionPricing";
+
 import { DEFAULT_INVENTORY_CATEGORIES, DEFAULT_EXPENSE_CATEGORIES, tabsByRole, ALL_TABS, getCategoryIcon } from "./constants";
 import { getCategoryImage } from "./categoryImages";
 import {
@@ -1258,6 +1262,9 @@ export default function App() {
   }, []);
 
   const activeUser = appData.users.find((user) => user.id === activeUserId && user.active) ?? null;
+  const { taxConfig, taxCatalogReady, taxCatalogError, refreshTaxCatalog, saveTaxCatalog } =
+    useTaxCatalog(backendConfigured, activeUser?.id, displayedOrganizationRef.current);
+  const inventoryTaxRevision = useRef(0);
   const printer = useReceiptPrinter(activeUser?.id);
   const activityFeedEnabled = !backendConfigured || BACKEND_FEATURE_FLAGS.activityFeed;
   const visibleTabs = useMemo(() => {
@@ -2204,7 +2211,8 @@ export default function App() {
   async function commitAppDataChange(
     label: string,
     mutator: (draft: AppData) => void | false,
-    onSuccess?: (nextAppData: AppData) => void
+    onSuccess?: (nextAppData: AppData) => void,
+    taxAssignment?: InventoryTaxAssignment
   ) {
     if (backendConfigured && !guardRemoteWrite()) {
       return false;
@@ -2227,6 +2235,7 @@ export default function App() {
             mutationId: createId("admin-change"),
             actionLabel: label
           });
+          if (taxAssignment) patch.taxAssignment = taxAssignment;
           const hasAdminPatchChanges = adminDataChangePatchHasChanges(patch);
           const hasUnsupportedChanges = adminDataChangePatchHasUnsupportedChanges(appData, nextAppData);
           if (hasAdminPatchChanges && !hasUnsupportedChanges) {
@@ -2246,8 +2255,13 @@ export default function App() {
           }
         }
         if (backendConfigured && !handledByAdminDataRpc) {
+          if (taxAssignment) throw new Error("The shared tax catalog requires the normalized inventory writer.");
           await saveRemoteSnapshot(nextAppData, remoteVersion, false, label);
           skipRemotePersistRef.current = true;
+        }
+        if (taxAssignment) {
+          if (backendConfigured) void refreshTaxCatalog().catch(() => {});
+          else await saveTaxCatalog({ ...taxConfig, revision: taxAssignment.revision, assignments: { ...taxConfig.assignments, [taxAssignment.itemId]: taxAssignment.categoryId } });
         }
         const committed = normalizeAppDataCustomers(nextAppData);
         appDataRef.current = committed;
@@ -2653,6 +2667,7 @@ export default function App() {
             if (mutation.kind === "createInventoryItem" && itemCreationDraftIdRef.current === mutation.id) {
               itemCreationDraftIdRef.current = null;
               setItemCreationError("");
+              if (mutation.taxAssignment) void refreshTaxCatalog().catch(() => {});
               resetItemForm();
             }
             if (mutation.kind === "setComboAvailability") {
@@ -3423,6 +3438,7 @@ export default function App() {
       window.alert("Restore archived inventory items before editing them.");
       return;
     }
+    inventoryTaxRevision.current = taxConfig.revision;
     editItemOpeningRef.current = { ...item };
     setEditItemError("");
     setEditItemSaving(false);
@@ -6015,11 +6031,17 @@ export default function App() {
       })
     ]);
     // Audit query for zero-price bills: SELECT data->'bills' FROM app_data WHERE (data->'bills') @> '[{"total":0}]'::jsonb;
+    const currentTaxCatalog = await refreshTaxCatalog();
+    if (!taxCatalogReady || currentTaxCatalog.revision !== taxConfig.revision) {
+      setCheckoutSubmissionError("The tax categories have refreshed. Review the category discounts and issue the bill again.");
+      return;
+    }
     const preview = sectionCheckout(
       sourceLines,
       effectiveLineDiscounts,
       checkoutState.billDiscount,
-      checkoutState.roundOffEnabled, baseAppData.inventoryItems, checkoutState.sectionDiscounts, checkoutState.receiptSectionOverrides
+      checkoutState.roundOffEnabled, baseAppData.inventoryItems, checkoutState.sectionDiscounts, checkoutState.receiptSectionOverrides,
+      replacementBill ? replacementTaxCatalog(replacementBill, currentTaxCatalog) : currentTaxCatalog
     );
     if (preview.isZeroTotal) {
       window.alert("Bill total is Rs 0 - add items or remove any full discounts before issuing.");
@@ -6615,6 +6637,12 @@ export default function App() {
       saleVariants: sanitizeSaleVariants(itemForm, category) ?? []
     };
     const id = createId("inventory");
+    if (itemForm.taxCategoryId && !taxCatalogReady) {
+      setItemCreationError("Reload the venue tax settings before saving the selected tax category.");
+      return;
+    }
+    const taxAssignment = itemForm.taxCategoryId && taxCatalogReady
+      ? { itemId: id, categoryId: itemForm.taxCategoryId, revision: taxConfig.revision } : undefined;
     itemCreationInFlightRef.current = true;
     setItemCreationSaving(true);
     setItemCreationError("");
@@ -6642,6 +6670,7 @@ export default function App() {
           { item, audit_log_id: createId("audit") }, { retryPolicy: "manual", optimistic: false, acknowledgementRequired: true });
         if (!mutation || !organizationId) return;
         mutation.organizationId = organizationId;
+        mutation.taxAssignment = taxAssignment;
         itemCreationDraftIdRef.current = mutation.id;
         const outcome = await commitCriticalOperationalChange(mutation, "create-inventory-item");
         if (outcome.status !== "synced" && itemCreationDraftIdRef.current === mutation.id) {
@@ -6655,7 +6684,7 @@ export default function App() {
         draft.inventoryItems.unshift({ ...item, id, active: true, saleVariants: item.saleVariants?.length ? item.saleVariants : undefined });
         addAuditLog(draft, activeUser.id, "inventory_created", "inventory_item", id, `Created ${name}.`);
         if (!draft.inventoryCategories.includes(category)) draft.inventoryCategories.push(category);
-      }, () => resetItemForm());
+      }, () => resetItemForm(), taxAssignment);
     } finally {
       itemCreationInFlightRef.current = false;
       setItemCreationSaving(false);
@@ -6667,6 +6696,12 @@ export default function App() {
     if (!activeUser || !canEditInventory || !editItemForm) {
       return;
     }
+    if (editItemForm.taxCategoryId && !taxCatalogReady) {
+      setEditItemError("Reload the venue tax settings before saving the selected tax category.");
+      return;
+    }
+    const taxAssignment = editItemForm.taxCategoryId && taxCatalogReady
+      ? { itemId: editItemForm.id, categoryId: editItemForm.taxCategoryId, revision: inventoryTaxRevision.current } : undefined;
     const resolvedCategory = (useCustomEditItemCategory ? customEditItemCategory : editItemForm.category).trim();
     if (!resolvedCategory) {
       setEditItemError("Category is required.");
@@ -6707,12 +6742,15 @@ export default function App() {
             stock: { expected: opening.stockQty, quantity: editItemForm.stockQty }
           })
         }, { retryPolicy: "manual", optimistic: false, acknowledgementRequired: true });
+      if (!mutation) return;
+      mutation.taxAssignment = taxAssignment;
       setEditItemError("");
       setEditItemSaving(true);
       try {
         const outcome = await commitCriticalOperationalChange(mutation, `edit-inventory:${opening.id}`);
         if (editItemOpeningRef.current !== opening) return;
         if (outcome.status === "synced") {
+          if (taxAssignment) void refreshTaxCatalog().catch(() => {});
           closeEditInventoryModal();
         } else {
           setEditItemError(outcome.status === "conflict"
@@ -6741,7 +6779,7 @@ export default function App() {
         draft.inventoryCategories.push(resolvedCategory);
       }
       addAuditLog(draft, activeUser.id, "inventory_updated", "inventory_item", existing.id, `Updated ${existing.name}.`);
-    }, () => closeEditInventoryModal());
+    }, () => closeEditInventoryModal(), taxAssignment);
   }
 
   function changeInventoryAction(next: typeof inventoryAction) {
@@ -8000,7 +8038,8 @@ export default function App() {
         checkoutLines,
         checkoutLineDiscounts,
         checkoutState.billDiscount,
-        checkoutState.roundOffEnabled, appData.inventoryItems, checkoutState.sectionDiscounts, checkoutState.receiptSectionOverrides
+        checkoutState.roundOffEnabled, appData.inventoryItems, checkoutState.sectionDiscounts, checkoutState.receiptSectionOverrides,
+        checkoutReplacementBill ? replacementTaxCatalog(checkoutReplacementBill, taxConfig) : taxConfig
       )
     : null;
   const checkoutPendingSettlementBills = checkoutState?.pendingSettlement
@@ -8540,6 +8579,7 @@ export default function App() {
 
         {activeTab === "inventory" && canAccessTab("inventory") && (
           <InventoryPanel
+            taxConfig={taxCatalogReady ? taxConfig : undefined}
             inventoryItems={appData.inventoryItems}
             stockMovements={appData.stockMovements}
             itemForm={itemForm}
@@ -8797,6 +8837,10 @@ export default function App() {
           />
         )}
 
+        {activeTab === "taxation" && activeUser?.role === "admin" && (
+          <TaxationPanel key={JSON.stringify([activeUser.id, displayedOrganizationRef.current])} config={taxConfig} ready={taxCatalogReady} loadError={taxCatalogError}
+            inventory={appData.inventoryItems} onSave={saveTaxCatalog} onReload={refreshTaxCatalog} />
+        )}
         {activeTab === "settings" && canAccessTab("settings") && (
           <SettingsPanel
             stations={appData.stations}
@@ -9928,19 +9972,10 @@ export default function App() {
                     <tr key={line.id}>
                       <td>{line.description}
                         {line.type === "inventory_item" && !line.comboApplicationId && (
-                          <select
-                            aria-label={`Receipt section for ${line.description}`}
-                            value={checkoutPreview.sectionPricing.lines.find(saved => saved.lineId === line.id)?.section ?? "Other"}
-                            onChange={event => {
-                              const section = event.target.value as ReceiptSection;
-                              setCheckoutState(previous => previous && ({
-                                ...previous,
-                                receiptSectionOverrides: {...previous.receiptSectionOverrides, [line.id]: section}
-                              }));
-                            }}
-                          >
-                            {receiptSections.map(section => <option key={section}>{section}</option>)}
-                          </select>
+                          <small className="muted" style={{display: "block"}}>
+                            {checkoutPreview.sectionPricing.sections.find(group => group.section === checkoutPreview.sectionPricing.lines.find(saved => saved.lineId === line.id)?.section)?.label ??
+                              checkoutPreview.sectionPricing.lines.find(saved => saved.lineId === line.id)?.section}
+                          </small>
                         )}
                       </td>
                       <td>
@@ -10068,7 +10103,12 @@ export default function App() {
               </tbody>
             </table>
           </div>
-          {checkoutPreview.sectionPricing.sections.map(({section, subtotal, total}) => {
+          {checkoutPreview.sectionPricing.version === 2 && checkoutLines.some(line => line.type === "combo_package" &&
+            !checkoutPreview.sectionPricing.lines.find(saved => saved.lineId === line.id)?.allocations?.length) &&
+            <p role="status">A combo has no reliable standalone price breakdown. Its charge is under Other for admin review.</p>}
+          {!isHopMode && <DraftReceiptPreview business={appData.businessProfile} priced={checkoutPreview}
+            customerName={checkoutState.customerName} roundOffEnabled={checkoutState.roundOffEnabled} />}
+          {checkoutPreview.sectionPricing.sections.map(({section, label, subtotal, total}) => {
             const discount = checkoutState.sectionDiscounts?.[section] ?? {type: "amount" as const, value: 0, reason: ""};
             const changeDiscount = (patch: Partial<typeof discount>) => setCheckoutState(previous => previous && ({
               ...previous,
@@ -10076,19 +10116,19 @@ export default function App() {
             }));
             return (
               <fieldset key={section}>
-                <legend>{section} · {currency(subtotal)} subtotal · {currency(total)} net</legend>
+                <legend>{label ?? section} · {currency(subtotal)} subtotal · {currency(total)} net</legend>
                 <div className="form-grid three-columns">
-                  <label>{section} Discount Type
+                  <label>{label ?? section} Discount Type
                     <select value={discount.type} onChange={event => changeDiscount({type: event.target.value as DiscountType})}>
                       <option value="amount">Amount</option>
                       <option value="percentage">%</option>
                     </select>
                   </label>
-                  <label>{section} Discount Value
+                  <label>{label ?? section} Discount Value
                     <NumericInput mode="decimal" min={0} value={discount.value}
                       onValueChange={value => changeDiscount({value})} />
                   </label>
-                  <label>{section} Discount Reason
+                  <label>{label ?? section} Discount Reason
                     <input value={discount.reason} onChange={event => changeDiscount({reason: event.target.value})} />
                   </label>
                 </div>

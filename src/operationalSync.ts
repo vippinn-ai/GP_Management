@@ -1,3 +1,4 @@
+import type { InventoryTaxAssignment } from "./taxCatalog";
 import type {
   AppData,
   AuditLog,
@@ -377,6 +378,7 @@ export type OperationalMutationPayload =
   | SaveLiveCustomerTabDetailsPayload;
 
 export interface OperationalMutation {
+  taxAssignment?: InventoryTaxAssignment;
   organizationId?: string;
   // Pinned when the command is created so retries retain the same server contract.
   hopRevision?: string;
