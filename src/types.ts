@@ -308,6 +308,7 @@ export type SectionDiscounts = Partial<Record<ReceiptSection, DraftDiscountInput
 export interface SectionPricing {
   version: 1 | 2;
   catalogRevision?: number;
+  taxLayout?: "components";
   taxMode: "off";
   sections: Array<{
     section: ReceiptSection; label?: string; taxRate?: 0; taxAmount?: 0; subtotal: number; lineDiscount: number; sectionDiscount: number;

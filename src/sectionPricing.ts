@@ -200,7 +200,7 @@ export function sectionCheckout(
   }));
   const sectionPricing: SectionPricing = {
     version: taxCatalog ? 2 : 1,
-    ...(taxCatalog ? { catalogRevision: taxCatalog.revision ?? 0 } : {}),
+    ...(taxCatalog ? { catalogRevision: taxCatalog.revision ?? 0, taxLayout: "components" as const } : {}),
     taxMode: "off",
     sections,
     lines: snapshots,

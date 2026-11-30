@@ -153,6 +153,9 @@ export function readSectionSnapshot(
   }
   const replay = sectionCheckout(lines, discounts, whole, false, [], inputs, Object.create(null), catalog);
   const replayed = replay.sectionPricing;
+  // A fresh calculation uses the current layout. An issued bill keeps the
+  // layout that its writer saved, including the older single-row default.
+  if (value.taxLayout !== "components") delete replayed.taxLayout;
   if (
     Object.keys(inputs).length !== Object.keys(replayed.sectionDiscounts).length ||
     value.sections.length !== replayed.sections.length ||

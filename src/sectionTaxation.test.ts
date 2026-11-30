@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { sectionCheckout, replacementTaxCatalog } from "./sectionPricing";
+import { receiptHtml } from "./exporters";
 import { readSectionSnapshot } from "./sectionSnapshot";
 import { allocatePaymentRevenueToBill, cloneBillLinesForReplacement, getSessionCheckoutLines } from "./utils";
 import type { Bill, DraftBillLine, SectionTaxCatalog, Session } from "./types";
@@ -81,4 +82,20 @@ it("puts the whole package into Other for review when a mixed package lacks a fr
   expect(result.sectionPricing.lines[0]).toMatchObject({section: "other"});
   expect(result.sectionPricing.lines[0].allocations).toBeUndefined();
   expect(result.total).toBe(150);
+});
+
+it("reopens previously issued zero-tax bills with the tax layout saved at issue", () => {
+  const result = sectionCheckout(comboLines, {}, undefined, false, inventory, {}, {}, catalog);
+  const bill = {...makeBill(result), billNumber:"BILL-TEST", issuedAt:"2026-11-30T09:00:00Z",
+    status:"pending" as const, paymentMode:"deferred" as const, lineDiscounts:[], amountPaid:0, amountDue:result.total};
+  const business = {name:"Lounge",logoText:"",address:"",primaryPhone:"",receiptFooter:""};
+  const current = receiptHtml(business,bill);
+  expect(current).toContain('<td>SGST</td><td>--</td><td>--</td>');
+  const historical = structuredClone(result.sectionPricing);
+  delete historical.taxLayout;
+  const restored = readSectionSnapshot(historical,bill);
+  expect(restored).toEqual(historical);
+  const archived = receiptHtml(business,{...bill,sectionPricing:restored});
+  expect(archived).toContain('<span>Tax</span><span>--</span>');
+  expect(archived).not.toContain('<table class="receipt-tax">');
 });

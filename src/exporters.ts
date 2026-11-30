@@ -133,6 +133,11 @@ function sectionItems(bill: Bill): string | undefined {
     if (!items.length) return "";
     const summary = (label: string, value: number) =>
       `<div class="amount section-summary"><span>${escapeHtml(group.label ?? group.section)} ${label}</span><span>${amounts.format(value)}</span></div>`;
+    let taxRows = "";
+    if (pricing.version === 2) {
+      taxRows = pricing.taxLayout === "components" ? receiptTaxTable(group.section)
+        : '<div class="amount section-summary"><span>Tax</span><span>--</span></div>';
+    }
     return `<section class="receipt-section"><h2>${label}</h2>
       <table><colgroup><col><col class="qty"><col class="rate"><col class="amt"></colgroup>
       <thead><tr><th>Item</th><th>Qty</th><th>Rate</th><th>Amount</th></tr></thead><tbody>
@@ -153,7 +158,7 @@ function sectionItems(bill: Bill): string | undefined {
         }
         return `<tr><td>${escapeHtml(item)}</td><td>${escapeHtml(qty)}</td><td>${rate}</td><td>${amounts.format(share ?? line.subtotal)}</td></tr>`;
       }).join("")}</tbody></table>
-      ${summary("Subtotal", group.subtotal)}${summary("Discount", group.discount ? -group.discount : 0)}${pricing.version === 2 ? receiptTaxTable(group.section) : ""}${summary("Total", group.total)}
+      ${summary("Subtotal", group.subtotal)}${summary("Discount", group.discount ? -group.discount : 0)}${taxRows}${summary("Total", group.total)}
     </section>`;
   }).join("");
 }
