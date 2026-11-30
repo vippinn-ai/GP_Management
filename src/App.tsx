@@ -220,6 +220,7 @@ import {
   getSettlementDue,
   validateCheckoutPayment
 } from "./billing";
+import { applyPendingSettlementAmount, updatePendingDueSelection, type PendingDueSelectionAction } from "./pendingDueSelection";
 import {
   applyOperationalMutation,
   canRetryFromSyncPanel,
@@ -3777,21 +3778,12 @@ export default function App() {
     }
   }
 
-  function applyPendingSettlementAmount(draft: PendingSettlementDraft, amount: number): PendingSettlementDraft {
-    if (draft.paymentMode === "upi") {
-      return { ...draft, cashAmount: 0, upiAmount: amount };
-    }
-    if (draft.paymentMode === "split") {
-      return { ...draft, cashAmount: amount, upiAmount: 0 };
-    }
-    return { ...draft, cashAmount: amount, upiAmount: 0 };
-  }
-
-  function getPendingSettlementDueForIds(billIds: string[]): number {
-    const selected = new Set(billIds);
-    return getSettlementDue(
-      appData.bills.filter((bill) => selected.has(bill.id) && bill.status === "pending" && bill.amountDue > 0)
-    );
+  function changePendingDueSelection(action: PendingDueSelectionAction) {
+    setCheckoutState((previous) => {
+      if (!previous?.pendingSettlement) return previous;
+      const pendingSettlement = updatePendingDueSelection(previous.pendingSettlement, checkoutAvailablePendingSettlementBills, action);
+      return pendingSettlement === previous.pendingSettlement ? previous : { ...previous, pendingSettlement };
+    });
   }
 
   function createPendingSettlementDraftForCustomer(customerId?: string, name?: string, phone?: string) {
@@ -9660,9 +9652,13 @@ export default function App() {
               <div className="section-block-header">
                 <h3>Previous Dues</h3>
                 <p>
-                  {checkoutAvailablePendingSettlementBills.length} pending bill{checkoutAvailablePendingSettlementBills.length !== 1 ? "s" : ""} found for this customer.
+                  {checkoutPendingSettlementBills.length} of {checkoutAvailablePendingSettlementBills.length} selected.{" "}
                   Selected due: <strong className="pending-amount">{currency(checkoutPendingSettlementDue)}</strong>
                 </p>
+              </div>
+              <div className="button-row">
+                <button type="button" className="secondary-button" onClick={() => changePendingDueSelection("all")}>Select all</button>
+                <button type="button" className="secondary-button" onClick={() => changePendingDueSelection("none")}>Deselect all</button>
               </div>
               <div className="activity-list compact-list">
                 {checkoutAvailablePendingSettlementBills.map((bill) => {
@@ -9672,22 +9668,7 @@ export default function App() {
                       <input
                         type="checkbox"
                         checked={isSelected}
-                        onChange={(event) =>
-                          setCheckoutState((previous) => {
-                            if (!previous?.pendingSettlement) return previous;
-                            const nextBillIds = event.target.checked
-                              ? Array.from(new Set([...previous.pendingSettlement.billIds, bill.id]))
-                              : previous.pendingSettlement.billIds.filter((billId) => billId !== bill.id);
-                            const nextDue = getPendingSettlementDueForIds(nextBillIds);
-                            return {
-                              ...previous,
-                              pendingSettlement: {
-                                ...applyPendingSettlementAmount(previous.pendingSettlement, nextDue),
-                                billIds: nextBillIds
-                              }
-                            };
-                          })
-                        }
+                        onChange={(event) => changePendingDueSelection({ billId: bill.id, checked: event.currentTarget.checked })}
                       />
                       <span>
                         <strong>{bill.billNumber}</strong> - {currency(bill.amountDue)} due
@@ -9726,22 +9707,22 @@ export default function App() {
                   <>
                     <label>
                       <span>Previous Cash</span>
-                      <NumericInput mode="decimal" min={0} value={checkoutState.pendingSettlement.cashAmount} onValueChange={(value) => setCheckoutState((previous) => previous?.pendingSettlement ? { ...previous, pendingSettlement: { ...previous.pendingSettlement, cashAmount: value } } : previous)} />
+                      <NumericInput mode="decimal" min={0} disabled={checkoutPendingSettlementBills.length === 0} value={checkoutState.pendingSettlement.cashAmount} onValueChange={(value) => setCheckoutState((previous) => previous?.pendingSettlement ? { ...previous, pendingSettlement: { ...previous.pendingSettlement, cashAmount: value } } : previous)} />
                     </label>
                     <label>
                       <span>Previous UPI</span>
-                      <NumericInput mode="decimal" min={0} value={checkoutState.pendingSettlement.upiAmount} onValueChange={(value) => setCheckoutState((previous) => previous?.pendingSettlement ? { ...previous, pendingSettlement: { ...previous.pendingSettlement, upiAmount: value } } : previous)} />
+                      <NumericInput mode="decimal" min={0} disabled={checkoutPendingSettlementBills.length === 0} value={checkoutState.pendingSettlement.upiAmount} onValueChange={(value) => setCheckoutState((previous) => previous?.pendingSettlement ? { ...previous, pendingSettlement: { ...previous.pendingSettlement, upiAmount: value } } : previous)} />
                     </label>
                   </>
                 ) : checkoutState.pendingSettlement.paymentMode === "cash" ? (
                   <label>
                     <span>Previous Cash Amount</span>
-                    <NumericInput mode="decimal" min={0} value={checkoutState.pendingSettlement.cashAmount} onValueChange={(value) => setCheckoutState((previous) => previous?.pendingSettlement ? { ...previous, pendingSettlement: { ...previous.pendingSettlement, cashAmount: value } } : previous)} />
+                    <NumericInput mode="decimal" min={0} disabled={checkoutPendingSettlementBills.length === 0} value={checkoutState.pendingSettlement.cashAmount} onValueChange={(value) => setCheckoutState((previous) => previous?.pendingSettlement ? { ...previous, pendingSettlement: { ...previous.pendingSettlement, cashAmount: value } } : previous)} />
                   </label>
                 ) : (
                   <label>
                     <span>Previous UPI Amount</span>
-                    <NumericInput mode="decimal" min={0} value={checkoutState.pendingSettlement.upiAmount} onValueChange={(value) => setCheckoutState((previous) => previous?.pendingSettlement ? { ...previous, pendingSettlement: { ...previous.pendingSettlement, upiAmount: value } } : previous)} />
+                    <NumericInput mode="decimal" min={0} disabled={checkoutPendingSettlementBills.length === 0} value={checkoutState.pendingSettlement.upiAmount} onValueChange={(value) => setCheckoutState((previous) => previous?.pendingSettlement ? { ...previous, pendingSettlement: { ...previous.pendingSettlement, upiAmount: value } } : previous)} />
                   </label>
                 )}
                 <div className="field-span-full button-row">
