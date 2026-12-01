@@ -293,6 +293,11 @@ async function execute({ page, rows, bills, sessions, combos }) {
     assert.equal(issued.status(), 200);
     const ack = await issued.json();
     assert(ack.event_id && ack.bill_id);
+    await expect(checkout).toBeHidden({ timeout: 45000 });
+    await page.waitForFunction(id => Object.keys(localStorage)
+      .filter(key => key.startsWith("bp-receipt-outbox-v1:"))
+      .map(key => JSON.parse(localStorage.getItem(key)).document)
+      .filter(copy => copy.billId === id).length === 2, ack.bill_id, { timeout: 45000 });
     await page.reload();
     await waitForSynced(page);
     const ownedBills = await bills();
