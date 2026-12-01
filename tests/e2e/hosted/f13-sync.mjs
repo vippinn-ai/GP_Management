@@ -24,7 +24,8 @@ import {
   waitForSynced
 } from "../staging/support/app.ts";
 const preflight = process.argv[2] === "--preflight";
-const postflight = process.argv[2] === "--postflight";
+const inspectRegister = process.argv[2] === "--inspect-register";
+const postflight = process.argv[2] === "--postflight" || inspectRegister;
 const finishSettlement = process.argv[2] === "--finish-settlement";
 assert(preflight || postflight || finishSettlement || process.argv[2] === "--execute");
 const run = process.env.F13_RUN_ID || "f13-" + crypto.randomUUID();
@@ -33,6 +34,8 @@ const screens = Number(process.env.F13_TEST_SCREENS || 2);
 assert.ok([2, 5, 6].includes(screens));
 const scenario = process.env.F13_SCENARIO || "issue";
 assert.ok(["issue", "reject", "lost-ack", "settle", "rollback", "healthy"].includes(scenario));
+const healthyTransition = process.env.F13_TRANSITION_DELIVERY === "healthy";
+assert(!process.env.F13_TRANSITION_DELIVERY || (healthyTransition && ["reject", "settle"].includes(scenario)));
 const guest = "QA " + run,
   org = "org-primary",
   station = "8 Ball Pool";
@@ -120,7 +123,9 @@ const fd = fs.openSync(
     preflight
       ? "preflight.jsonl"
       : postflight
-        ? "postflight.jsonl"
+        ? inspectRegister
+          ? "register-inspection.jsonl"
+          : "postflight.jsonl"
         : finishSettlement
           ? "first-settlement.jsonl"
           : "execute.jsonl"
@@ -138,7 +143,8 @@ let armed,
   failHydration = false,
   faultedReads = 0,
   commandCount = 0,
-  observedCanonicalAt;
+  observedCanonicalAt,
+  observedTransitionAt;
 const seen = new Set();
 async function open(isWriter) {
   const ctx = await browser.newContext({
@@ -158,6 +164,11 @@ async function open(isWriter) {
         if (raw.includes("phx_reply") && raw.includes("postgres_changes")) counts.joins++;
         if (raw.includes("financial_checkout_committed_v2") && [...seen].some((id) => raw.includes(id)))
           counts.eventAt = performance.now();
+        if (
+          (raw.includes("financial_adjustment_committed_v2") || raw.includes("reject_session_v2")) &&
+          [...seen].some((id) => raw.includes(id))
+        )
+          counts.transitionEventAt = performance.now();
         if (sockets.drop && raw.includes("postgres_changes") && !raw.includes("phx_reply")) {
           counts.drops++;
           sockets.suppressed++;
@@ -243,7 +254,12 @@ async function open(isWriter) {
       } else assert.fail("unapproved command");
       record("admitted isolated fixture command", { name, mutationId: p.mutation_id });
       commandCount++;
+      const dispatchedAt = performance.now();
       const res = await route.fetch({ maxRetries: 0, maxRedirects: 0 });
+      if (["commit_session_rejection", "commit_financial_adjustment_v2"].includes(name) && res.ok()) {
+        observedTransitionAt = performance.now();
+        record("upstream canonical transition", { name, requestMs: Math.round(observedTransitionAt - dispatchedAt) });
+      }
       if (name === "commit_checkout_bill_v2" && res.ok()) {
         observedCanonicalAt = performance.now();
         committed = await res.json();
@@ -287,6 +303,58 @@ async function open(isWriter) {
   await waitForSynced(page);
   return { page, requests, counts };
 }
+async function monitorTransition(peers, kind, identifier) {
+  await Promise.all(
+    peers.map(async (peer, index) => {
+      peer.counts.transitionRenderedAt = undefined;
+      await peer.page.exposeFunction("f13TransitionRendered", () => {
+        peer.counts.transitionRenderedAt = performance.now();
+        record("peer rendered transition", {
+          kind,
+          screen: index + 2,
+          eventToDomMs:
+            peer.counts.transitionEventAt === undefined
+              ? null
+              : Math.round(peer.counts.transitionRenderedAt - peer.counts.transitionEventAt),
+          elapsedSinceCanonicalResponseMs:
+            observedTransitionAt === undefined
+              ? null
+              : Math.round(peer.counts.transitionRenderedAt - observedTransitionAt)
+        });
+      });
+      await peer.page.evaluate(
+        ({ kind, identifier }) => {
+          const matches =
+            kind === "settle"
+              ? () =>
+                  [...document.querySelectorAll(".bill-register-list-scroll tbody tr")].some(
+                    (row) =>
+                      row.getBoundingClientRect().height > 0 &&
+                      row.cells[0]?.innerText.trim() === identifier &&
+                      row.cells[8]?.querySelector(".bill-status-badge.issued")?.textContent.trim() === "Issued" &&
+                      row.cells[7]?.innerText.trim() === "-" &&
+                      row.cells[6]?.innerText.trim() === row.cells[5]?.innerText.trim()
+                  )
+              : () =>
+                  [...document.querySelectorAll("article.station-card.is-available")].some(
+                    (card) =>
+                      card.getBoundingClientRect().height > 0 &&
+                      card.querySelector(".station-card-header h3")?.textContent.trim() === identifier &&
+                      card.querySelector(".station-card-header p")?.textContent.trim() === "Available"
+                  );
+          const observer = new MutationObserver(() => {
+            if (matches()) {
+              observer.disconnect();
+              void window.f13TransitionRendered();
+            }
+          });
+          observer.observe(document.body, { childList: true, subtree: true, characterData: true });
+        },
+        { kind, identifier }
+      );
+    })
+  );
+}
 async function settleFixture(page, peers) {
   const rowFor = (page) =>
     page.locator(".bill-register-list-scroll tbody tr").filter({ hasText: committed.bill_number });
@@ -298,8 +366,10 @@ async function settleFixture(page, peers) {
   await rowFor(page).getByRole("button", { name: "Settle", exact: true }).click();
   const modal = page.getByRole("dialog", { name: "Settle Bill - " + committed.bill_number, exact: true });
   await modal.getByRole("button", { name: /^Pay Full Amount/ }).click();
-  sockets.drop = true;
+  await monitorTransition(peers, "settle", committed.bill_number);
+  sockets.drop = !healthyTransition;
   armed = "commit_financial_adjustment_v2";
+  const submittedAt = performance.now();
   const [response] = await Promise.all([
     page.waitForResponse(
       (r) => r.url().endsWith("/rpc/commit_financial_adjustment_v2") && r.request().method() === "POST"
@@ -313,11 +383,15 @@ async function settleFixture(page, peers) {
     peers.map(async (peer) => {
       await expect(rowFor(peer.page)).toContainText("Issued", { timeout: 10000 });
       const elapsed = Math.round(performance.now() - ackAt);
-      await expect.poll(() => peer.counts.drops, { timeout: 10000 }).toBeGreaterThan(0);
+      if (sockets.drop) await expect.poll(() => peer.counts.drops, { timeout: 10000 }).toBeGreaterThan(0);
+      await expect.poll(() => peer.counts.transitionRenderedAt, { timeout: 10000 }).toBeDefined();
       return elapsed;
     })
   );
-  record("quiet final settlement", { peerVisibleAfterAckMs: settleMs });
+  record(healthyTransition ? "healthy settlement" : "quiet final settlement", {
+    ackMs: Math.round(ackAt - submittedAt),
+    peerVisibleAfterAckMs: settleMs
+  });
 }
 try {
   const w = await open(true),
@@ -379,7 +453,7 @@ try {
     record("first settlement postflight confirmed", { billId: committed.bill_id, payments: 1, candidateHash });
   } else if (postflight) {
     const sessions = await owned("sessions", "id,closed_bill_id,status"),
-      bills = await owned("bills", "id,total,amount_due,amount_paid,status");
+      bills = await owned("bills", "id,bill_number,total,amount_due,amount_paid,status");
     assert.equal(sessions.length, 1);
     assert.equal(sessions[0].status, "closed");
     assert.equal(bills.length, 1);
@@ -390,6 +464,27 @@ try {
     assert.equal(pay.length, 1);
     assert.equal(Number(pay[0].amount), Number(bill.total));
     record("postflight confirmed", { billId: bill.id, sessionId: sessions[0].id, payments: 1 });
+    if (inspectRegister) {
+      const peer = await open(false);
+      await peer.page.getByRole("button", { name: "Bill Register", exact: true }).click();
+      await peer.page.getByPlaceholder("Search bill #, customer name or phone...").fill(guest);
+      const row = peer.page.locator(".bill-register-list-scroll tbody tr").filter({ hasText: bill.bill_number });
+      await expect(row).toBeVisible();
+      const cells = await row.locator("td").allInnerTexts();
+      record("fresh profile scoped financial fields", {
+        billNumber: bill.bill_number,
+        displayBillNumber: cells[0],
+        total: cells[5],
+        paid: cells[6],
+        due: cells[7],
+        status: cells[8],
+        count: cells.length,
+        dbTotal: bill.total,
+        dbPaid: bill.amount_paid,
+        dbDue: bill.amount_due,
+        dbStatus: bill.status
+      });
+    }
   } else {
     const [stations, sessions, bills] = await Promise.all([
       rows("stations", { name: "eq." + station, select: "id,active,mode" }),
@@ -409,6 +504,7 @@ try {
       screens,
       scenario,
       candidateHash,
+      healthyTransition,
       origin: localCandidate ? "loopback candidate" : "hosted worker"
     });
     if (preflight && process.env.F13_READ_BASELINE === "yes") {
@@ -460,7 +556,10 @@ try {
       record("served candidate matches distribution");
       const peers = await Promise.all(Array.from({ length: screens - 1 }, () => open(false)));
       for (const peer of peers) {
-        if (scenario === "reject") continue;
+        if (scenario === "reject") {
+          await expect.poll(() => peer.counts.joins).toBeGreaterThan(0);
+          continue;
+        }
         await peer.page.getByRole("button", { name: "Bill Register", exact: true }).click();
         await peer.page.getByPlaceholder("Search bill #, customer name or phone...").fill(guest);
         await expect.poll(() => peer.counts.joins).toBeGreaterThan(0);
@@ -475,12 +574,17 @@ try {
         await Promise.all(
           peers.map((p) => expect(stationCard(p.page, station)).toContainText(guest, { timeout: 10000 }))
         );
-        sockets.drop = true;
+        await monitorTransition(peers, "reject", station);
+        sockets.drop = !healthyTransition;
         armed = "commit_session_rejection";
         const t = performance.now();
         const ack = page.waitForResponse(
           (r) => r.url().endsWith("/rpc/commit_session_rejection") && r.request().method() === "POST"
         );
+        let rejectDialogAt;
+        page.once("dialog", () => {
+          rejectDialogAt = performance.now();
+        });
         const acted = rejectSessionIfOpen(page, station, guest, run);
         const response = await ack;
         assert.equal(response.status(), 200);
@@ -488,12 +592,15 @@ try {
         const times = await Promise.all(
           peers.map(async (p) => {
             await expect(stationCard(p.page, station)).toContainText("Available", { timeout: 10000 });
-            assert.ok(p.counts.drops > 0);
+            if (sockets.drop) assert.ok(p.counts.drops > 0);
+            await expect.poll(() => p.counts.transitionRenderedAt, { timeout: 10000 }).toBeDefined();
             return Math.round(performance.now() - acknowledged);
           })
         );
         assert.ok(await acted);
-        const [closed] = await owned("sessions", "id,status,close_disposition,closed_bill_id");
+        const sourceSessions = await owned("sessions", "id,status,close_disposition,closed_bill_id");
+        assert.equal(sourceSessions.length, 1);
+        const [closed] = sourceSessions;
         assert.equal(closed.id, sessionId);
         assert.equal(closed.status, "closed");
         assert.equal(closed.close_disposition, "rejected");
@@ -504,6 +611,7 @@ try {
           sessionId,
           commandCount,
           ackMs: Math.round(acknowledged - t),
+          dialogToAckMs: Math.round(acknowledged - rejectDialogAt),
           peerVisibleAfterAckMs: times,
           suppressed: sockets.suppressed
         });
@@ -649,13 +757,16 @@ try {
           await settleFixture(page, peers);
         }
         assert.equal(commandCount, scenario === "settle" ? 3 : 2);
-        const [closed] = await owned("sessions", "id,status,closed_bill_id");
+        const sourceSessions = await owned("sessions", "id,status,closed_bill_id");
+        assert.equal(sourceSessions.length, 1);
+        const [closed] = sourceSessions;
         const bs = await owned("bills", "id,total,amount_paid,amount_due");
         assert.equal(bs.length, 1);
         assert.equal(closed.status, "closed");
         assert.equal(closed.closed_bill_id, bs[0].id);
         assert.equal(bs[0].id, committed.bill_id);
         assert.equal(Number(bs[0].amount_due), 0);
+        assert.equal(Number(bs[0].amount_paid), Number(bs[0].total));
         const pays = await rows("payments", { bill_id: "eq." + committed.bill_id, select: "id,amount" });
         assert.equal(pays.length, 1);
         assert.equal(Number(pays[0].amount), Number(bs[0].total));
