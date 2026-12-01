@@ -25,7 +25,8 @@ import {
 } from "../staging/support/app.ts";
 const preflight = process.argv[2] === "--preflight";
 const inspectRegister = process.argv[2] === "--inspect-register";
-const postflight = process.argv[2] === "--postflight" || inspectRegister;
+const inspectLinked = process.argv[2] === "--inspect-linked";
+const postflight = process.argv[2] === "--postflight" || inspectRegister || inspectLinked;
 const finishSettlement = process.argv[2] === "--finish-settlement";
 assert(preflight || postflight || finishSettlement || process.argv[2] === "--execute");
 const run = process.env.F13_RUN_ID || "f13-" + crypto.randomUUID();
@@ -153,7 +154,7 @@ let armed,
   observedCanonicalAt,
   observedTransitionAt;
 const seen = new Set();
-async function open(isWriter) {
+async function open(isWriter, screen) {
   const ctx = await browser.newContext({
     baseURL: web,
     serviceWorkers: "block",
@@ -161,6 +162,7 @@ async function open(isWriter) {
     timezoneId: "Asia/Calcutta"
   });
   const registerRequests = new Map();
+  const rpcSamples = [];
   const counts = { registerRequests, billReads: 0, joins: 0, drops: 0, eventAt: undefined, renderedAt: undefined };
   if (!isWriter)
     await ctx.routeWebSocket(/\/realtime\/v1\/websocket/, (socket) => {
@@ -168,6 +170,25 @@ async function open(isWriter) {
       const remote = socket.connectToServer();
       remote.onMessage((message) => {
         const raw = typeof message === "string" ? message : message.toString();
+        if (raw.includes("postgres_changes") && [...seen].some((id) => raw.includes(id))) {
+          try {
+            const frame = JSON.parse(raw);
+            const payload = Array.isArray(frame) ? frame[4] : frame.payload;
+            const change = payload?.data;
+            const mutationId = change?.record?.metadata?.mutation_id;
+            if (seen.has(mutationId))
+              record("own WAL event received", {
+                screen,
+                mutationId,
+                eventType: change.record.event_type,
+                commitTimestamp: change.commit_timestamp ?? null,
+                socketReceivedUtc: new Date().toISOString(),
+                suppressed: sockets.drop
+              });
+          } catch {
+            /* Binary/control frames carry no parseable operational row. */
+          }
+        }
         if (raw.includes("phx_reply") && raw.includes("postgres_changes")) counts.joins++;
         if (raw.includes("financial_checkout_committed_v2") && [...seen].some((id) => raw.includes(id)))
           counts.eventAt = performance.now();
@@ -206,7 +227,11 @@ async function open(isWriter) {
       return route.continue();
     const name = u.pathname.split("/").pop();
     if (method === "POST" && u.pathname.startsWith("/rest/v1/rpc/") && /^(read_|get_|current_user_)/.test(name)) {
-      if (name === "read_peer_view" && req.postDataJSON()?.p_view === "register") counts.billReads++;
+      if (
+        name === "read_peer_register_list" ||
+        (name === "read_peer_view" && req.postDataJSON()?.p_view === "register")
+      )
+        counts.billReads++;
       if (name === "get_financial_mutation_result" && isWriter && scenario === "rollback") {
         assert.equal(req.postDataJSON().payload.mutation_id, committed.mutation_id);
         if (!rollbackStarted)
@@ -262,7 +287,15 @@ async function open(isWriter) {
       record("admitted isolated fixture command", { name, mutationId: p.mutation_id });
       commandCount++;
       const dispatchedAt = performance.now();
+      const dispatchedUtc = new Date().toISOString();
       const res = await route.fetch({ maxRetries: 0, maxRedirects: 0 });
+      record("upstream command window", {
+        name,
+        mutationId: p.mutation_id,
+        dispatchedUtc,
+        receivedUtc: new Date().toISOString(),
+        status: res.status()
+      });
       if (["commit_session_rejection", "commit_financial_adjustment_v2"].includes(name) && res.ok()) {
         observedTransitionAt = performance.now();
         record("upstream canonical transition", { name, requestMs: Math.round(observedTransitionAt - dispatchedAt) });
@@ -306,11 +339,34 @@ async function open(isWriter) {
   });
   captureAuthenticatedRestRequests(page, requests);
   if (!isWriter) {
+    page.on("response", async (res) => {
+      const u = new URL(res.url());
+      const endpoint = u.pathname.split("/").at(-1);
+      if (u.origin !== db || !["read_peer_register_list", "read_peer_bill_detail", "read_peer_view"].includes(endpoint))
+        return;
+      if (endpoint === "read_peer_view" && res.request().postDataJSON()?.p_view !== "register") return;
+      const receivedAt = performance.now();
+      try {
+        const bytes = await res.body();
+        const result = JSON.parse(bytes);
+        rpcSamples.push({
+          receivedAt,
+          endpoint,
+          status: res.status(),
+          changed: result.projection !== null,
+          bytes: bytes.length
+        });
+        if (rpcSamples.length > 60) rpcSamples.shift();
+      } catch {
+        /* Contexts can be disposed with a read outstanding. */
+      }
+    });
     page.on("request", (request) => {
       if (
         request.method() === "POST" &&
-        new URL(request.url()).pathname.endsWith("/rpc/read_peer_view") &&
-        request.postDataJSON()?.p_view === "register"
+        (new URL(request.url()).pathname.endsWith("/rpc/read_peer_register_list") ||
+          (new URL(request.url()).pathname.endsWith("/rpc/read_peer_view") &&
+            request.postDataJSON()?.p_view === "register"))
       ) {
         registerRequests.set(request, { start: performance.now() });
         if (registerRequests.size > 15) registerRequests.delete(registerRequests.keys().next().value);
@@ -328,16 +384,73 @@ async function open(isWriter) {
   await page.getByRole("button", { name: "Sign In", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Live Dashboard", exact: true })).toBeVisible({ timeout: 45000 });
   await waitForSynced(page);
-  return { page, requests, counts, loadedFiles };
+  return { page, requests, counts, loadedFiles, rpcSamples };
+}
+async function attestDistribution(w) {
+  const { page } = w;
+  assert(process.env.F13_DIST, "F13_DIST must contain the exact approved candidate");
+  const dist = path.resolve(process.env.F13_DIST);
+  const manifest = process.env.F13_MANIFEST ? pinnedManifest(dist) : undefined;
+  if (manifest) candidateHash = manifest.sha;
+  const files = ["index.html", "favicon.png", ...fs.readdirSync(path.join(dist, "assets")).map((f) => "assets/" + f)];
+  let checks = files;
+  const useReleaseReceipt = process.env.F13_USE_RELEASE_RECEIPT === "yes";
+  if (useReleaseReceipt) {
+    assert(!localCandidate && manifest);
+    const dir = path.dirname(process.env.F13_MANIFEST);
+    const json = (name) => JSON.parse(fs.readFileSync(path.join(dir, name), "utf8"));
+    const served = json("served.json");
+    assert.equal(served.entry, manifest.entry);
+    assert.equal(served.sha, manifest.sha);
+    const deployed = json("deployment.json");
+    assert(deployed.result.includes(new URL(web).hostname));
+    const assets = json("curl-served-assets.json");
+    assert.equal(assets.length, files.length);
+    for (const file of files) {
+      const hash = crypto
+        .createHash("sha256")
+        .update(fs.readFileSync(path.join(dist, file)))
+        .digest("hex");
+      assert(
+        assets.some((r) => r.file === file && r.sha256 === hash),
+        file
+      );
+    }
+    checks = ["index.html", manifest.entry.slice(1)];
+  }
+  for (const file of checks) {
+    const pathname = file === "index.html" ? "/" : "/" + file;
+    const result = useReleaseReceipt
+      ? w.loadedFiles.get(pathname)
+      : await page.request.get(web + pathname, { maxRedirects: 0, timeout: 180000 });
+    assert(result, "Browser must actually load " + pathname);
+    assert.equal(result.status(), 200);
+    const bytes = await result.body();
+    assert.ok(fs.readFileSync(path.join(dist, file)).equals(bytes), file);
+    record("served file matched", {
+      file,
+      bytes: bytes.length,
+      region: result.headers()["cf-ray"]?.split("-").at(-1),
+      sha256: crypto.createHash("sha256").update(bytes).digest("hex")
+    });
+  }
+  if (manifest)
+    assert(
+      await page
+        .locator("script[src]")
+        .evaluateAll((scripts, entry) => scripts.some((el) => new URL(el.src).pathname === entry), manifest.entry)
+    );
+  record("served candidate matches distribution", { candidateHash, useReleaseReceipt, liveFiles: checks.length });
 }
 async function monitorTransition(peers, kind, identifier) {
   await Promise.all(
     peers.map(async (peer, index) => {
       peer.counts.transitionRenderedAt = undefined;
-      await peer.page.exposeFunction("f13TransitionRendered", () => {
+      await peer.page.exposeFunction("f13TransitionRendered", (browserDomUtc) => {
         peer.counts.transitionRenderedAt = performance.now();
         record("peer rendered transition", {
           kind,
+          browserDomUtc,
           screen: index + 2,
           eventToDomMs:
             peer.counts.transitionEventAt === undefined
@@ -372,7 +485,7 @@ async function monitorTransition(peers, kind, identifier) {
           const observer = new MutationObserver(() => {
             if (matches()) {
               observer.disconnect();
-              void window.f13TransitionRendered();
+              void window.f13TransitionRendered(new Date().toISOString());
             }
           });
           observer.observe(document.body, { childList: true, subtree: true, characterData: true });
@@ -460,7 +573,7 @@ try {
       bill_id: bs[0].id,
       canonical_bill: { amountDue: Number(bs[0].amount_due) }
     };
-    const peers = await Promise.all(Array.from({ length: screens - 1 }, () => open(false)));
+    const peers = await Promise.all(Array.from({ length: screens - 1 }, (_, index) => open(false, index + 2)));
     await Promise.all(
       peers.map(async (peer) => {
         await peer.page.getByRole("button", { name: "Bill Register", exact: true }).click();
@@ -480,6 +593,72 @@ try {
     assert.equal(payments.length, 1);
     assert.equal(Number(payments[0].amount), Number(bs[0].total));
     record("first settlement postflight confirmed", { billId: committed.bill_id, payments: 1, candidateHash });
+  } else if (inspectLinked) {
+    await attestDistribution(w);
+    const fixture = process.env.F13_LINKED_FIXTURE;
+    assert.match(fixture, /^f01-[a-z0-9-]{6,50}$/);
+    const bills = await rows("bills", {
+      customer_name: "eq.QA " + fixture,
+      select: "id,bill_number,total,amount_paid,amount_due,status"
+    });
+    assert(bills.length >= 3 && bills.length < 20);
+    const payments = await rows("payments", {
+      bill_id: "in.(" + bills.map((b) => b.id).join(",") + ")",
+      select: "id,bill_id,related_checkout_bill_id,amount"
+    });
+    const linked = payments.filter((p) => p.related_checkout_bill_id);
+    const target = bills.find((b) => linked.filter((p) => p.related_checkout_bill_id === b.id).length >= 2);
+    assert(target, "Expected previously reconciled QA checkout paying multiple earlier bills");
+    const older = linked
+      .filter((p) => p.related_checkout_bill_id === target.id)
+      .map((p) => bills.find((b) => b.id === p.bill_id));
+    assert(older.every((b) => b && Number(b.amount_due) === 0 && b.status === "issued"));
+    assert.equal(Number(target.amount_paid), Number(target.total));
+    await page.getByRole("button", { name: "Bill Register", exact: true }).click();
+    const table = page
+      .locator(".bill-register-list-scroll table")
+      .filter({ has: page.getByRole("columnheader", { name: "Bill #", exact: true }) });
+    const visibleNumbers = () => table.locator("tbody tr td:first-child strong").allTextContents();
+    await expect.poll(async () => (await visibleNumbers()).length).toBe(50);
+    const first = await visibleNumbers();
+    const preview = (number) => page.getByTitle("Receipt preview for " + number, { exact: true });
+    await expect(preview(first[0])).toBeVisible();
+    await page.getByRole("button", { name: "Load More Bills", exact: true }).click();
+    await expect.poll(async () => (await visibleNumbers()).length).toBeGreaterThan(50);
+    const expanded = await visibleNumbers();
+    assert.deepEqual(expanded.slice(0, 50), first);
+    assert.equal(new Set(expanded).size, expanded.length);
+    const search = page.getByPlaceholder("Search bill #, customer name or phone...");
+    await search.fill(target.bill_number);
+    await expect.poll(visibleNumbers).toEqual([target.bill_number]);
+    const targetPreview = preview(target.bill_number);
+    await expect(targetPreview).toBeVisible();
+    for (const b of older) await expect(targetPreview).toHaveAttribute("srcdoc", new RegExp(b.bill_number));
+    const targetRow = table.locator("tbody tr").filter({ hasText: target.bill_number });
+    await targetRow.getByRole("button", { name: "Void", exact: true }).click();
+    const voidDialog = page.getByRole("dialog", { name: "Void or Refund - " + target.bill_number, exact: true });
+    await expect(voidDialog).toBeVisible();
+    await voidDialog.getByRole("button", { name: "Close", exact: true }).click();
+    await targetRow.getByRole("button", { name: "Replace", exact: true }).click();
+    const replaceDialog = page.getByRole("dialog", { name: "Replace Issued Bill", exact: true });
+    await expect(replaceDialog).toBeVisible();
+    await expect(replaceDialog).toContainText(target.bill_number);
+    await replaceDialog.getByRole("button", { name: "Close", exact: true }).click();
+    await search.fill(older[0].bill_number);
+    await expect.poll(visibleNumbers).toEqual([older[0].bill_number]);
+    await expect(preview(older[0].bill_number)).toBeVisible();
+    await expect(targetPreview).toHaveCount(0);
+    await page.getByRole("button", { name: "Live Dashboard", exact: true }).click();
+    await page.getByRole("button", { name: "Bill Register", exact: true }).click();
+    await search.fill(target.bill_number);
+    await expect.poll(visibleNumbers).toEqual([target.bill_number]);
+    for (const b of older) await expect(targetPreview).toHaveAttribute("srcdoc", new RegExp(b.bill_number));
+    assert.equal(commandCount, 0);
+    record("linked receipt and paging verified", {
+      pages: [first.length, expanded.length],
+      linkedBills: older.length,
+      financialCommands: commandCount
+    });
   } else if (postflight) {
     const sessions = await owned("sessions", "id,closed_bill_id,status"),
       bills = await owned("bills", "id,bill_number,total,amount_due,amount_paid,status");
@@ -576,70 +755,60 @@ try {
       }
     }
     if (!preflight) {
-      assert(process.env.F13_DIST, "F13_DIST must contain the exact approved candidate");
-      const dist = path.resolve(process.env.F13_DIST);
-      const manifest = process.env.F13_MANIFEST ? pinnedManifest(dist) : undefined;
-      if (manifest) candidateHash = manifest.sha;
-      const files = [
-        "index.html",
-        "favicon.png",
-        ...fs.readdirSync(path.join(dist, "assets")).map((f) => "assets/" + f)
-      ];
-      let checks = files;
-      const useReleaseReceipt = process.env.F13_USE_RELEASE_RECEIPT === "yes";
-      if (useReleaseReceipt) {
-        assert(!localCandidate && manifest);
-        const dir = path.dirname(process.env.F13_MANIFEST);
-        const json = (name) => JSON.parse(fs.readFileSync(path.join(dir, name), "utf8"));
-        const served = json("served.json");
-        assert.equal(served.entry, manifest.entry);
-        assert.equal(served.sha, manifest.sha);
-        const deployed = json("deployment.json");
-        assert(deployed.result.includes(new URL(web).hostname));
-        const assets = json("curl-served-assets.json");
-        assert.equal(assets.length, files.length);
-        for (const file of files) {
-          const hash = crypto
-            .createHash("sha256")
-            .update(fs.readFileSync(path.join(dist, file)))
-            .digest("hex");
-          assert(
-            assets.some((r) => r.file === file && r.sha256 === hash),
-            file
-          );
-        }
-        checks = ["index.html", manifest.entry.slice(1)];
-      }
-      for (const file of checks) {
-        const pathname = file === "index.html" ? "/" : "/" + file;
-        const result = useReleaseReceipt
-          ? w.loadedFiles.get(pathname)
-          : await page.request.get(web + pathname, { maxRedirects: 0, timeout: 180000 });
-        assert(result, "Browser must actually load " + pathname);
-        assert.equal(result.status(), 200);
-        const bytes = await result.body();
-        assert.ok(fs.readFileSync(path.join(dist, file)).equals(bytes), file);
-        record("served file matched", {
-          file,
-          bytes: bytes.length,
-          region: result.headers()["cf-ray"]?.split("-").at(-1),
-          sha256: crypto.createHash("sha256").update(bytes).digest("hex")
-        });
-      }
-      if (manifest)
-        assert(
-          await page
-            .locator("script[src]")
-            .evaluateAll((scripts, entry) => scripts.some((el) => new URL(el.src).pathname === entry), manifest.entry)
-        );
-      record("served candidate matches distribution", { candidateHash, useReleaseReceipt, liveFiles: checks.length });
-      const peers = await Promise.all(Array.from({ length: screens - 1 }, () => open(false)));
+      await attestDistribution(w);
+      const peers = await Promise.all(Array.from({ length: screens - 1 }, (_, index) => open(false, index + 2)));
       for (const peer of peers) {
         if (scenario === "reject") {
           await expect.poll(() => peer.counts.joins).toBeGreaterThan(0);
           continue;
         }
+        const registerOpenedAt = performance.now();
+        const openingRequests = [];
+        const onOpeningResponse = (res) => {
+          const u = new URL(res.url());
+          if (u.origin === db && u.pathname.startsWith("/rest/v1/") && res.ok()) {
+            openingRequests.push(
+              res
+                .body()
+                .then((body) => ({ resource: u.pathname.replace("/rest/v1/", ""), decodedBytes: body.length }))
+                .catch(() => ({ resource: u.pathname.replace("/rest/v1/", ""), decodedBytes: null }))
+            );
+          }
+        };
+        const sampleOpening = registerScope === "unfiltered" && peer === peers[0];
+        if (sampleOpening) peer.page.on("response", onOpeningResponse);
         await peer.page.getByRole("button", { name: "Bill Register", exact: true }).click();
+        if (sampleOpening) {
+          await expect(
+            peer.page
+              .locator(".bill-register-list-scroll tbody tr")
+              .filter({ has: peer.page.locator("td strong") })
+              .first()
+          ).toBeVisible();
+          const visibleMs = Math.round(performance.now() - registerOpenedAt);
+          await expect.poll(() => peer.counts.billReads, { timeout: 12000 }).toBeGreaterThan(0);
+          await expect
+            .poll(
+              () =>
+                peer.page.evaluate(() =>
+                  window.__GP_PEER_CHECKS__?.getSamples().some((s) => s.view === "register" && s.status === "changed")
+                ),
+              { timeout: 12000 }
+            )
+            .toBeTruthy();
+          const initialBill = await peer.page
+            .locator(".bill-register-list-scroll tbody tr td:first-child strong")
+            .first()
+            .innerText();
+          await expect(peer.page.getByTitle("Receipt preview for " + initialBill, { exact: true })).toBeVisible();
+          const receiptReadyMs = Math.round(performance.now() - registerOpenedAt);
+          peer.page.off("response", onOpeningResponse);
+          record("first unfiltered register open", {
+            visibleMs,
+            receiptReadyMs,
+            resources: await Promise.all(openingRequests)
+          });
+        }
         const search = peer.page.getByPlaceholder("Search bill #, customer name or phone...");
         if (registerScope === "fixture") await search.fill(guest);
         else await expect(search).toHaveValue("");
@@ -711,11 +880,12 @@ try {
             .selectOption("deferred");
         await Promise.all(
           peers.map(async (peer, index) => {
-            await peer.page.exposeFunction("f13Rendered", () => {
+            await peer.page.exposeFunction("f13Rendered", (browserDomUtc) => {
               peer.counts.renderedAt ??= performance.now();
               record("peer rendered checkout", {
                 screen: index + 2,
                 notificationSuppressed: sockets.drop,
+                browserDomUtc,
                 elapsedSinceCanonicalResponseMs: observedCanonicalAt
                   ? Math.round(peer.counts.renderedAt - observedCanonicalAt)
                   : null,
@@ -727,7 +897,7 @@ try {
                 for (const row of document.querySelectorAll(".bill-register-list-scroll tbody tr")) {
                   if (row.getBoundingClientRect().height > 0 && row.innerText.includes(guest)) {
                     monitor.disconnect();
-                    void window.f13Rendered();
+                    void window.f13Rendered(new Date().toISOString());
                     break;
                   }
                 }
@@ -834,6 +1004,18 @@ try {
             )
           )
         });
+        if (registerScope === "unfiltered") {
+          // Observe the detail response and a full quiet check separately from the DOM timing above.
+          await page.waitForTimeout(5500);
+          record("register list and detail network window", {
+            durationMs: Math.round(performance.now() - t),
+            peers: peers.map((peer) =>
+              peer.rpcSamples
+                .filter((row) => row.receivedAt >= t)
+                .map(({ receivedAt, ...sample }) => ({ ...sample, fromCommandMs: Math.round(receivedAt - t) }))
+            )
+          });
+        }
         if (scenario === "settle") {
           await settleFixture(page, peers);
         }
