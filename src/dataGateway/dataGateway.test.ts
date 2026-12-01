@@ -1087,7 +1087,8 @@ describe("app_state data gateway", () => {
     expect(normalizedReadMocks.loadNormalizedLiveDataByIds).toHaveBeenCalledWith(
       "org-primary",
       { sessionIds: [], customerTabIds: ["tab-1"] },
-      client
+      client,
+      undefined
     );
   });
 
@@ -1276,7 +1277,8 @@ describe("app_state data gateway", () => {
     expect(normalizedReadMocks.loadNormalizedLiveDataByIds).toHaveBeenCalledWith(
       "org-primary",
       { sessionIds: ["session-1"], customerTabIds: [] },
-      client
+      client,
+      undefined
     );
   });
 });
