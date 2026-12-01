@@ -284,6 +284,26 @@ async function open(isWriter) {
   });
   const page = await ctx.newPage(),
     requests = [];
+  const loadedFiles = new Map();
+  if (isWriter && process.env.F13_USE_RELEASE_RECEIPT === "yes")
+    page.on("response", (response) => {
+      const u = new URL(response.url());
+      if (u.origin === web && (u.pathname === "/" || /^\/assets\/index-[\w-]+\.js$/.test(u.pathname)))
+        loadedFiles.set(u.pathname, response);
+    });
+  page.on("response", (response) => {
+    const u = new URL(response.url());
+    if (
+      u.origin === db &&
+      response.status() >= 400 &&
+      ["/auth/v1/token", "/functions/v1/resolve-login-email"].includes(u.pathname)
+    )
+      record("login request failed", {
+        role: isWriter ? "writer" : "peer",
+        path: u.pathname,
+        status: response.status()
+      });
+  });
   captureAuthenticatedRestRequests(page, requests);
   if (!isWriter) {
     page.on("request", (request) => {
@@ -308,7 +328,7 @@ async function open(isWriter) {
   await page.getByRole("button", { name: "Sign In", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Live Dashboard", exact: true })).toBeVisible({ timeout: 45000 });
   await waitForSynced(page);
-  return { page, requests, counts };
+  return { page, requests, counts, loadedFiles };
 }
 async function monitorTransition(peers, kind, identifier) {
   await Promise.all(
@@ -558,17 +578,61 @@ try {
     if (!preflight) {
       assert(process.env.F13_DIST, "F13_DIST must contain the exact approved candidate");
       const dist = path.resolve(process.env.F13_DIST);
-      if (process.env.F13_MANIFEST) candidateHash = pinnedManifest(dist).sha;
-      for (const file of [
+      const manifest = process.env.F13_MANIFEST ? pinnedManifest(dist) : undefined;
+      if (manifest) candidateHash = manifest.sha;
+      const files = [
         "index.html",
         "favicon.png",
         ...fs.readdirSync(path.join(dist, "assets")).map((f) => "assets/" + f)
-      ]) {
-        const result = await page.request.get(web + "/" + (file === "index.html" ? "" : file), { maxRedirects: 0 });
-        assert.equal(result.status(), 200);
-        assert.ok(fs.readFileSync(path.join(dist, file)).equals(await result.body()), file);
+      ];
+      let checks = files;
+      const useReleaseReceipt = process.env.F13_USE_RELEASE_RECEIPT === "yes";
+      if (useReleaseReceipt) {
+        assert(!localCandidate && manifest);
+        const dir = path.dirname(process.env.F13_MANIFEST);
+        const json = (name) => JSON.parse(fs.readFileSync(path.join(dir, name), "utf8"));
+        const served = json("served.json");
+        assert.equal(served.entry, manifest.entry);
+        assert.equal(served.sha, manifest.sha);
+        const deployed = json("deployment.json");
+        assert(deployed.result.includes(new URL(web).hostname));
+        const assets = json("curl-served-assets.json");
+        assert.equal(assets.length, files.length);
+        for (const file of files) {
+          const hash = crypto
+            .createHash("sha256")
+            .update(fs.readFileSync(path.join(dist, file)))
+            .digest("hex");
+          assert(
+            assets.some((r) => r.file === file && r.sha256 === hash),
+            file
+          );
+        }
+        checks = ["index.html", manifest.entry.slice(1)];
       }
-      record("served candidate matches distribution", { candidateHash });
+      for (const file of checks) {
+        const pathname = file === "index.html" ? "/" : "/" + file;
+        const result = useReleaseReceipt
+          ? w.loadedFiles.get(pathname)
+          : await page.request.get(web + pathname, { maxRedirects: 0, timeout: 180000 });
+        assert(result, "Browser must actually load " + pathname);
+        assert.equal(result.status(), 200);
+        const bytes = await result.body();
+        assert.ok(fs.readFileSync(path.join(dist, file)).equals(bytes), file);
+        record("served file matched", {
+          file,
+          bytes: bytes.length,
+          region: result.headers()["cf-ray"]?.split("-").at(-1),
+          sha256: crypto.createHash("sha256").update(bytes).digest("hex")
+        });
+      }
+      if (manifest)
+        assert(
+          await page
+            .locator("script[src]")
+            .evaluateAll((scripts, entry) => scripts.some((el) => new URL(el.src).pathname === entry), manifest.entry)
+        );
+      record("served candidate matches distribution", { candidateHash, useReleaseReceipt, liveFiles: checks.length });
       const peers = await Promise.all(Array.from({ length: screens - 1 }, () => open(false)));
       for (const peer of peers) {
         if (scenario === "reject") {
