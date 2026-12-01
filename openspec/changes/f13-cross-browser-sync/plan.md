@@ -4,7 +4,7 @@ Status: implementation plan prepared 1 December 2026. Option 2 is the delivery t
 
 ## Execution record · 1 December
 
-Steps 1–3 are implemented on the local F13 branch. Step 0 verified the public release, backend contracts and flag baseline; actual physical till inventory remains a rollout task. Step 4 includes local mixed-engine checks, 120 independent PostgreSQL checkouts, guarded staging-database cashier scenarios and one same-origin rollback. The hosted staging Worker, representative stock/linked-dues timing sample and physical till acceptance remain open. Step 5 requires the repository and production gates. See the [candidate and qualification evidence](qualification.md).
+Steps 1–3 are implemented on the local F13 branch. Step 0 verified the public release, backend contracts and flag baseline; actual physical till inventory remains a rollout task. Step 4 includes local mixed-engine checks, 120 independent PostgreSQL checkouts, guarded staging-database cashier scenarios and one same-origin rollback. Hosted staging acceptance cases ran on e103065. Three independent six-screen checkout trials and a separate overlapping two-cashier stock sale repeatedly exceeded the proposed one-second peer deadline. The sustained high-volume run is on hold pending timing improvements. Physical till acceptance remains open. Step 5 requires the repository and production gates. See the [candidate and qualification evidence](qualification.md).
 
 ## Evidence and scope
 
