@@ -725,7 +725,7 @@ function mapNormalizedSaleLine(row: SaleLineRow): SessionItem {
   };
 }
 
-function mapNormalizedComboApplication(row: ComboApplicationRow): SessionComboApplication {
+function mapNormalizedComboApplication(row: ComboApplicationRow, historicalKind: "game" | "consumables"): SessionComboApplication {
   const raw = toRecord(row.raw_data);
   const rawFixedItems = mapComboInventorySelections(raw.fixedItems);
   const rawChoices = mapComboAppliedChoices(raw.choices);
@@ -734,6 +734,7 @@ function mapNormalizedComboApplication(row: ComboApplicationRow): SessionComboAp
   return {
     id: row.id,
     comboId: toStringValue(raw.comboId, row.combo_id ?? ""),
+    applicationKind: toComboType(raw.applicationKind, historicalKind),
     definitionRevision: toOptionalNumber(raw.definitionRevision),
     comboName: toStringValue(raw.comboName, row.combo_name),
     price: toNumberValue(raw.price, row.price),
@@ -813,7 +814,7 @@ function mapNormalizedSession(
             hourlyRate: toNumberValue(entry.hourlyRate, 0)
           })),
     items: (params.items ?? []).map(mapNormalizedSaleLine),
-    comboApplications: (params.comboApplications ?? []).map(mapNormalizedComboApplication),
+    comboApplications: (params.comboApplications ?? []).map(row => mapNormalizedComboApplication(row, "game")),
     pauseLogIds:
       rawPauseLogIds.length > 0 ? rawPauseLogIds : rowPauseLogIds.length > 0 ? rowPauseLogIds : groupedPauseLogIds,
     continuedFromSessionIds: toStringArray(raw.continuedFromSessionIds).length
@@ -845,7 +846,7 @@ function mapNormalizedCustomerTab(
     createdAt: toStringValue(raw.createdAt, row.opened_at ?? row.created_at),
     closedAt: toOptionalString(raw.closedAt) ?? toOptionalString(row.closed_at),
     items: (params.items ?? []).map(mapNormalizedSaleLine) as CustomerTabItem[],
-    comboApplications: (params.comboApplications ?? []).map(mapNormalizedComboApplication),
+    comboApplications: (params.comboApplications ?? []).map(row => mapNormalizedComboApplication(row, "consumables")),
     continuedFromSessionIds: toStringArray(raw.continuedFromSessionIds).length
       ? toStringArray(raw.continuedFromSessionIds)
       : toStringArray(row.continued_from_session_ids).length
@@ -1574,6 +1575,40 @@ export async function loadNormalizedLiveData(
 }
 
 // Reconcile a peer's later revision only after reading the entire tab at that revision.
+async function readComboChildren<T>(client: SupabaseClient, org: string, ownerColumn: string, id: string, table: string, order: string): Promise<T[]> {
+  const rows: T[] = [];
+  const pageSize = 200;
+  let expectedCount: number | undefined;
+  for (;;) {
+    const response = await withNormalizedReadTimeout(client.from(table).select("*", { count: "exact" }).eq("organization_id", org)
+      .eq(ownerColumn, id).order(order).order("id").range(rows.length, rows.length + pageSize - 1),
+      "reading all rows for the changed combo owner");
+    if (response.error) throw response.error;
+    if (!Array.isArray(response.data) || typeof response.count !== "number") throw new Error("The complete combo owner could not be verified.");
+    expectedCount ??= response.count;
+    if (response.count !== expectedCount) throw new Error("The combo owner changed during recovery.");
+    rows.push(...response.data as T[]);
+    if (rows.length === response.count) return rows;
+    if (!response.data.length || rows.length > response.count) throw new Error("The combo owner changed during recovery.");
+  }
+}
+export async function readCoherentComboSession(org: string, id: string, client = getSupabaseClient()) {
+  const parent = () => readMany<SessionRow>(client.from("sessions").select("*")
+    .eq("organization_id", org).eq("id", id), "checking the session revision");
+  const [initial] = await parent();
+  if (!initial?.updated_at) throw new Error("The session could not be verified.");
+  const [items, comboApplications, logs] = await Promise.all([
+    readComboChildren<SessionItemRow>(client, org, "session_id", id, "session_items", "added_at"),
+    readComboChildren<SessionComboApplicationRow>(client, org, "session_id", id, "session_combo_applications", "applied_at"),
+    readComboChildren<SessionPauseLogRow>(client, org, "session_id", id, "session_pause_logs", "paused_at")
+  ]);
+  const [final] = await parent();
+  if (final?.updated_at !== initial.updated_at || final.status !== initial.status) throw new Error("The session changed during recovery.");
+  const sessionPauseLogs = logs.map(mapNormalizedSessionPauseLog);
+  const session = mapNormalizedSession(initial, { items, comboApplications, pauseLogs: sessionPauseLogs });
+  return { session, sessionPauseLogs };
+}
+
 export async function readCoherentCustomerTab(org: string, id: string, client: SupabaseClient = getSupabaseClient()) {
   const readParent = () => readMany<CustomerTabRow>(client.from("customer_tabs").select("*")
     .eq("organization_id", org).eq("id", id), "checking the customer tab revision");
@@ -1581,26 +1616,9 @@ export async function readCoherentCustomerTab(org: string, id: string, client: S
   if (!parent?.updated_at) return;
 
 
-  async function children<T>(table: string, order: string): Promise<T[]> {
-    const rows: T[] = [];
-    const pageSize = 200;
-    let expectedCount: number | undefined;
-    for (;;) {
-      const response = await withNormalizedReadTimeout(client.from(table).select("*", { count: "exact" }).eq("organization_id", org)
-        .eq("customer_tab_id", id).order(order).order("id").range(rows.length, rows.length + pageSize - 1),
-        "reading all rows for the changed customer tab");
-      if (response.error) throw response.error;
-      if (!Array.isArray(response.data) || typeof response.count !== "number") throw new Error("The complete customer tab could not be verified.");
-      expectedCount ??= response.count;
-      if (response.count !== expectedCount) throw new Error("The customer tab changed during recovery.");
-      rows.push(...response.data as T[]);
-      if (rows.length === response.count) return rows;
-      if (!response.data.length || rows.length > response.count) throw new Error("The customer tab changed during recovery.");
-    }
-  }
   const [items, comboApplications] = await Promise.all([
-    children<CustomerTabItemRow>("customer_tab_items", "added_at"),
-    children<CustomerTabComboApplicationRow>("customer_tab_combo_applications", "applied_at")
+    readComboChildren<CustomerTabItemRow>(client, org, "customer_tab_id", id, "customer_tab_items", "added_at"),
+    readComboChildren<CustomerTabComboApplicationRow>(client, org, "customer_tab_id", id, "customer_tab_combo_applications", "applied_at")
   ]);
   const [final] = await readParent();
   if (final?.updated_at === parent.updated_at && final.status === parent.status) {

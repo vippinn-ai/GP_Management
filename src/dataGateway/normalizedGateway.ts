@@ -1,3 +1,4 @@
+import { hasObservedSessionCombo, overlaySessionCombo } from "./sessionComboReceipt";
 import { applyRecurringChanges, replaceExpenseTemplate } from "../recurringTemplate";
 import { overlayTabComboReceipt, hasObservedTabCombo, tabRevisionToken } from "./tabComboReceipt";
 import type { BackendFeatureFlags } from "./featureFlags";
@@ -21,6 +22,7 @@ import {
 } from "./normalizedRealtime";
 import {
   readCoherentCustomerTab,
+  readCoherentComboSession,
   loadMissedCatalogEdits,
   loadMissedComboDefinitions,
   loadInventoryCategoryNames,
@@ -454,6 +456,20 @@ export function createNormalizedRemoteDataGateway(_flags: BackendFeatureFlags): 
       const after = tabRevisionToken(commit.after);
       if (tab?.status === "open" && (commit.requiresCoherentRead || (token && after && token > after))) laterTabs.add(tab.id);
     }
+    const coherentSessions = new Set<string>();
+    for (const [, receipt] of receipts) {
+      const commit = receipt.sessionComboCommit;
+      if (!commit || receipt.organizationId !== snapshot.organizationId || coherentSessions.has(receipt.entityId)) continue;
+      const current = direct.sessions.find(session => session.id === receipt.entityId);
+      // Independent parent and child queries can straddle a concurrent purchase or checkout.
+      if (current?.status !== "closed" && tabRevisionToken(current?.remoteRevision) !== tabRevisionToken(commit.before)) {
+        const canonical = await readCoherentComboSession(receipt.organizationId, receipt.entityId);
+        direct = { ...direct,
+          sessions: [...direct.sessions.filter(s => s.id !== receipt.entityId), canonical.session],
+          sessionPauseLogs: [...direct.sessionPauseLogs.filter(log => log.sessionId !== receipt.entityId), ...canonical.sessionPauseLogs] };
+        coherentSessions.add(receipt.entityId);
+      }
+    }
     for (const id of laterTabs) {
       const tab = await readCoherentCustomerTab(snapshot.organizationId!, id);
       if (tab) {
@@ -466,6 +482,11 @@ export function createNormalizedRemoteDataGateway(_flags: BackendFeatureFlags): 
     let data = direct;
     for (const [id, receipt] of receipts) {
       if (receipt.organizationId !== snapshot.organizationId) continue;
+      if (receipt.sessionComboCommit) {
+        if (hasObservedSessionCombo(direct, receipt.sessionComboCommit)) unobservedDefinitions.delete(id);
+        else data = overlaySessionCombo(data, receipt.sessionComboCommit);
+        continue;
+      }
       if (receipt.tabComboCommit) {
         const commit = receipt.tabComboCommit;
         const observed = direct.customerTabs.find(tab => tab.id === commit.applied.customerTabId);
@@ -705,8 +726,24 @@ export function createNormalizedRemoteDataGateway(_flags: BackendFeatureFlags): 
   if (_flags.rpcOperationalWrites) {
     gateway.commitOperationalMutation = async (mutation) => {
       const receipt = await invokeOperationalMutationRpc(mutation);
+      if (receipt.sessionComboCommit) {
+        const commit = receipt.sessionComboCommit;
+        const canonical = await inSnapshotOrder(async () => {
+          const current = await readCoherentComboSession(receipt.organizationId, receipt.entityId);
+          if (!hasObservedSessionCombo({ sessions: [current.session] }, commit)) {
+            throw new Error("The session has not confirmed this purchase. Recover the original action in Live actions.");
+          }
+          if (lastSnapshot?.organizationId === receipt.organizationId) {
+            lastSnapshot = { ...lastSnapshot, appData: { ...lastSnapshot.appData,
+              sessions: [...lastSnapshot.appData.sessions.filter(row => row.id !== receipt.entityId), current.session],
+              sessionPauseLogs: [...lastSnapshot.appData.sessionPauseLogs.filter(row => row.sessionId !== receipt.entityId), ...current.sessionPauseLogs] } };
+          }
+          return current;
+        });
+        commit.canonical = canonical;
+      }
       if (receipt.confirmedTemplate) receipt.currentTemplate = await gateway.refreshExpenseTemplate!(receipt.organizationId, mutation.entityId);
-      if ((mutation.kind === "createInventoryItem" && receipt.editedCatalogItem) || receipt.savedCombo || receipt.tabComboCommit) {
+      if ((mutation.kind === "createInventoryItem" && receipt.editedCatalogItem) || receipt.savedCombo || receipt.tabComboCommit || receipt.sessionComboCommit) {
         unobservedDefinitions.set(mutation.id, receipt);
         receiptGeneration++;
       }

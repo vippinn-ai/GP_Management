@@ -122,6 +122,7 @@ export interface ComboAppliedChoice {
 }
 
 export interface SessionComboApplication {
+  applicationKind?: ComboType;
   definitionRevision?: number;
   id: string;
   comboId: string;

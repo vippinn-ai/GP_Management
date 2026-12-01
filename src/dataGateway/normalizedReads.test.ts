@@ -489,6 +489,7 @@ describe("normalized live read mapping", () => {
           {
             id: "combo-app-1",
             comboId: "combo-pot",
+            applicationKind: "game",
             comboName: "Pool Pot Combo",
             price: 799,
             includedMinutes: 60,

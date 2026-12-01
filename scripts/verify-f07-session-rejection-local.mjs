@@ -280,6 +280,10 @@ try {
     await admin.query("alter table public.unavailable_legacy_document rename to app_state");
     const { verifyOneOffExpenses } = await import("./verify-f07-one-off-expenses-local.mjs");
     await verifyOneOffExpenses({admin, operator, observer, actor, secondActor, mustFail, waitForBlock});
+  } else if (process.argv.includes("--f04")) {
+    await admin.query("alter table public.unavailable_legacy_document rename to app_state");
+    const { verifyF04 } = await import("./verify-f04-session-combo-local.mjs");
+    await verifyF04({admin, operator, observer, actor, secondActor, mustFail, checkoutCommand, waitForBlock});
   } else if (process.argv.includes("--catalog-edit") || process.argv.includes("--stock-movement") || process.argv.includes("--item-availability") || process.argv.includes("--item-creation") || process.argv.includes("--combo-definition") || process.argv.includes("--combo-availability") || process.argv.includes("--tab-combo-receipt")) {
     await admin.query("alter table public.unavailable_legacy_document rename to app_state");
     const { verifyInventoryItemEdit } = await import("./verify-f07-inventory-item-edit-local.mjs");

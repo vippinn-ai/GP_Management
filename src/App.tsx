@@ -1,9 +1,11 @@
+import { reconcileSessionCombo } from "./dataGateway/sessionComboReceipt";
 import { applyLtpWinDiscounts, isLtpOutcome, requiresLtpResult, LTP_WIN_REASON } from "./ltp";
 import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { applyRecurringReportCheck, canBackfillReviewedStart, dismissBackfillOffer, offeredJanuary, readBackfillOffers, reconcileLegacyRecurringPatch, rememberBackfillOffer, replaceExpenseTemplate } from "./recurringTemplate";
 import { watchVisibleRecurringReport } from "./hooks/watchVisibleRecurringReport";
 import { useClock } from "./hooks/useClock";
 import { useAppSync, type RemoteRestoreState } from "./hooks/useAppSync";
+import { SessionFoodComboPicker } from "./components/SessionFoodComboPicker";
 import { RepeatComboAction } from "./components/RepeatComboAction";
 import { DraftReceiptPreview } from "./components/DraftReceiptPreview";
 import { Modal } from "./components/Modal";
@@ -2277,7 +2279,7 @@ export default function App() {
   }
 
   function hasPendingOperationalForSession(sessionId?: string) {
-    return hasPendingOperationalMutationForEntity(pendingOperationalMutations, "session", sessionId);
+    return hasPendingOperationalMutationForEntity(pendingOperationalMutations, "session", sessionId, operationalViewer());
   }
 
   function hasPendingOperationalForCustomerTab(customerTabId?: string) {
@@ -2541,6 +2543,10 @@ export default function App() {
       setRemoteError("Restore normalized sync to recover the pending action.");
       return;
     }
+    if (!BACKEND_FEATURE_FLAGS.financialRpcV2 && syncableMutations.some(entry => entry.kind === "applySessionConsumablesCombo")) {
+      setRemoteError("Restore financial v2 to recover the food combo.");
+      return;
+    }
     const syncIds = new Set(syncableMutations.map((mutation) => mutation.id));
     operationalSyncInFlightRef.current = true;
     updatePendingOperationalMutations((previous) =>
@@ -2612,7 +2618,9 @@ export default function App() {
             if (result.tabComboCommit) {
               reconciledData = applyConfirmedTabCombo(reconciledData, result.tabComboCommit);
             }
-            if (result.canonicalChange) {
+            if (result.sessionComboCommit) {
+              reconciledData = reconcileSessionCombo(reconciledData, result.sessionComboCommit);
+            } else if (result.canonicalChange) {
               reconciledData = mergeNormalizedAppDataOverlay(reconciledData, result.canonicalChange, result.editedCatalogItem, result.savedCombo);
             } else if (mutation.optimistic === false || shouldReapplyAcknowledgedOperationalMutation(mutation.kind)) {
               reconciledData = applyOperationalMutation(reconciledData, mutation, { skipValidation: true });
@@ -2990,7 +2998,7 @@ export default function App() {
         saveAppData(nextAppData);
       }
       if (backendConfigured) {
-        updatePendingOperationalMutations((previous) => appendPendingOperationalMutation(previous, mutation), isExpenseTemplateCommand(mutation.kind));
+        updatePendingOperationalMutations((previous) => appendPendingOperationalMutation(previous, mutation), mutation.kind === "applySessionConsumablesCombo" || isExpenseTemplateCommand(mutation.kind));
         scheduleOperationalSync();
       }
       onSuccess?.(nextAppData);
@@ -3147,7 +3155,10 @@ export default function App() {
   function getSessionLiveTotal(session: Session, effectiveEndAt = now) {
     const charge = getSessionChargeSummary(session, effectiveEndAt);
     const comboApplications = session.comboApplications ?? [];
-    if (comboApplications.length === 0 || session.mode !== "timed") {
+    if (!comboApplications.some(combo => combo.applicationKind !== "consumables")) {
+      return getSessionItemsSubtotal(session) + charge.subtotal + getComboApplicationsTotal(session);
+    }
+    if (session.mode !== "timed") {
       return getSessionItemsSubtotal(session) + charge.subtotal;
     }
     const extraMinutes = Math.max(0, charge.billedMinutes - getComboIncludedMinutes(session));
@@ -4244,12 +4255,58 @@ export default function App() {
     });
   }
 
+  function sessionComboReservations(items: SessionItem[], application: SessionComboApplication, session: Session, userId: string) {
+    return items.flatMap((sessionItem) => {
+      const inventoryEntry = appData.inventoryItems.find((entry) => entry.id === sessionItem.inventoryItemId);
+      if (!inventoryEntry || inventoryEntry.isReusable) {
+        return [];
+      }
+      const stockNeeded = getLineStockQuantity(sessionItem);
+      return [{
+        id: createId("stock"),
+        itemId: sessionItem.inventoryItemId,
+        type: "session_reservation" as StockMovementType,
+        quantity: -stockNeeded,
+        reason: `Reserved ${sessionItem.name} for combo ${application.comboName} on ${session.stationNameSnapshot}`,
+        createdAt: application.appliedAt,
+        userId
+      }];
+    });
+  }
+
+  async function applySessionFoodCombo(session: Session, combo: ComboPackage, choices: Record<string, string[]>) {
+    if (!activeUser || session.status === "closed" || session.mode !== "timed" ||
+        !appData.combos.includes(combo) || !combo.active || combo.type !== "consumables") return "Refresh this session and choose the combo again.";
+    if (hasPendingOperationalMutationForEntity(pendingOperationalMutationsRef.current, "session", session.id, operationalViewer())) {
+      return "Confirm the previous action in Live actions before adding a combo.";
+    }
+    const application = buildComboApplication(combo, sellableInventoryOptions, choices);
+    if (!application) return "Review the required combo choices.";
+    if (findUnavailableComboSelection(getComboInventorySelections(application))) return "Insufficient stock for these selections.";
+    const organizationId = getCachedNormalizedOrganizationId();
+    if (backendConfigured && (!organizationId || organizationId !== displayedOrganizationRef.current || !session.remoteRevision ||
+        !BACKEND_FEATURE_FLAGS.financialRpcV2 || !defaultRemoteDataGateway.commitOperationalMutation)) {
+      return "Refresh the session on a till with financial v2 before applying a combo.";
+    }
+    const items = getComboSessionItems(application);
+    const mutation = createOperationalMutation("applySessionConsumablesCombo", "Applying food/drink combo", "session", session.id, {
+      sessionId: session.id, expectedRevision: session.remoteRevision, comboApplication: application, items,
+      stockMovements: sessionComboReservations(items, application, session, activeUser.id),
+      auditLog: { id: createId("audit"), action: "session_consumables_combo_applied", entityType: "session", entityId: session.id,
+        message: `Applied ${combo.name} to ${session.stationNameSnapshot}.`, createdAt: application.appliedAt, userId: activeUser.id }
+    }, { retryPolicy: "manual", acknowledgementRequired: true, optimistic: false });
+    if (!mutation) return "Unable to prepare combo.";
+    mutation.organizationId = organizationId;
+    const outcome = await commitCriticalOperationalChange(mutation, "session-food-combo/" + session.id);
+    return outcome.status === "synced" ? undefined : outcome.failureReason || "Review the pending action in Live actions.";
+  }
+
   function repeatSessionCombo(sessionId: string, choices: Record<string, string[]>) {
     if (!activeUser) {
       return;
     }
     const session = appData.sessions.find((entry) => entry.id === sessionId && entry.status !== "closed");
-    const previousApplication = session?.comboApplications?.at(-1);
+    const previousApplication = session?.comboApplications?.filter(application => application.applicationKind !== "consumables").at(-1);
     if (!session || !previousApplication) {
       return;
     }
@@ -4267,22 +4324,7 @@ export default function App() {
       return;
     }
     const repeatedItems = getComboSessionItems(repeatedApplication);
-    const stockMovements = repeatedItems.flatMap((sessionItem) => {
-      const inventoryEntry = appData.inventoryItems.find((entry) => entry.id === sessionItem.inventoryItemId);
-      if (!inventoryEntry || inventoryEntry.isReusable) {
-        return [];
-      }
-      const stockNeeded = getLineStockQuantity(sessionItem);
-      return [{
-        id: createId("stock"),
-        itemId: sessionItem.inventoryItemId,
-        type: "session_reservation" as StockMovementType,
-        quantity: -stockNeeded,
-        reason: `Reserved ${sessionItem.name} for repeated combo ${repeatedApplication.comboName} on ${session.stationNameSnapshot}`,
-        createdAt: repeatedApplication.appliedAt,
-        userId: activeUser.id
-      }];
-    });
+    const stockMovements = sessionComboReservations(repeatedItems, repeatedApplication, session, activeUser.id);
     return commitOperationalChange(createOperationalMutation(
       "repeatSessionCombo",
       "Repeating combo",
@@ -7860,7 +7902,7 @@ export default function App() {
     ? buildReceiptPreviewModel(appData.businessProfile, selectedReceiptBill, billRegisterReceiptBills, billRegisterReceiptPayments)
     : null;
   const managedSession = manageSessionId ? getSessionById(manageSessionId) ?? null : null;
-  const previousManagedCombo = managedSession?.comboApplications?.at(-1);
+  const previousManagedCombo = managedSession?.comboApplications?.filter(application => application.applicationKind !== "consumables").at(-1);
   const repeatableCombo = managedSession && previousManagedCombo
     ? getAvailableCombosForStation(managedSession.stationId).find(combo => combo.id === previousManagedCombo.comboId)
     : undefined;
@@ -9317,6 +9359,14 @@ export default function App() {
               <p>Add or remove items linked to this live session.</p>
             </div>
           </div>
+          {managedSession.mode === "timed" && managedSession.status !== "closed" && (!backendConfigured || BACKEND_FEATURE_FLAGS.financialRpcV2) && (
+            <SessionFoodComboPicker key={managedSession.id} combos={getConsumablesCombos(appData.combos)} options={sellableInventoryOptions}
+              disabled={hasPendingOperationalForSession(managedSession.id)}
+              available={id => { const item = appData.inventoryItems.find(row => row.id === id); return item ? getAvailableStock(item) : 0; }}
+              apply={(combo, choices) => applySessionFoodCombo(managedSession, combo, choices)} />
+          )}
+          {managedSession.comboApplications?.filter(entry => entry.applicationKind === "consumables").map(entry =>
+            <div key={entry.id}>{entry.comboName} · {currency(entry.price)}</div>)}
           <div className="session-item-adder">
             <SellableInventoryPicker
               options={sellableInventoryOptions}

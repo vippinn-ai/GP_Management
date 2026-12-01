@@ -1,3 +1,4 @@
+import type { SessionComboReceipt } from "./sessionComboReceipt";
 import type { InventoryTaxAssignment } from "../taxCatalog";
 import type { RemoteAppDataSnapshot, SaveRemoteTelemetryOptions } from "../backend";
 import type { ApplyCustomerTabComboPayload, OperationalMutation } from "../operationalSync";
@@ -22,6 +23,7 @@ import type {
 
 export interface OperationalRpcCommitResult {
   startedSessionRevision?: string;
+  sessionComboCommit?: SessionComboReceipt;
   confirmedTemplate?: ExpenseTemplate;
   currentTemplate?: ExpenseTemplate | null;
   tabComboCommit?: { before: string; after: string; requiresCoherentRead?: boolean; applied: ApplyCustomerTabComboPayload };

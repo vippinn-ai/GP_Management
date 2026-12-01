@@ -12,7 +12,7 @@ export function tabRevisionToken(value: unknown): string | undefined {
   if (Number.isFinite(seconds)) return new Date(seconds).toISOString().slice(0, 19) + "." + (parts[3] ?? "").padEnd(6, "0");
 }
 
-function matchesIds(value: unknown, ids: string[]) {
+export function matchesIds(value: unknown, ids: string[]) {
   return Array.isArray(value) && value.length === ids.length && new Set(value).size === ids.length && new Set(ids).size === ids.length &&
     ids.every(id => value.includes(id));
 }

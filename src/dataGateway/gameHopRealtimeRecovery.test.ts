@@ -10,6 +10,7 @@ const reads = vi.hoisted(() => ({
   missedCatalog: vi.fn(),
   floor: vi.fn(),
   coherentTab: vi.fn(),
+  coherentSession: vi.fn(),
   recurring: vi.fn(),
   reportMatches: vi.fn(),
   templateById: vi.fn(),
@@ -32,6 +33,7 @@ vi.mock("./normalizedReads", () => ({
   loadInventoryCategoryNames: async () => ["Drinks"],
   loadNormalizedLiveData: reads.floor,
   readCoherentCustomerTab: reads.coherentTab,
+  readCoherentComboSession: reads.coherentSession,
   loadNormalizedLiveDataByIds: async () => ({ sessions: [], customerTabs: [], sessionPauseLogs: [] }),
   loadRecurringExpenseData: reads.recurring,
   recurringReportMatches: reads.reportMatches,
@@ -214,6 +216,25 @@ describe("normalized game floor recovery", () => {
     expect(latest().items.map(item => item.id)).toContain("peer-item");
     expect(reads.coherentTab).toHaveBeenCalledTimes(2);
     dispose();
+  });
+
+  it("recovers a session combo after an unseen close without reopening the source", async () => {
+    const before = "2026-12-01T00:00:00.000001Z";
+    const after = "2026-12-01T00:00:00.000002Z";
+    const command = { id: "purchase", kind: "applySessionConsumablesCombo", entityId: "s",
+      payload: { sessionId: "s", comboApplication: { id: "app" }, items: [], stockMovements: [], auditLog: { id: "audit" } } };
+    const receipt = { before, after, mutation: command };
+    const closed = { id: "s", status: "closed", remoteRevision: after, items: [], comboApplications: [] };
+    reads.coherentSession.mockResolvedValue({ session: closed, sessionPauseLogs: [] });
+    reads.commit.mockResolvedValue({ organizationId: "org-primary", entityId: "s", sessionComboCommit: receipt });
+    const gateway = createNormalizedRemoteDataGateway({ ...flags, rpcOperationalWrites: true });
+    await gateway.loadAppDataSnapshot();
+    const saved = await gateway.commitOperationalMutation!(command as never);
+    expect(saved.sessionComboCommit?.canonical?.session).toEqual(closed);
+    const restored = await gateway.loadAppDataSnapshot();
+    expect(restored.appData.sessions.find(s => s.id === "s")?.status).toBe("closed");
+    await gateway.loadAppDataSnapshot();
+    expect(reads.coherentSession).toHaveBeenCalledTimes(2);
   });
 
   it("serializes explicit refresh with a delayed peer recovery and includes receipts received during the read", async () => {

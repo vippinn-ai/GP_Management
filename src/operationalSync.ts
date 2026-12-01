@@ -50,6 +50,7 @@ export type OperationalMutationKind =
   | "removeSessionItem"
   | "hopSession"
   | "rejectSession"
+  | "applySessionConsumablesCombo"
   | "repeatSessionCombo"
   | "openCustomerTab"
   | "linkCustomerTabContinuation"
@@ -211,7 +212,8 @@ interface RejectSessionPayload {
   auditLog: AuditLog;
 }
 
-interface RepeatSessionComboPayload {
+export interface RepeatSessionComboPayload {
+  expectedRevision?: string;
   sessionId: string;
   comboApplication: SessionComboApplication;
   items: SessionItem[];
@@ -485,7 +487,7 @@ export function findPendingInventoryCreation(
 }
 
 export function hasPinnedOperationalCommand(mutation: OperationalMutation): boolean {
-  return isExpenseTemplateCommand(mutation.kind) || isExpenseCommand(mutation.kind) || (mutation.kind === "applyCustomerTabCombo" && mutation.confirmTabCombo === true) || mutation.kind === "setComboAvailability" || mutation.kind === "saveComboDefinition" || mutation.kind === "createInventoryItem" || mutation.kind === "setInventoryItemAvailability" || mutation.kind === "recordInventoryStockMovement" || mutation.kind === "editInventoryItem" || (mutation.kind === "hopSession" && Boolean(mutation.hopRevision)) ||
+  return mutation.kind === "applySessionConsumablesCombo" || isExpenseTemplateCommand(mutation.kind) || isExpenseCommand(mutation.kind) || (mutation.kind === "applyCustomerTabCombo" && mutation.confirmTabCombo === true) || mutation.kind === "setComboAvailability" || mutation.kind === "saveComboDefinition" || mutation.kind === "createInventoryItem" || mutation.kind === "setInventoryItemAvailability" || mutation.kind === "recordInventoryStockMovement" || mutation.kind === "editInventoryItem" || (mutation.kind === "hopSession" && Boolean(mutation.hopRevision)) ||
     ((mutation.kind === "rejectSession" || mutation.kind === "rejectCustomerTab") && Boolean(mutation.rejectionRevision));
 }
 
@@ -772,6 +774,7 @@ export function validateOperationalMutation(appData: AppData, mutation: Operatio
       const session = appData.sessions.find((entry) => entry.id === payload.session.id && entry.status !== "closed");
       return session ? { ok: true } : { ok: false, reason: "The session is no longer open." };
     }
+    case "applySessionConsumablesCombo":
     case "repeatSessionCombo": {
       const payload = mutation.payload as RepeatSessionComboPayload;
       const session = appData.sessions.find((entry) => entry.id === payload.sessionId && entry.status !== "closed");
@@ -1024,6 +1027,7 @@ export function applyOperationalMutation(
       insertFirstUnique(appData.auditLogs, payload.auditLog);
       break;
     }
+    case "applySessionConsumablesCombo":
     case "repeatSessionCombo": {
       const payload = mutation.payload as RepeatSessionComboPayload;
       const session = appData.sessions.find((entry) => entry.id === payload.sessionId && entry.status !== "closed");
@@ -1171,7 +1175,7 @@ export function applyOperationalMutation(
 type OperationalViewer = { userId?: string | null; organizationId?: string };
 
 export function canViewPendingMutation(mutation: OperationalMutation, viewer?: OperationalViewer) {
-  if (!isExpenseTemplateCommand(mutation.kind) && !isExpenseCommand(mutation.kind) && !(mutation.kind === "applyCustomerTabCombo" && mutation.confirmTabCombo)) return true;
+  if (mutation.kind !== "applySessionConsumablesCombo" && !isExpenseTemplateCommand(mutation.kind) && !isExpenseCommand(mutation.kind) && !(mutation.kind === "applyCustomerTabCombo" && mutation.confirmTabCombo)) return true;
   return Boolean(viewer?.userId && viewer.organizationId &&
     mutation.userId === viewer.userId && mutation.organizationId === viewer.organizationId);
 }

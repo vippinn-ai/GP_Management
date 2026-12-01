@@ -861,6 +861,24 @@ describe("session combo helpers", () => {
     ]);
   });
 
+  it("keeps a hopped game's charge and source identity when food is added", () => {
+    const session = makeHoppedSession("hop-food", "Guest", "");
+    const summary = { subtotal: 225, billedHours: 0.75, billedMinutes: 45, pauseMinutes: 5,
+      segments: [{ label: "Locked", hourlyRate: 300, minutes: 45, subtotal: 225 }] };
+    const original = getSessionCheckoutLines(session, summary);
+    session.comboApplications = [{
+      id: "snack-order", comboId: "snack", applicationKind: "consumables", comboName: "Snack",
+      price: 89, includedMinutes: 0, appliedAt: session.startedAt, choices: [],
+      fixedItems: [{ inventoryItemId: "juice", name: "Juice", sourceName: "Juice", quantity: 2, unitPrice: 50, stockUnitsPerSale: 1 }]
+    }];
+    const lines = getSessionCheckoutLines(session, summary);
+    expect(lines.filter(line => !line.comboApplicationId)).toEqual(original);
+    expect(lines.filter(line => line.comboApplicationId).map(line =>
+      [line.type, line.quantity, line.unitPrice, line.linkedSessionId])).toEqual([
+      ["combo_package", 1, 89, session.id], ["inventory_item", 2, 0, session.id]
+    ]);
+  });
+
   it("creates customer tab combo package and included detail lines", () => {
     const lines = getCustomerTabCheckoutLines([], [{
       id: "combo-app-1",

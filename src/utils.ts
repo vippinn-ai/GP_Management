@@ -488,7 +488,7 @@ export function getConsumablesCombos(combos: ComboPackage[]): ComboPackage[] {
 }
 
 export function getComboIncludedMinutes(session: Session): number {
-  return sumBy(session.comboApplications ?? [], (combo) => combo.includedMinutes);
+  return sumBy(session.comboApplications ?? [], (combo) => combo.applicationKind === "consumables" ? 0 : combo.includedMinutes);
 }
 
 export function getComboApplicationsTotal(session: Session): number {
@@ -583,7 +583,7 @@ export function buildComboApplication(combo: ComboPackage, options: SellableInve
   const fixedItems = resolveComboFixedSelections(combo, options);
   const selections = resolveComboChoiceSelections(combo, options, choices);
   if (!fixedItems || !selections) return null;
-  return { id: createId("combo-app"), comboId: combo.id, comboName: combo.name, definitionRevision: combo.definitionRevision,
+  return { id: createId("combo-app"), comboId: combo.id, comboName: combo.name, applicationKind: combo.type ?? "game", definitionRevision: combo.definitionRevision,
     price: combo.price, includedMinutes: combo.type === "consumables" ? 0 : combo.includedMinutes,
     appliedAt: new Date().toISOString(), fixedItems, choices: selections };
 }
@@ -605,6 +605,9 @@ export function getComboInventorySelections(combo: { fixedItems: ComboInventoryS
 export function getSessionComboCheckoutLines(session: Session): DraftBillLine[] {
   const lockedHourlyRate = getLockedSessionRate(session)?.hourlyRate;
   return (session.comboApplications ?? []).flatMap(combo => {
+    if (combo.applicationKind === "consumables") {
+      return getConsumablesComboCheckoutLines([combo]).map(line => ({ ...line, linkedSessionId: session.id }));
+    }
     const packageLine: DraftBillLine = {
       id: `line-combo-${combo.id}`,
       type: "combo_package",
@@ -735,22 +738,23 @@ export function getDiscountAmount(subtotal: number, discount?: DraftDiscountInpu
 
 export function getSessionCheckoutLines(session: Session, chargeSummary: SessionChargeSummary): DraftBillLine[] {
   const comboLines = getSessionComboCheckoutLines(session);
+  const hasGamePackage = session.comboApplications?.some(combo => combo.applicationKind !== "consumables");
   const includedComboMinutes = getComboIncludedMinutes(session);
   const extraMinutes = Math.max(0, chargeSummary.billedMinutes - includedComboMinutes);
   const lines: DraftBillLine[] = [...comboLines];
   if (session.mode === "timed") {
-    if (comboLines.length === 0 || extraMinutes > 0) {
+    if (!hasGamePackage || extraMinutes > 0) {
       const hourlyRate = chargeSummary.segments[0]?.hourlyRate ?? 0;
-      const subtotal = comboLines.length > 0 ? (extraMinutes / 60) * hourlyRate : chargeSummary.subtotal;
+      const subtotal = hasGamePackage ? (extraMinutes / 60) * hourlyRate : chargeSummary.subtotal;
       lines.push({
         id: `line-session-${session.id}`,
         type: "session_charge",
-        description: comboLines.length > 0
+        description: hasGamePackage
           ? `${session.stationNameSnapshot} extra time (${formatMinutes(extraMinutes)})`
           : `${session.stationNameSnapshot} session (${formatMinutes(chargeSummary.billedMinutes)})`,
         quantity: 1,
         unitPrice: subtotal,
-        billedMinutes: comboLines.length > 0 ? extraMinutes : chargeSummary.billedMinutes,
+        billedMinutes: hasGamePackage ? extraMinutes : chargeSummary.billedMinutes,
         ...(chargeSummary.segments.length && chargeSummary.segments.every(segment => segment.hourlyRate === hourlyRate) ? { hourlyRate } : {}),
         linkedSessionId: session.id
       });
