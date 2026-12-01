@@ -12,7 +12,7 @@ import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } fro
 import { applyRecurringReportCheck, canBackfillReviewedStart, dismissBackfillOffer, offeredJanuary, readBackfillOffers, reconcileLegacyRecurringPatch, rememberBackfillOffer, replaceExpenseTemplate } from "./recurringTemplate";
 import { applySessionRejectionReceipt } from "./dataGateway/sessionRejectionReceipt";
 import { watchPeerView } from "./hooks/watchPeerView";
-import { isFloorSession, readPeerRegister } from "./dataGateway/peerView";
+import { isFloorSession, readPeerBillDetail, readPeerRegister } from "./dataGateway/peerView";
 import { watchVisibleRecurringReport } from "./hooks/watchVisibleRecurringReport";
 import { useClock } from "./hooks/useClock";
 import { useAppSync, type RemoteRestoreState } from "./hooks/useAppSync";
@@ -304,7 +304,12 @@ function createBlankStartSessionDraft(): StartSessionDraft {
   };
 }
 
+type RegisterSummary = import("./dataGateway/normalizedBillRegister").BillRegisterSummary;
+type RegisterAction = "settle" | "writeOff" | "replace" | "refund";
+type FullRegisterPage = Awaited<ReturnType<typeof loadNormalizedBillRegisterPage>>;
 interface NormalizedBillRegisterState {
+  summaries?: RegisterSummary[];
+  paymentDates?: Pick<Payment,"billId"|"createdAt">[];
   bills: Bill[];
   relatedBills: Bill[];
   payments: Payment[];
@@ -593,6 +598,17 @@ export default function App() {
   });
   const [replacementItemForm, setReplacementItemForm] = useState({ sellableOptionId: "", quantity: 1 });
   const [sessionItemForm, setSessionItemForm] = useState<SessionItemFormState>({});
+  const [registerSubview, setRegisterSubview] = useState<"bills" | "receivables">("bills");
+  const [registerIntent, setRegisterIntent] = useState<{ id: string; action: RegisterAction; key: string }>();
+  const consumedRegisterIntent = useRef<typeof registerIntent>(undefined);
+  const [verifiedRegisterDetail, setVerifiedRegisterDetail] = useState<{
+    key: string;
+    id: string;
+    page: FullRegisterPage;
+    intent?: typeof registerIntent;
+    generation: number;
+  }>();
+  const [detailFailure, setDetailFailure] = useState<{ key: string; id: string }>();
   const [selectedReceiptBillId, setSelectedReceiptBillId] = useState<string | null>(null);
   const [billRegisterFocus, setBillRegisterFocus] = useState<{ token: number; search: string } | null>(null);
   const [normalizedBillRegisterQuery, setNormalizedBillRegisterQuery] = useState<BillRegisterServerQuery>({});
@@ -1452,7 +1468,7 @@ export default function App() {
   // Revenue is attributed to the business day of the session/tab start time,
   // not the bill issue time. Bills issued after midnight (before 7 AM) belong
   // to the previous business day.
-  function getBillBusinessDate(bill: Bill): string {
+  function getBillBusinessDate(bill: Pick<Bill,"id"|"sessionId"|"issuedAt">): string {
     const session = bill.sessionId ? sessionById.get(bill.sessionId) : undefined;
     if (session) return toBusinessDayKey(session.startedAt);
     const tab = tabByBillId.get(bill.id);
@@ -2144,6 +2160,7 @@ export default function App() {
       return;
     }
     if (BACKEND_FEATURE_FLAGS.normalizedPeerRecovery && displayedVenue) {
+      if (registerSubview==="receivables") return;
       const key = normalizedBillRegisterQueryKey;
       if (historicRegisterKey.current === key) return;
       historicRegisterKey.current = undefined;
@@ -2156,7 +2173,6 @@ export default function App() {
       });
       return watchPeerView(async signal => {
         if (historicRegisterKey.current === key) return;
-        const before = appDataRef.current;
         const localGeneration = confirmedFinancialGeneration.current;
         const {digest: nextDigest, page} = await readPeerRegister(displayedVenue, normalizedBillRegisterQuery, limit, digest, signal);
         if (signal.aborted || historicRegisterKey.current === key || key !== normalizedBillRegisterQueryKeyRef.current ||
@@ -2166,11 +2182,8 @@ export default function App() {
         // a newer push schedules the next read without starving a busy register.
         if (localGeneration !== confirmedFinancialGeneration.current) return;
         if (page) {
-          // The visible register came from one authoritative snapshot. Keep separate
-          // app rows that were hydrated after the register read began.
-          if (before.bills === appDataRef.current.bills && before.payments === appDataRef.current.payments)
-            hydrateNormalizedBillRegisterPage(page);
-          setNormalizedBillRegisterState({ ...page, loaded: true, loading: false, loadingMore: false, error: "", queryKey: key });
+          setNormalizedBillRegisterState({ ...page, bills:[], payments:[], relatedBills:[],
+            loaded: true, loading: false, loadingMore: false, error: "", queryKey: key });
         } else setNormalizedBillRegisterState(prev => prev.error ? { ...prev, error: "", loading: false } : prev);
         digest = nextDigest;
         lastPeerCheck.current = Date.now();
@@ -2240,7 +2253,7 @@ export default function App() {
     canViewBillRegister,
     normalizedBillHistoryReadsEnabled,
     normalizedBillRegisterQuery,
-    displayedVenue, peerRole, peerRegisterDepth, markPeerStale,
+    displayedVenue, peerRole, peerRegisterDepth, markPeerStale, registerSubview,
     normalizedBillRegisterQueryKey,
     normalizedBillRegisterRefreshSignal,
     hydrateNormalizedBillRegisterPage
@@ -2255,7 +2268,7 @@ export default function App() {
     ) {
       return;
     }
-    if (BACKEND_FEATURE_FLAGS.normalizedPeerRecovery && normalizedBillRegisterState.bills.length + BILL_REGISTER_PAGE_SIZE <= 5000 &&
+    if (BACKEND_FEATURE_FLAGS.normalizedPeerRecovery && (normalizedBillRegisterState.summaries?.length ?? normalizedBillRegisterState.bills.length) + BILL_REGISTER_PAGE_SIZE <= 5000 &&
         historicRegisterKey.current !== normalizedBillRegisterQueryKey) {
       setNormalizedBillRegisterState(prev => ({ ...prev, loadingMore: true }));
       setPeerRegisterDepth(prev => ({ key: normalizedBillRegisterQueryKey,
@@ -2286,6 +2299,8 @@ export default function App() {
           }
           return {
             ...previous,
+            summaries: previous.summaries ? [...previous.summaries, ...page.bills.filter(b=>!previous.summaries!.some(s=>s.id===b.id))] : undefined,
+            paymentDates: previous.paymentDates ? [...previous.paymentDates,...page.payments] : undefined,
             bills: mergeBillsById(page.bills, previous.bills),
             relatedBills: mergeBillsById(page.relatedBills, previous.relatedBills),
             payments: mergePaymentsById(page.payments, previous.payments),
@@ -2323,7 +2338,7 @@ export default function App() {
     normalizedBillRegisterQueryKey,
     normalizedBillRegisterState.loading,
     normalizedBillRegisterState.loadingMore,
-    normalizedBillRegisterState.nextCursor, normalizedBillRegisterState.bills.length,
+    normalizedBillRegisterState.nextCursor, normalizedBillRegisterState.bills.length, normalizedBillRegisterState.summaries?.length,
     hydrateNormalizedBillRegisterPage
   ]);
 
@@ -8231,7 +8246,136 @@ export default function App() {
     !normalizedBillRegisterState.loading &&
     !normalizedBillRegisterState.error &&
     normalizedBillRegisterState.queryKey === normalizedBillRegisterQueryKey;
-  const billRegisterBills = normalizedBillHistoryReadsEnabled ? normalizedBillRegisterState.bills : appData.bills;
+  const compactRegister =
+    normalizedBillHistoryReadsEnabled &&
+    BACKEND_FEATURE_FLAGS.normalizedPeerRecovery &&
+    !!displayedVenue &&
+    activeTab === "bills";
+  const scopedSummaries =
+    compactRegister && normalizedBillRegisterState.queryKey === normalizedBillRegisterQueryKey
+      ? normalizedBillRegisterState.summaries
+      : undefined;
+  const billRegisterBills = compactRegister
+    ? (scopedSummaries ?? [])
+    : normalizedBillHistoryReadsEnabled
+      ? normalizedBillRegisterState.bills
+      : appData.bills;
+  const detailId = scopedSummaries?.find((b) => b.id === selectedReceiptBillId)?.id ?? scopedSummaries?.[0]?.id;
+  useEffect(() => {
+    setRegisterIntent(undefined);
+    setVerifiedRegisterDetail(undefined);
+    setDetailFailure(undefined);
+  }, [compactRegister, normalizedBillRegisterQueryKey]);
+  const detailRequest = useRef({ key: normalizedBillRegisterQueryKey, id: detailId, intent: registerIntent });
+  detailRequest.current = { key: normalizedBillRegisterQueryKey, id: detailId, intent: registerIntent };
+  useEffect(() => {
+    if (
+      !compactRegister ||
+      registerSubview !== "bills" ||
+      !canViewBillRegister ||
+      !detailId ||
+      !displayedVenue ||
+      !activeUserId
+    )
+      return;
+    const key = normalizedBillRegisterQueryKey;
+    let digest: string | null = null;
+    const current = () =>
+      detailRequest.current.key === key &&
+      detailRequest.current.id === detailId &&
+      detailRequest.current.intent === registerIntent &&
+      displayedOrganizationRef.current === displayedVenue &&
+      activeUserIdRef.current === activeUserId;
+    return watchPeerView(
+      async (signal) => {
+        const generation = confirmedFinancialGeneration.current;
+        const before = appDataRef.current;
+        const response = await readPeerBillDetail(displayedVenue, detailId, digest, signal);
+        if (signal.aborted || !current()) return;
+        if (
+          generation !== confirmedFinancialGeneration.current ||
+          before.bills !== appDataRef.current.bills ||
+          before.payments !== appDataRef.current.payments
+        ) {
+          digest = null;
+          return;
+        }
+        if (response.page) {
+          if (response.page.bills[0]?.id !== detailId) {
+            consumedRegisterIntent.current = registerIntent;
+            setDetailFailure({ key, id: detailId });
+            setVerifiedRegisterDetail(undefined);
+            digest = null;
+            return;
+          }
+          hydrateNormalizedBillRegisterPage(response.page);
+          setVerifiedRegisterDetail({ key, id: detailId, page: response.page, intent: registerIntent, generation });
+        }
+        setDetailFailure(undefined);
+        digest = response.digest;
+      },
+      () => {
+        if (current()) {
+          digest = null;
+          consumedRegisterIntent.current = registerIntent;
+          setDetailFailure({ key, id: detailId });
+        }
+      },
+      displayedVenue
+    );
+  }, [
+    compactRegister,
+    registerSubview,
+    canViewBillRegister,
+    activeUserId,
+    displayedVenue,
+    detailId,
+    registerIntent,
+    normalizedBillRegisterQueryKey,
+    hydrateNormalizedBillRegisterPage
+  ]);
+  const detailUnavailable = detailFailure?.key === normalizedBillRegisterQueryKey && detailFailure.id === detailId;
+  const detail =
+    compactRegister &&
+    !detailUnavailable &&
+    verifiedRegisterDetail?.key === normalizedBillRegisterQueryKey &&
+    verifiedRegisterDetail.id === detailId
+      ? verifiedRegisterDetail.page
+      : undefined;
+  useEffect(() => {
+    if (
+      !registerIntent ||
+      registerIntent === consumedRegisterIntent.current ||
+      !detail ||
+      !normalizedBillRegisterDisplayEnabled ||
+      registerIntent !== verifiedRegisterDetail?.intent ||
+      registerIntent.key !== normalizedBillRegisterQueryKey ||
+      registerIntent.id !== detailId ||
+      verifiedRegisterDetail.generation !== confirmedFinancialGeneration.current
+    )
+      return;
+    consumedRegisterIntent.current = registerIntent;
+    const bill = detail.bills[0];
+    if (bill?.id !== registerIntent.id) return;
+    if (bill.status === "pending" && registerIntent.action === "settle" && canSettlePendingBills)
+      setSettlementDraft({ billId: bill.id, paymentMode: "cash", cashAmount: 0, upiAmount: 0 });
+    if (bill.status === "pending" && registerIntent.action === "writeOff" && canVoidRefundBills)
+      setVoidPendingDraft({ billId: bill.id, reason: "" });
+    if (bill.status === "issued" && registerIntent.action === "replace" && canReplaceIssuedBills)
+      openBillReplacement(bill.id);
+    if (bill.status === "issued" && registerIntent.action === "refund" && canVoidRefundBills) voidOrRefundBill(bill.id);
+  }, [
+    registerIntent,
+    detail,
+    detailId,
+    verifiedRegisterDetail,
+    normalizedBillRegisterDisplayEnabled,
+    normalizedBillRegisterQueryKey,
+    canSettlePendingBills,
+    canVoidRefundBills,
+    canReplaceIssuedBills
+  ]);
+
   const billRegisterPayments = normalizedBillHistoryReadsEnabled ? normalizedBillRegisterState.payments : appData.payments;
   const billRegisterBusinessDates = normalizedBillRegisterDisplayEnabled
     ? billRegisterBills.reduce<Record<string, string>>((dates, bill) => {
@@ -8240,20 +8384,28 @@ export default function App() {
       }, {})
     : billBusinessDates;
   const billRegisterPaymentBusinessDates = normalizedBillRegisterDisplayEnabled
-    ? billRegisterPayments.reduce<Record<string, string[]>>((datesByBill, payment) => {
+    ? (normalizedBillRegisterState.paymentDates ?? billRegisterPayments).reduce<Record<string, string[]>>((datesByBill, payment) => {
         const dates = datesByBill[payment.billId] ?? [];
         dates.push(toBusinessDayKey(payment.createdAt));
         datesByBill[payment.billId] = dates;
         return datesByBill;
       }, {})
     : billPaymentBusinessDates;
-  const billRegisterReceiptBills = normalizedBillHistoryReadsEnabled
-    ? mergeBillsById(normalizedBillRegisterState.relatedBills, billRegisterBills)
+  const billRegisterReceiptBills = compactRegister ? detail ? mergeBillsById(detail.relatedBills,detail.bills) : [] : normalizedBillHistoryReadsEnabled
+    ? mergeBillsById(normalizedBillRegisterState.relatedBills, normalizedBillRegisterState.bills)
     : appData.bills;
-  const billRegisterReceiptPayments = normalizedBillHistoryReadsEnabled ? billRegisterPayments : appData.payments;
-  const selectedReceiptBill = normalizedBillHistoryReadsEnabled
-    ? billRegisterBills.find((bill) => bill.id === selectedReceiptBillId) ?? billRegisterBills[0] ?? null
-    : appData.bills.find((bill) => bill.id === selectedReceiptBillId) ?? appData.bills[0] ?? null;
+  const billRegisterReceiptPayments = compactRegister
+    ? (detail?.payments ?? [])
+    : normalizedBillHistoryReadsEnabled
+      ? billRegisterPayments
+      : appData.payments;
+  const selectedReceiptBill = compactRegister
+    ? (detail?.bills[0] ?? null)
+    : normalizedBillHistoryReadsEnabled
+      ? (normalizedBillRegisterState.bills.find((bill) => bill.id === selectedReceiptBillId) ??
+        normalizedBillRegisterState.bills[0] ??
+        null)
+      : (appData.bills.find((bill) => bill.id === selectedReceiptBillId) ?? appData.bills[0] ?? null);
   const receiptPreviewModel = selectedReceiptBill
     ? buildReceiptPreviewModel(appData.businessProfile, selectedReceiptBill, billRegisterReceiptBills, billRegisterReceiptPayments)
     : null;
@@ -8547,7 +8699,140 @@ export default function App() {
   const occupiedItems = appData.inventoryItems.filter((item) => item.active && getInventoryState(item) === "occupied");
   const pendingBills = appData.bills.filter((b) => b.status === "pending");
   const totalAmountDue = pendingBills.reduce((sum, b) => sum + b.amountDue, 0);
-  const pendingReceivableGroups = getPendingReceivableGroups(pendingBills, billBusinessDates, currentBusinessDay);
+  const receivablesScope =
+    compactRegister && canViewBillRegister && registerSubview === "receivables"
+      ? JSON.stringify([activeUserId, displayedVenue, peerRole])
+      : undefined;
+  const [verifiedReceivables, setVerifiedReceivables] = useState<{ scope: string; bills: Bill[] }>();
+  const [receivablesNotice, setReceivablesNotice] = useState("");
+  const latestReceivables = useRef<typeof verifiedReceivables>(undefined);
+  const groupRequest = useRef<AbortController | undefined>(undefined);
+  const groupDraft = useRef<{ scope: string; expected: Map<string, number> } | undefined>(undefined);
+  const receivablesScopeRef = useRef(receivablesScope);
+  receivablesScopeRef.current = receivablesScope;
+  const dismissVerifiedGroup = useCallback(() => {
+    const owned = groupDraft.current;
+    if (!owned) return;
+    groupDraft.current = undefined;
+    const matches = (ids?: string[]) =>
+      ids?.length === owned.expected.size && ids.every((id) => owned.expected.has(id));
+    setSettlementDraft((draft) => (matches(draft?.billIds) ? null : draft));
+    setVoidPendingGroupDraft((draft) => (matches(draft?.billIds) ? null : draft));
+  }, []);
+  useEffect(() => {
+    if (!receivablesScope || !displayedVenue) return;
+    latestReceivables.current = undefined;
+    setVerifiedReceivables(undefined);
+    setReceivablesNotice("Checking pending bills…");
+    const stop = watchPeerView(
+      async (signal) => {
+        const generation = confirmedFinancialGeneration.current;
+        const fresh = await loadNormalizedPendingBills({ organizationId: displayedVenue, signal });
+        if (
+          signal.aborted ||
+          receivablesScopeRef.current !== receivablesScope ||
+          generation !== confirmedFinancialGeneration.current
+        )
+          return;
+        latestReceivables.current = { scope: receivablesScope, bills: fresh };
+        setVerifiedReceivables(latestReceivables.current);
+        setReceivablesNotice("");
+        const draft = groupDraft.current;
+        if (
+          draft &&
+          draft.scope === receivablesScope &&
+          [...draft.expected].some(([id, due]) => fresh.find((bill) => bill.id === id)?.amountDue !== due)
+        ) {
+          dismissVerifiedGroup();
+          setReceivablesNotice("Selected balances changed. Review the remaining bills.");
+        }
+      },
+      () => {
+        latestReceivables.current = undefined;
+        setVerifiedReceivables(undefined);
+        groupRequest.current?.abort();
+        dismissVerifiedGroup();
+        setReceivablesNotice("Could not verify pending bills. Checking again.");
+      },
+      displayedVenue
+    );
+    return () => {
+      stop();
+      groupRequest.current?.abort();
+      groupRequest.current = undefined;
+      latestReceivables.current = undefined;
+      dismissVerifiedGroup();
+    };
+  }, [receivablesScope, displayedVenue, dismissVerifiedGroup]);
+  useEffect(() => {
+    if (!settlementDraft?.billIds && !voidPendingGroupDraft) groupDraft.current = undefined;
+  }, [settlementDraft, voidPendingGroupDraft]);
+  async function openReceivableAction(ids: string[], action: "settle" | "writeOff", label = "") {
+    if (!receivablesScope || !displayedVenue || verifiedReceivables?.scope !== receivablesScope || !ids.length) return;
+    if (action === "settle" ? !canSettlePendingBills : !canVoidRefundBills) return;
+    groupRequest.current?.abort();
+    const request = new AbortController();
+    groupRequest.current = request;
+    const expected = new Map(
+      verifiedReceivables.bills.filter((b) => ids.includes(b.id)).map((b) => [b.id, b.amountDue])
+    );
+    if (expected.size !== new Set(ids).size) {
+      setReceivablesNotice("Selected balances changed. Review the remaining bills.");
+      return;
+    }
+    const generation = confirmedFinancialGeneration.current;
+    const before = appDataRef.current;
+    const scope = receivablesScope;
+    const checked: Bill[] = [],
+      payments: Payment[] = [];
+    try {
+      setReceivablesNotice("Checking selected bills…");
+      for (let start = 0; start < ids.length; start += 4) {
+        const batch = ids.slice(start, start + 4);
+        const results = await Promise.all(
+          batch.map((id) => readPeerBillDetail(displayedVenue!, id, null, request.signal))
+        );
+        for (const [i, result] of results.entries()) {
+          const bill = result.page?.bills[0];
+          if (!bill || bill.id !== batch[i] || bill.status !== "pending" || bill.amountDue !== expected.get(bill.id))
+            throw new Error("selection changed");
+          checked.push(bill);
+          payments.push(...result.page!.payments);
+        }
+      }
+      if (request.signal.aborted || receivablesScopeRef.current !== scope) return;
+      const latest = latestReceivables.current;
+      if (
+        !latest ||
+        latest.scope !== scope ||
+        [...expected].some(([id, due]) => latest.bills.find((b) => b.id === id)?.amountDue !== due)
+      )
+        throw new Error("selection changed");
+      if (
+        generation !== confirmedFinancialGeneration.current ||
+        before.bills !== appDataRef.current.bills ||
+        before.payments !== appDataRef.current.payments
+      )
+        throw new Error("selection changed");
+      hydrateNormalizedBillRegisterPage({ bills: checked, payments });
+      groupDraft.current = { scope, expected };
+      setReceivablesNotice("");
+      if (action === "settle") setSettlementDraft({ billIds: ids, paymentMode: "cash", cashAmount: 0, upiAmount: 0 });
+      else setVoidPendingGroupDraft({ billIds: ids, customerLabel: label, reason: "" });
+    } catch {
+      if (!request.signal.aborted && receivablesScopeRef.current === scope)
+        setReceivablesNotice("Could not verify the selected balances. Review the bills and retry.");
+    }
+  }
+  const pendingReceivableGroups = getPendingReceivableGroups(
+    receivablesScope
+      ? verifiedReceivables?.scope === receivablesScope
+        ? verifiedReceivables.bills
+        : []
+      : pendingBills,
+    billBusinessDates,
+    currentBusinessDay
+  );
   const clientPendingRevenue = sumBy(
     filteredBills.filter((b) => b.status === "pending"),
     (b) => b.amountDue
@@ -9073,6 +9358,8 @@ export default function App() {
             allBills={billRegisterReceiptBills}
             allPayments={billRegisterReceiptPayments}
             receivableGroups={pendingReceivableGroups}
+            onSubviewChange={setRegisterSubview}
+            receivablesNotice={receivablesScope ? receivablesNotice : undefined}
             receivableFocusToken={billRegisterFocus?.token}
             receivableFocusSearch={billRegisterFocus?.search}
             canReplaceIssuedBills={canReplaceIssuedBills}
@@ -9094,11 +9381,39 @@ export default function App() {
                   }
                 : undefined
             }
-            onSelectReceiptBill={setSelectedReceiptBillId}
-            onSettlePendingBill={(billId) => setSettlementDraft({ billId, paymentMode: "cash", cashAmount: 0, upiAmount: 0 })}
-            onSettlePendingBills={(billIds) => setSettlementDraft({ billIds, paymentMode: "cash", cashAmount: 0, upiAmount: 0 })}
+            detailStatus={
+              compactRegister && detailId && !detail
+                ? detailUnavailable
+                  ? "Could not verify this bill. Checking again."
+                  : "Loading bill details…"
+                : undefined
+            }
+            onRegisterAction={
+              compactRegister
+                ? (id, action) => {
+                    setSelectedReceiptBillId(id);
+                    setRegisterIntent({ id, action, key: normalizedBillRegisterQueryKey });
+                  }
+                : undefined
+            }
+            onSelectReceiptBill={(id) => {
+              setRegisterIntent(undefined);
+              setSelectedReceiptBillId(id);
+            }}
+            onSettlePendingBill={(billId) =>
+              setSettlementDraft({ billId, paymentMode: "cash", cashAmount: 0, upiAmount: 0 })
+            }
+            onSettlePendingBills={(billIds) =>
+              receivablesScope
+                ? void openReceivableAction(billIds, "settle")
+                : setSettlementDraft({ billIds, paymentMode: "cash", cashAmount: 0, upiAmount: 0 })
+            }
             onVoidPendingBill={(billId) => setVoidPendingDraft({ billId, reason: "" })}
-            onVoidPendingBills={(billIds, customerLabel) => setVoidPendingGroupDraft({ billIds, customerLabel, reason: "" })}
+            onVoidPendingBills={(billIds, customerLabel) =>
+              receivablesScope
+                ? void openReceivableAction(billIds, "writeOff", customerLabel)
+                : setVoidPendingGroupDraft({ billIds, customerLabel, reason: "" })
+            }
             onOpenBillReplacement={openBillReplacement}
             onVoidOrRefundBill={voidOrRefundBill}
           />

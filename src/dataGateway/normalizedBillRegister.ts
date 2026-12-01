@@ -73,6 +73,7 @@ export interface NormalizedBillPatchQuery {
 }
 
 export interface NormalizedPendingBillsQuery {
+  signal?: AbortSignal;
   organizationId?: string;
   customerId?: string;
   customerName?: string;
@@ -342,6 +343,85 @@ export function mapNormalizedBillDiscount(row: BillDiscountRow | BillLineDiscoun
   };
 }
 
+export type BillRegisterSummary = Pick<
+  Bill,
+  | "id"
+  | "billNumber"
+  | "status"
+  | "issuedAt"
+  | "customerName"
+  | "customerPhone"
+  | "customerId"
+  | "sessionId"
+  | "stationId"
+  | "amountPaid"
+  | "amountDue"
+  | "total"
+  | "paymentMode"
+>;
+type SummaryRow = Pick<
+  BillRow,
+  | "id"
+  | "bill_number"
+  | "status"
+  | "issued_at"
+  | "created_at_source"
+  | "customer_name"
+  | "customer_phone"
+  | "customer_id"
+  | "session_id"
+  | "station_id"
+  | "amount_paid"
+  | "amount_due"
+  | "total"
+  | "payment_mode"
+  | "raw_data"
+>;
+
+function mapRegisterSummary(row: SummaryRow): BillRegisterSummary {
+  const raw = toRecord(row.raw_data);
+  return {
+    id: row.id,
+    billNumber: row.bill_number,
+    status: toStringValue(raw.status, row.status) as BillStatus,
+    issuedAt: toStringValue(raw.issuedAt, row.issued_at ?? row.created_at_source ?? ""),
+    customerId: toOptionalString(raw.customerId) ?? toOptionalString(row.customer_id),
+    customerName: toOptionalString(raw.customerName) ?? toOptionalString(row.customer_name),
+    customerPhone: toOptionalString(raw.customerPhone) ?? toOptionalString(row.customer_phone),
+    paymentMode: toStringValue(raw.paymentMode, row.payment_mode ?? "cash") as BillPaymentMode,
+    sessionId: toOptionalString(raw.sessionId) ?? toOptionalString(row.session_id),
+    stationId: toOptionalString(raw.stationId) ?? toOptionalString(row.station_id),
+    amountPaid: toNumberValue(raw.amountPaid, row.amount_paid),
+    amountDue: toNumberValue(raw.amountDue, row.amount_due),
+    total: toNumberValue(raw.total, row.total)
+  };
+}
+export function buildCompactRegisterPage(projection: {
+  billRows: SummaryRow[];
+  paymentRows: Pick<PaymentRow, "bill_id" | "paid_at" | "raw_data">[];
+  hasMore: boolean;
+}) {
+  if (
+    !Array.isArray(projection.billRows) ||
+    !Array.isArray(projection.paymentRows) ||
+    typeof projection.hasMore !== "boolean"
+  )
+    throw new Error("Incomplete register response.");
+  const last = projection.billRows.at(-1);
+  return {
+    summaries: projection.billRows.map(mapRegisterSummary),
+    paymentDates: projection.paymentRows.map((row) => {
+      const raw = toRecord(row.raw_data);
+      return {
+        billId: toStringValue(raw.billId, row.bill_id ?? ""),
+        createdAt: toStringValue(raw.createdAt, row.paid_at ?? "")
+      };
+    }),
+    hasMore: projection.hasMore,
+    nextCursor: projection.hasMore && last?.issued_at ? { id: last.id, issuedAt: last.issued_at } : undefined
+  };
+}
+
 export function mapNormalizedBill(row: BillRow, params: {
   lines?: BillLine[];
   lineDiscounts?: AppliedDiscount[];
@@ -349,35 +429,23 @@ export function mapNormalizedBill(row: BillRow, params: {
 } = {}): Bill {
   const raw = toRecord(row.raw_data);
   const bill: Bill = {
-    id: row.id,
-    billNumber: row.bill_number,
-    status: toStringValue(raw.status, row.status) as BillStatus,
+    ...mapRegisterSummary(row),
     createdAt: toStringValue(raw.createdAt, row.created_at_source ?? row.issued_at ?? ""),
-    issuedAt: toStringValue(raw.issuedAt, row.issued_at ?? row.created_at_source ?? ""),
     issuedByUserId: toStringValue(raw.issuedByUserId, row.issued_by_user_id ?? ""),
-    customerId: toOptionalString(raw.customerId) ?? toOptionalString(row.customer_id),
-    customerName: toOptionalString(raw.customerName) ?? toOptionalString(row.customer_name),
-    customerPhone: toOptionalString(raw.customerPhone) ?? toOptionalString(row.customer_phone),
-    paymentMode: toStringValue(raw.paymentMode, row.payment_mode ?? "cash") as BillPaymentMode,
     ...(!toOptionalString(raw.paymentMode) && !toOptionalString(row.payment_mode) || raw.receiptPaymentModeUnverified === true
       ? { receiptPaymentModeUnverified: true as const }
       : {}),
-    stationId: toOptionalString(raw.stationId) ?? toOptionalString(row.station_id),
-    sessionId: toOptionalString(raw.sessionId) ?? toOptionalString(row.session_id),
     ...(raw.receiptBalanceUnverified === true ||
         unverifiedReceiptValue(raw.amountPaid, row.amount_paid) ||
         unverifiedReceiptValue(raw.amountDue, row.amount_due) ||
         unverifiedReceiptValue(raw.total, row.total)
       ? { receiptBalanceUnverified: true as const }
       : {}),
-    amountPaid: toNumberValue(raw.amountPaid, row.amount_paid),
-    amountDue: toNumberValue(raw.amountDue, row.amount_due),
     subtotal: toNumberValue(raw.subtotal, row.subtotal),
     totalDiscountAmount: toNumberValue(raw.totalDiscountAmount, row.total_discount_amount),
     billDiscountAmount: toNumberValue(raw.billDiscountAmount, row.bill_discount_amount),
     roundOffEnabled: toBooleanValue(raw.roundOffEnabled, row.round_off_enabled),
     roundOffAmount: toNumberValue(raw.roundOffAmount, row.round_off_amount),
-    total: toNumberValue(raw.total, row.total),
     lineDiscounts: params.lineDiscounts ?? [],
     billDiscount: params.billDiscount,
     lines: params.lines ?? [],
@@ -604,16 +672,17 @@ export async function loadNormalizedPendingBills(
   let billRows: BillRow[] = [];
   let offset = 0;
   while (true) {
+    const request = client
+      .from("bills")
+      .select(BILL_SELECT_COLUMNS)
+      .eq("organization_id", organizationId)
+      .eq("status", "pending")
+      .gt("amount_due", 0)
+      .order("issued_at", { ascending: false })
+      .order("id", { ascending: false })
+      .range(offset, offset + PENDING_BILLS_PAGE_SIZE - 1);
     const pageRows = await readMany<BillRow>(
-      client
-        .from("bills")
-        .select(BILL_SELECT_COLUMNS)
-        .eq("organization_id", organizationId)
-        .eq("status", "pending")
-        .gt("amount_due", 0)
-        .order("issued_at", { ascending: false })
-        .order("id", { ascending: false })
-        .range(offset, offset + PENDING_BILLS_PAGE_SIZE - 1),
+      query.signal ? request.abortSignal(query.signal) : request,
       "loading pending bill summaries"
     );
     billRows = [...billRows, ...pageRows];

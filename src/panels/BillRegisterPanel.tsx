@@ -5,6 +5,7 @@ import type { ReceiptPreviewModel } from "../exporters";
 import { receiptHtml } from "../exporters";
 import { currency, formatDateTime, toBusinessDayKey, toLocalDateKey, addDays } from "../utils";
 
+type BillSummary = import("../dataGateway/normalizedBillRegister").BillRegisterSummary;
 type QuickFilter = "all" | "pending" | "today" | "yesterday" | "this_week" | "issued" | "voided";
 type RegisterView = "bills" | "receivables";
 type BillRegisterServerQuery = Omit<NormalizedBillRegisterQuery, "cursor" | "limit" | "organizationId">;
@@ -50,7 +51,9 @@ function useDebouncedValue<T>(value: T, delayMs: number): T {
 }
 
 export function BillRegisterPanel(props: {
-  bills: Bill[];
+  bills: BillSummary[];
+  detailStatus?: string;
+  onRegisterAction?: (id: string, action: "settle" | "writeOff" | "replace" | "refund") => void;
   billBusinessDates: Record<string, string>;
   billPaymentBusinessDates: Record<string, string[]>;
   stations: Station[];
@@ -61,6 +64,8 @@ export function BillRegisterPanel(props: {
   allBills: Bill[];
   allPayments: Payment[];
   receivableGroups: PendingReceivableGroup[];
+  onSubviewChange?: (view: RegisterView) => void;
+  receivablesNotice?: string;
   receivableFocusToken?: number;
   receivableFocusSearch?: string;
   canReplaceIssuedBills: boolean;
@@ -87,6 +92,7 @@ export function BillRegisterPanel(props: {
   onVoidOrRefundBill: (billId: string) => void;
 }) {
   const [registerView, setRegisterView] = useState<RegisterView>("bills");
+  useEffect(() => props.onSubviewChange?.(registerView), [registerView, props.onSubviewChange]);
   const [quickFilter, setQuickFilter] = useState<QuickFilter>("all");
   const [search, setSearch] = useState("");
   const [filterStatus, setFilterStatus] = useState<BillStatus | "">("");
@@ -116,8 +122,8 @@ export function BillRegisterPanel(props: {
 
   const filteredBills = useMemo(() => {
     let list = props.bills;
-    const bdate = (b: Bill) => props.billBusinessDates[b.id] ?? toBusinessDayKey(b.issuedAt);
-    const hasBillOrPaymentInRange = (bill: Bill, fromDate: string, toDate: string) => {
+    const bdate = (b: BillSummary) => props.billBusinessDates[b.id] ?? toBusinessDayKey(b.issuedAt);
+    const hasBillOrPaymentInRange = (bill: BillSummary, fromDate: string, toDate: string) => {
       const billDate = bdate(bill);
       if (billDate >= fromDate && billDate <= toDate) {
         return true;
@@ -253,13 +259,22 @@ export function BillRegisterPanel(props: {
     { id: "voided", label: "Voided" },
   ];
 
-  const stationSource = (bill: Bill) =>
+  const registerAction = (id: string, action: "settle" | "writeOff" | "replace" | "refund") => {
+    if (props.onRegisterAction) return props.onRegisterAction(id, action);
+    return {
+      settle: props.onSettlePendingBill,
+      writeOff: props.onVoidPendingBill,
+      replace: props.onOpenBillReplacement,
+      refund: props.onVoidOrRefundBill
+    }[action](id);
+  };
+  const stationSource = (bill: BillSummary) =>
     bill.stationId
       ? props.stations.find((s) => s.id === bill.stationId)?.name ?? "Station"
       : "Customer Tab";
 
   const selectedBillIdsForGroup = (group: PendingReceivableGroup) =>
-    selectedReceivableBillIds[group.id] ?? group.bills.map((bill) => bill.id);
+    group.bills.map(bill => bill.id).filter(id => !selectedReceivableBillIds[group.id] || selectedReceivableBillIds[group.id].includes(id));
 
   const selectedDueForGroup = (group: PendingReceivableGroup) => {
     const selectedIds = new Set(selectedBillIdsForGroup(group));
@@ -320,6 +335,7 @@ export function BillRegisterPanel(props: {
             Receivables ({props.receivableGroups.length})
           </button>
         </div>
+        {props.receivablesNotice && <p role="status">{props.receivablesNotice}</p>}
         <div className="bill-register-filter-bar">
           <input
             type="search"
@@ -560,16 +576,16 @@ export function BillRegisterPanel(props: {
                     <td>
                       <div className="button-row dense" onClick={(e) => e.stopPropagation()}>
                         {bill.status === "pending" && props.canSettlePendingBills && (
-                          <button className="ghost-button" type="button" disabled={!normalizedRowsActionable} onClick={() => props.onSettlePendingBill(bill.id)}>Settle</button>
+                          <button className="ghost-button" type="button" disabled={!normalizedRowsActionable} onClick={() => registerAction(bill.id, "settle")}>Settle</button>
                         )}
                         {bill.status === "pending" && props.canVoidRefundBills && (
-                          <button className="ghost-button danger" type="button" disabled={!normalizedRowsActionable} onClick={() => props.onVoidPendingBill(bill.id)}>Write Off</button>
+                          <button className="ghost-button danger" type="button" disabled={!normalizedRowsActionable} onClick={() => registerAction(bill.id, "writeOff")}>Write Off</button>
                         )}
                         {bill.status === "issued" && props.canReplaceIssuedBills && (
-                          <button className="ghost-button" type="button" disabled={!normalizedRowsActionable} onClick={() => props.onOpenBillReplacement(bill.id)}>Replace</button>
+                          <button className="ghost-button" type="button" disabled={!normalizedRowsActionable} onClick={() => registerAction(bill.id, "replace")}>Replace</button>
                         )}
                         {bill.status === "issued" && props.canVoidRefundBills && (
-                          <button className="ghost-button danger" type="button" disabled={!normalizedRowsActionable} onClick={() => props.onVoidOrRefundBill(bill.id)}>Void</button>
+                          <button className="ghost-button danger" type="button" disabled={!normalizedRowsActionable} onClick={() => registerAction(bill.id, "refund")}>Void</button>
                         )}
                       </div>
                     </td>
@@ -611,7 +627,7 @@ export function BillRegisterPanel(props: {
               />
             ) : (
               <div className="bill-register-empty">
-                <p className="muted">Select a bill from the list to preview its receipt.</p>
+                <p className="muted">{props.detailStatus ?? "Select a bill from the list to preview its receipt."}</p>
               </div>
             )}
           </div>
@@ -619,22 +635,22 @@ export function BillRegisterPanel(props: {
           {selected && (
             <div className="bill-register-preview-actions">
               {selected.status === "pending" && props.canSettlePendingBills && (
-                <button className="primary-button" type="button" disabled={!normalizedRowsActionable} onClick={() => props.onSettlePendingBill(selected.id)}>
+                <button className="primary-button" type="button" disabled={!normalizedRowsActionable} onClick={() => registerAction(selected.id, "settle")}>
                   Settle Bill
                 </button>
               )}
               {selected.status === "pending" && props.canVoidRefundBills && (
-                <button className="danger-button" type="button" disabled={!normalizedRowsActionable} onClick={() => props.onVoidPendingBill(selected.id)}>
+                <button className="danger-button" type="button" disabled={!normalizedRowsActionable} onClick={() => registerAction(selected.id, "writeOff")}>
                   Write Off
                 </button>
               )}
               {selected.status === "issued" && props.canReplaceIssuedBills && (
-                <button className="secondary-button" type="button" disabled={!normalizedRowsActionable} onClick={() => props.onOpenBillReplacement(selected.id)}>
+                <button className="secondary-button" type="button" disabled={!normalizedRowsActionable} onClick={() => registerAction(selected.id, "replace")}>
                   Replace Bill
                 </button>
               )}
               {selected.status === "issued" && props.canVoidRefundBills && (
-                <button className="danger-button" type="button" disabled={!normalizedRowsActionable} onClick={() => props.onVoidOrRefundBill(selected.id)}>
+                <button className="danger-button" type="button" disabled={!normalizedRowsActionable} onClick={() => registerAction(selected.id, "refund")}>
                   Void / Refund
                 </button>
               )}

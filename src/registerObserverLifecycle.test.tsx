@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import { useAppSync } from "./hooks/useAppSync";
+import { loadNormalizedPendingBills } from "./dataGateway";
 import { loadAppData } from "./storage";
-import { readPeerRegister } from "./dataGateway/peerView";
+import { readPeerRegister, readPeerBillDetail } from "./dataGateway/peerView";
 import App from "./App";
 
 vi.mock("./backend", async (original) => ({
@@ -13,6 +14,7 @@ vi.mock("./dataGateway", async (original) => {
   const module = await original<typeof import("./dataGateway")>();
   return {
     ...module,
+    loadNormalizedPendingBills:vi.fn(),
     resolveBackendFeatureFlags: () => ({
       ...module.resolveBackendFeatureFlags(),
       normalizedBootstrap: true,
@@ -24,7 +26,7 @@ vi.mock("./dataGateway", async (original) => {
 vi.mock("./hooks/useAppSync", () => ({ useAppSync: vi.fn() }));
 vi.mock("./dataGateway/peerView", async (original) => ({
   ...(await original<typeof import("./dataGateway/peerView")>()),
-  readPeerRegister: vi.fn()
+  readPeerRegister: vi.fn(), readPeerBillDetail:vi.fn()
 }));
 const bound = () => vi.mocked(useAppSync).mock.lastCall![0];
 const owner = { id: "qa-1", name: "QA", username: "qa", active: true, role: "admin" as const };
@@ -54,7 +56,7 @@ beforeEach(() => {
     .mockReset()
     .mockImplementation(async (_org, _q, _n, digest) => ({
       digest: "verified",
-      page: digest ? null : { bills: [], payments: [], relatedBills: [], hasMore: false }
+      page: digest ? null : { summaries: [], paymentDates: [], hasMore: false, nextCursor:undefined }
     }));
 });
 afterEach(() => {
@@ -96,4 +98,143 @@ it("restarts under a new venue, actor or role and releases the observer after ac
   await act(async () => window.dispatchEvent(new CustomEvent("bp-peer-bills", { detail: "org-B" })));
   expect(vi.mocked(readPeerRegister).mock.calls.length).toBe(calls);
   expect(screen.queryByRole("heading", { name: "Bill Register" })).toBeNull();
+});
+
+function fixtureBill(id: string, description: string) {
+  const stamp = "2026-12-01T10:00:00Z";
+  return {
+    id,
+    billNumber: id,
+    status: "pending" as const,
+    issuedAt: stamp,
+    createdAt: stamp,
+    issuedByUserId: owner.id,
+    customerName: "QA " + id,
+    paymentMode: "deferred" as const,
+    amountPaid: 0,
+    amountDue: 7,
+    subtotal: 7,
+    totalDiscountAmount: 0,
+    billDiscountAmount: 0,
+    roundOffEnabled: false,
+    roundOffAmount: 0,
+    total: 7,
+    receiptType: "digital" as const,
+    lineDiscounts: [],
+    lines: [
+      {
+        id: "line-" + id,
+        type: "inventory_item" as const,
+        description,
+        quantity: 1,
+        unitPrice: 7,
+        subtotal: 7,
+        discountAmount: 0,
+        total: 7
+      }
+    ]
+  };
+}
+function stubList(...ids: string[]) {
+  const summaries = ids.map((id) => {
+    const { lines, lineDiscounts, ...row } = fixtureBill(id, "must never appear from list");
+    return row;
+  });
+  vi.mocked(readPeerRegister).mockImplementation(async (_org, _query, _limit, digest) => ({
+    digest: "same-list",
+    page: digest ? null : { summaries, paymentDates: [], hasMore: false, nextCursor: undefined }
+  }));
+}
+function full(id: string, description: string) {
+  return {
+    digest: description,
+    page: { bills: [fixtureBill(id, description)], payments: [], relatedBills: [], hasMore: false }
+  };
+}
+function preview() {
+  return document.querySelector(".bill-register-receipt iframe, iframe[title]")?.getAttribute("srcdoc") ?? "";
+}
+it("publishes summaries before details, refreshes child-only changes and discards a superseded receipt", async () => {
+  stubList("QA-ONE", "QA-TWO");
+  let finish!: (response: Awaited<ReturnType<typeof readPeerBillDetail>>) => void;
+  vi.mocked(readPeerBillDetail)
+    .mockReset()
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        })
+    )
+    .mockResolvedValueOnce(full("QA-TWO", "original line"))
+    .mockResolvedValueOnce(full("QA-TWO", "corrected child line"));
+  await openRegister();
+  expect(await screen.findByText("QA-ONE", { selector: "td strong" })).toBeTruthy();
+  expect(preview()).toBe("");
+  await act(async () => screen.getByText("QA-TWO", { selector: "td strong" }).click());
+  await waitFor(() => expect(preview()).toContain("original line"));
+  await act(async () => finish(full("QA-ONE", "late selection")));
+  expect(preview()).not.toContain("late selection");
+  await act(async () => window.dispatchEvent(new CustomEvent("bp-peer-bills", { detail: "org-A" })));
+  await waitFor(() => expect(preview()).toContain("corrected child line"));
+  expect(vi.mocked(readPeerRegister).mock.lastCall?.[3]).toBe("same-list");
+  expect(vi.mocked(readPeerBillDetail).mock.lastCall?.slice(0, 3)).toEqual(["org-A", "QA-TWO", "original line"]);
+});
+it("requires a fresh exact detail before opening a bill action and permits retry after failure", async () => {
+  stubList("QA-ONE");
+  vi.mocked(readPeerBillDetail)
+    .mockReset()
+    .mockResolvedValueOnce(full("QA-ONE", "verified"))
+    .mockRejectedValueOnce(new Error("read timeout"))
+    .mockResolvedValueOnce(full("QA-ONE", "verified"));
+  await openRegister();
+  await waitFor(() => expect(preview()).toContain("verified"));
+  const row = screen.getByText("QA-ONE", { selector: "td strong" }).closest("tr")!;
+  await act(async () => within(row).getByRole("button", { name: "Settle" }).click());
+  await waitFor(() => expect(screen.getByText(/Could not verify this bill/)).toBeTruthy());
+  expect(screen.queryByRole("dialog", { name: /Settle Bill/ })).toBeNull();
+  await act(async () => within(row).getByRole("button", { name: "Settle" }).click());
+  expect(await screen.findByRole("dialog", { name: /Settle Bill/ })).toBeTruthy();
+});
+
+it("refreshes all receivables independently of the list and rechecks selected historical bills before group settlement", async () => {
+  stubList("QA-VISIBLE");
+  vi.mocked(readPeerBillDetail)
+    .mockReset()
+    .mockImplementation(async (_org, id) => full(id, "exact line"));
+  const historical = ["OLDER-A", "OLDER-B"].map((id) => ({
+    ...fixtureBill(id, "outside list"),
+    customerName: "Grouped Customer",
+    customerId: "group"
+  }));
+  vi.mocked(loadNormalizedPendingBills)
+    .mockReset()
+    .mockResolvedValueOnce(historical)
+    .mockResolvedValueOnce([historical[1]]);
+  await openRegister();
+  await act(async () => screen.getByRole("button", { name: /Receivables/ }).click());
+  const group = await screen.findByText("Grouped Customer", { selector: "strong" });
+  expect(screen.queryByText("OLDER-A", { selector: "td strong" })).toBeNull();
+  await act(async () => within(group.closest("tr")!).getByRole("button", { name: "Settle" }).click());
+  expect(await screen.findByRole("dialog", { name: /Settle/ })).toBeTruthy();
+  expect(vi.mocked(readPeerBillDetail).mock.calls.map((call) => call[1])).toEqual(
+    expect.arrayContaining(["OLDER-A", "OLDER-B"])
+  );
+  // No notification arrives for the settlement of a nonselected historical bill.
+  await act(async () => window.dispatchEvent(new Event("focus")));
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: /Settle/ })).toBeNull());
+  expect(screen.getByText(/Selected balances changed/)).toBeTruthy();
+});
+it("clears a missing receipt and never opens its requested action from cached financial data", async () => {
+  stubList("QA-ONE");
+  vi.mocked(readPeerBillDetail)
+    .mockReset()
+    .mockResolvedValueOnce(full("QA-ONE", "verified"))
+    .mockResolvedValueOnce({ digest: "gone", page: { bills: [], relatedBills: [], payments: [], hasMore: false } });
+  await openRegister();
+  await waitFor(() => expect(preview()).toContain("verified"));
+  const row = screen.getByText("QA-ONE", { selector: "td strong" }).closest("tr")!;
+  await act(async () => within(row).getByRole("button", { name: "Settle" }).click());
+  await waitFor(() => expect(screen.getByText(/Could not verify this bill/)).toBeTruthy());
+  expect(preview()).toBe("");
+  expect(screen.queryByRole("dialog", { name: /Settle Bill/ })).toBeNull();
 });
