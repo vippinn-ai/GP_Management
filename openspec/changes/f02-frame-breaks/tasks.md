@@ -9,7 +9,7 @@
 - [x] Independent code, architecture and database review; findings fixed and rechecked.
 - [x] Hosted staging frame lifecycle, no-printer slip and checkout qualification. Settings save timed out during setup and remains an open issue.
 - [ ] Physical GPOS80 slip acceptance on intended till.
-- [ ] Explicitly approved production release and closeout.
+- [x] Approved production release, authenticated login, 8 Ball Pool popup and QA closure verified.
 
 ### Whole-rupee settlement follow-up
 
