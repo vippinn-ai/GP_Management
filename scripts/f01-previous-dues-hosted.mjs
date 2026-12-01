@@ -46,12 +46,81 @@ const evidence = (step, detail = {}) =>
 function button(region, name) {
   return region.getByRole("button", { name, exact: true });
 }
+const expectedEntryHash = process.env.F01_EXPECT_ENTRY_SHA256;
+if (expectedEntryHash) assert.match(expectedEntryHash, /^[a-f0-9]{64}$/);
+let admitOneOperational = null;
+let actorId;
+let unexpectedWrites = 0;
+const operationalIds = new Set();
 const browser = await chromium.launch({ channel: "chrome" });
 try {
-  const context = await browser.newContext({ baseURL: STAGING_APP_URL, timezoneId: "Asia/Calcutta", locale: "en-IN" });
-  await context.route("**/*", (r) =>
-    [web, db].includes(new URL(r.request().url()).origin) ? r.continue() : r.abort()
-  );
+  const context = await browser.newContext({
+    baseURL: STAGING_APP_URL,
+    timezoneId: "Asia/Calcutta",
+    locale: "en-IN",
+    serviceWorkers: "block"
+  });
+  await context.route("**/*", (route) => {
+    const req = route.request(),
+      url = new URL(req.url());
+    if (![web, db].includes(url.origin)) return route.abort();
+    if (["GET", "HEAD", "OPTIONS"].includes(req.method())) return route.continue();
+    if (url.origin === db && req.method() === "POST") {
+      if (
+        ["/auth/v1/token", "/functions/v1/resolve-login-email"].includes(url.pathname) ||
+        [
+          "/rest/v1/rpc/read_tax_catalog",
+          "/rest/v1/rpc/read_peer_view",
+          "/rest/v1/rpc/read_combo_availability_recipes",
+          "/rest/v1/rpc/load_analytics_summary",
+          "/rest/v1/rpc/current_user_org_role",
+          "/rest/v1/rpc/get_financial_mutation_result"
+        ].includes(url.pathname)
+      )
+        return route.continue();
+      const lease = admitOneOperational;
+      if (!preflight && lease && url.pathname === "/rest/v1/rpc/" + lease.name) {
+        admitOneOperational = null;
+        try {
+          const command = req.postDataJSON().payload;
+          assert.equal(command.organization_id, org);
+          assert.equal(command.entity_type, "session");
+          assert(command.mutation_id && !operationalIds.has(command.mutation_id));
+          if (lease.name === "start_session") {
+            assert.equal(command.user_id, actorId);
+            assert.equal(command.mutation_kind, "startSession");
+            assert.equal(command.entity_id, command.payload.session.id);
+            assert.equal(command.payload.session.stationId, "station-pool-8");
+            assert.equal(command.payload.session.customerName, guest);
+            assert.equal(command.payload.customer.name, guest);
+            assert.deepEqual(command.payload.stockMovements ?? [], []);
+            assert.deepEqual(command.payload.session.continuedFromSessionIds ?? [], []);
+          } else if (lease.name === "save_live_session_details") {
+            assert.equal(command.user_id, actorId);
+            assert.equal(command.entity_id, lease.id);
+            assert.equal(command.payload.sessionId, lease.id);
+            assert.equal(command.payload.customerName, guest);
+          } else {
+            assert.equal(lease.name, "commit_session_rejection");
+            assert.equal(command.entity_id, lease.id);
+            assert.equal(command.payload.reason, "F01 staging QA cleanup: fixture closed before financial submission");
+          }
+          operationalIds.add(command.mutation_id);
+          evidence("admitted owned operational command", {
+            name: lease.name,
+            mutation: command.mutation_id,
+            session: command.entity_id
+          });
+          return route.continue();
+        } catch {
+          /* Block and retain evidence below. */
+        }
+      }
+    }
+    unexpectedWrites++;
+    evidence("unexpected write blocked", { method: req.method(), path: url.pathname });
+    return route.abort();
+  });
   const page = await context.newPage();
   page.setDefaultTimeout(20000);
   const requests = [];
@@ -68,10 +137,14 @@ try {
   await expect(page.getByRole("heading", { name: "Live Dashboard", exact: true })).toBeVisible({ timeout: 45000 });
   await waitForSynced(page);
   const identity = await assertAuthoritativeOrganizationIdentity(page, requests, "admin", org);
+  actorId = identity.actorId;
   assert.equal(identity.restBase, db + "/rest/v1");
   const rows = (table, query) =>
     readRestRows(page, identity.restBase, identity.headers, table, { organization_id: "eq." + org, ...query });
   const owned = (table, select) => rows(table, { customer_name: "eq." + guest, select });
+  assert.deepEqual(await rows("stations", { id: "eq.station-pool-8", select: "id,name,active" }), [
+    { id: "station-pool-8", name: station, active: true }
+  ]);
   const bills = () => owned("bills", "id,bill_number,status,total,amount_due,amount_paid");
   const sessions = () => owned("sessions", "id,status,close_disposition,closed_bill_id");
   assert.deepEqual(await bills(), []);
@@ -81,6 +154,7 @@ try {
     assert.match(id || "", /^session-[0-9a-f-]+$/);
     assert.deepEqual(await sessions(), [{ id, status: "active", close_disposition: null, closed_bill_id: null }]);
     await verifyBuild(page);
+    admitOneOperational = { name: "commit_session_rejection", id };
     assert(
       await rejectSessionIfOpen(
         page,
@@ -102,7 +176,9 @@ try {
     role: identity.role,
     preflight
   });
+  if (preflight) await verifyBuild(page);
   if (!preflight && !cleanup) await execute({ page, rows, bills, sessions });
+  assert.equal(unexpectedWrites, 0);
   console.log("PASS", preflight ? "read-only preflight" : "hosted acceptance", file);
 } catch (error) {
   evidence("stopped", { error: String(error.message).slice(0, 1200) });
@@ -128,6 +204,7 @@ async function verifyBuild(page) {
     assert.equal(hash(await response.body()), hash(bytes));
     hashes[file] = hash(bytes);
   }
+  if (expectedEntryHash) assert.equal(hashes[path.basename(entry)], expectedEntryHash);
   evidence("verified hosted JavaScript", { entry, hashes });
 }
 
@@ -161,6 +238,16 @@ async function execute({ page, rows, bills, sessions }) {
       const outer = req.postDataJSON().payload,
         p = outer.payload;
       assert.equal(outer.organization_id, org);
+      assert.equal(outer.entity_id, current.id);
+      assert.equal(outer.entity_type, "session");
+      assert.equal(outer.mutation_kind, "commitCheckoutBill");
+      assert.deepEqual(p.inventory_updates, []);
+      assert.deepEqual(p.inventory_expectations, []);
+      assert.deepEqual(p.customer_tab_updates, []);
+      assert.deepEqual(
+        p.session_updates.map((row) => row.id),
+        [current.id]
+      );
       assert.equal(p.primary_bill.customerName, guest);
       assert.equal(p.mode, "session");
       assert.equal(p.primary_bill.paymentMode, current.defer ? "deferred" : "cash");
@@ -229,6 +316,7 @@ async function execute({ page, rows, bills, sessions }) {
       await src().getByLabel("Customer Name", { exact: true }).fill(guest);
       const mode = src().getByLabel("Play Mode", { exact: true });
       if (await mode.count()) await mode.selectOption("group");
+      admitOneOperational = { name: "start_session" };
       await button(src(), "Start Session").click();
       if (pending.length) {
         const warning = page.getByRole("dialog", { name: "Outstanding Pending Bills", exact: true });
@@ -246,6 +334,7 @@ async function execute({ page, rows, bills, sessions }) {
       await expect(manage.getByLabel("Customer Name", { exact: true })).toHaveValue(guest);
       const start = await browserDateTimeLocal(page, -10);
       await manage.getByLabel("Session Start Time", { exact: true }).fill(start);
+      admitOneOperational = { name: "save_live_session_details", id: active[0].id };
       const [save] = await Promise.all([
         page.waitForResponse((r) => r.url() === rpc("save_live_session_details") && r.request().method() === "POST"),
         button(manage, "Save Session Details").click()
@@ -280,15 +369,52 @@ async function execute({ page, rows, bills, sessions }) {
           .locator("select")
           .selectOption("deferred");
       armed = { id: active[0].id, defer, selectedIds };
+      const readCopies = () =>
+        page.evaluate(() =>
+          Object.keys(localStorage)
+            .filter((key) => key.startsWith("bp-receipt-outbox-v1:"))
+            .map((key) => JSON.parse(localStorage.getItem(key)).document)
+            .map(({ billId, billNumber, copy, html }) => ({ billId, billNumber, copy, html }))
+        );
+      const copiesBefore = new Set((await readCopies()).map((d) => d.billId + "/" + d.copy));
+      const began = performance.now();
       const [issued] = await Promise.all([
         page.waitForResponse((r) => r.url() === rpc("commit_checkout_bill_v2") && r.request().method() === "POST"),
         button(dialog, "Issue Bill").click()
       ]);
       assert.equal(issued.status(), 200);
+      const acknowledged = performance.now();
       const ack = await issued.json();
       assert(ack.bill_id && ack.event_id);
       commits.push(ack.bill_id);
       await expect(dialog).toHaveCount(0, { timeout: 25000 });
+      const releasedAt = performance.now();
+      const expectedCopies = [
+        ack.bill_id + "/CUSTOMER",
+        ...(defer ? [] : [ack.bill_id + "/VENUE"]),
+        ...selectedIds.map((id) => id + "/VENUE")
+      ].sort();
+      await expect
+        .poll(
+          async () =>
+            (await readCopies())
+              .map((d) => d.billId + "/" + d.copy)
+              .filter((k) => !copiesBefore.has(k))
+              .sort(),
+          { timeout: 25000, message: "Confirmed checkout must queue exactly its eligible receipt copies" }
+        )
+        .toEqual(expectedCopies);
+      const newBillVenue = (await readCopies()).find((d) => d.billId === ack.bill_id && d.copy === "VENUE");
+      for (const older of chosen) assert(newBillVenue?.html.includes(older.bill_number));
+      evidence("validated linked receipt outbox", {
+        i,
+        copies: expectedCopies,
+        actorAckMs: Math.round(acknowledged - began),
+        dismissAfterAckMs: Math.round(releasedAt - acknowledged),
+        copiesReadyAfterAckMs: Math.round(performance.now() - acknowledged),
+        selectedIds,
+        serverMs: ack.server_duration_ms
+      });
       await page.reload();
       await expect(card).toContainText("Available", { timeout: 30000 });
       await waitForSynced(page);
