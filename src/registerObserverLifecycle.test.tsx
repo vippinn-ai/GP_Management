@@ -238,3 +238,19 @@ it("clears a missing receipt and never opens its requested action from cached fi
   expect(preview()).toBe("");
   expect(screen.queryByRole("dialog", { name: /Settle Bill/ })).toBeNull();
 });
+
+it("rechecks a superseded cold receipt immediately and retains the list digest across bootstrap", async () => {
+  stubList("QA-ONE");
+  let finish!: (result: Awaited<ReturnType<typeof readPeerBillDetail>>) => void;
+  vi.mocked(readPeerBillDetail).mockReset()
+    .mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }))
+    .mockResolvedValueOnce(full("QA-ONE", "fresh receipt"));
+  await openRegister();
+  await waitFor(() => expect(finish).toBeDefined());
+  await act(async () => bound().applyRemoteSnapshot!({ ...snapshot(), refreshedSlices: ["bills"] }));
+  await act(async () => finish(full("QA-ONE", "superseded receipt")));
+  await waitFor(() => expect(preview()).toContain("fresh receipt"), { timeout: 800 });
+  expect(preview()).not.toContain("superseded receipt");
+  expect(vi.mocked(readPeerBillDetail).mock.calls.map(call => call[2])).toEqual([null, null]);
+  expect(vi.mocked(readPeerRegister).mock.calls.map(call => call[3])).toEqual([null, "same-list"]);
+});

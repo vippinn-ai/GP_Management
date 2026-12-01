@@ -1015,7 +1015,11 @@ export default function App() {
       setNormalizedReportRefreshSignal(previous => previous + 1);
     }
     if (snapshot.refreshedSlices?.includes("bills") && !snapshot.registerWokenForEvent) {
-      setNormalizedBillRegisterRefreshSignal((previous) => previous + 1);
+      if (BACKEND_FEATURE_FLAGS.normalizedPeerRecovery && snapshot.organizationId) {
+        window.dispatchEvent(new CustomEvent("bp-peer-bills", { detail: snapshot.organizationId }));
+      } else {
+        setNormalizedBillRegisterRefreshSignal((previous) => previous + 1);
+      }
     }
     if (rebased.conflicts.length > 0) {
       setRemoteError(getOperationalConflictMessages(rebased.conflicts).join(" "));
@@ -8298,7 +8302,7 @@ export default function App() {
           before.payments !== appDataRef.current.payments
         ) {
           digest = null;
-          return;
+          return "superseded";
         }
         if (response.page) {
           if (response.page.bills[0]?.id !== detailId) {

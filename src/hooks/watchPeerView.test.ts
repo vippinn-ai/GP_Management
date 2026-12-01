@@ -72,3 +72,18 @@ it("publishes each committed register snapshot during sustained venue traffic an
   expect(read).toHaveBeenCalledTimes(6);
   stop();
 });
+
+it("bounds consecutive superseded read retries between watchdog checks", async () => {
+  const read = vi.fn(async () => "superseded" as const);
+  const stop = watchPeerView(read, vi.fn());
+  try {
+    await vi.advanceTimersByTimeAsync(20);
+    expect(read).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(read).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(read).toHaveBeenCalledTimes(4);
+  } finally {
+    stop();
+  }
+});

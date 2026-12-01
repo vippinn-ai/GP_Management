@@ -1,10 +1,11 @@
 // One observer per visible, authorized view. Network/focus changes invalidate the current read.
-export function watchPeerView(check: (signal: AbortSignal) => Promise<void>, failed: (error: unknown) => void, registerVenue?: string) {
+export function watchPeerView(check: (signal: AbortSignal) => Promise<void | "superseded">, failed: (error: unknown) => void, registerVenue?: string) {
   let disposed = false;
   let timer: number | undefined;
   let current: AbortController | undefined;
   let trailing = false;
   let failures = 0;
+  let retriedSupersededRead = false;
   const visible = () => !disposed && document.visibilityState === "visible" && navigator.onLine;
   async function run() {
     window.clearTimeout(timer);
@@ -13,7 +14,14 @@ export function watchPeerView(check: (signal: AbortSignal) => Promise<void>, fai
     const request = new AbortController();
     current = request;
     try {
-      await check(request.signal);
+      const outcome = await check(request.signal);
+      if (outcome === "superseded" && !retriedSupersededRead) {
+        // Reuse the trailing check if an event already arrived during this read.
+        trailing = true;
+        retriedSupersededRead = true;
+      } else {
+        retriedSupersededRead = false;
+      }
       failures = 0;
     } catch (error) {
       if (!request.signal.aborted) {
