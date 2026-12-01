@@ -17,4 +17,4 @@
 - [x] Dual-amount popup and versioned thermal document with row and Combined totals.
 - [x] Session-linked checkout comparison, signed differences and versioned bill disclosure.
 - [x] Independent code and architecture reviews, arithmetic sweep, production build, current-source suite, local PostgreSQL, Chrome and simulated thermal acceptance.
-- [ ] Hosted qualification of the rounding update; the previous staging campaign used paise-only slips.
+- [x] Hosted rounding qualification on Worker b2938a4f-cd99-49de-af78-8f1f8bd010f6. Two ₹10.49 frames settled at ₹10 and ₹11.
