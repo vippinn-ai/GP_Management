@@ -2,9 +2,15 @@
 
 Status: implementation plan prepared 1 December 2026. Option 2 is the delivery target. Stop after it passes qualification. A durable venue feed (option 1) remains a separately scoped design decision. This document authorizes no production writes. Track actual completion by linking evidence beside each unchecked step.
 
+## Compact register qualification · 1 December
+
+Final staging Worker `a0ea943b-9a0b-4bc9-98d6-11be9a704dd4` serves `16edadd`, with 13 verified public files. The settlement correction keeps financial actions disabled until the active filter is verified. A staging-backed six-screen run settled the original deferred bill exactly once. Three final unfiltered cash checkouts reached all peers in 715 / 768 / 978 ms after the canonical response. A separate deferred issue took 1,223 ms. The earlier comparison had two additional misses. Peak-load percentiles and physical tills remain unqualified.
+
+Staging Worker `cfad0943-bc5e-4ee4-a1f8-31b910f9bbb8` served commit `1de4835`. Its 13 public distribution files matched the reviewed build. The active client checks the visible rows and selected receipt separately. It verifies individual and group actions against the current actor, venue, bill and balance. The earlier normalized rejection path is part of the same release. See the [compact register qualification](qualification.md#compact-register-and-exact-receipt-qualification) for baseline, local, staging and rollout evidence.
+
 ## Staging results for the combined candidate · 1 December
 
-Commit 505caa4 is deployed to hosted staging. The SQL migration, rollback and independent authorization checks passed. The early rejection publish and optimized financial reads are active. See the [measured checkout, rejection and settlement results](qualification.md#combined-register-and-rejection-improvements). Physical till acceptance, peak-load percentiles and production rollout remain open.
+Commit 505caa4 was deployed to hosted staging for the first combined qualification. The SQL migration, rollback and independent authorization checks passed. The early rejection publish and optimized financial reads are active. See the [measured checkout, rejection and settlement results](qualification.md#combined-register-and-rejection-improvements). Physical till acceptance, peak-load percentiles and production rollout remain open.
 
 ## Execution record · 1 December
 

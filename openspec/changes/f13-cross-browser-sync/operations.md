@@ -24,3 +24,11 @@ Record actual phase times separately. Till-local peer check samples are availabl
 The forward migration `supabase/migrations/20261201162404_f13_register_membership_reads.sql` changes SELECT on bills and payments for every authenticated caller, including reports and direct API reads. It checks the actor's active rows in `organization_members`. The three write policies retain the previous membership predicates. The explicit rollback is `supabase/f13-rollback-register-membership-reads.sql`. Both files use an atomic transaction and fail immediately on table lock contention.
 
 Qualify changes to the membership helper, membership-table RLS or grants against this contract. Historical Phase 1, 7 and 9 bootstrap scripts recreate a permissive ALL policy. Running one on an upgraded installation requires reconciling the complete policy inventory before treating the Bill Register as qualified. Confirm four authenticated policies on each target, unchanged membership-table policy and grants, comparable projections for linked and ordinary bills, and authorized and denied operations. Use `F07_PG_DEPS=/path/to/embedded-postgres-dependencies node scripts/verify-f13-register-membership-local.mjs` for the disposable PostgreSQL regression.
+
+## Compact register rollout
+
+Install the additive migration `20261201171558_f13_compact_register_reads.sql` before serving the compact client. Verify the installed functions use caller permissions, authenticated operators can execute them, and anonymous clients cannot. Keep the previous `read_peer_view` contract available for open tills and rollback.
+
+Measure three separate outcomes when qualifying the register. Record when the visible row appears, when the selected receipt contains its full lines and linked payments, and when the cashier receives confirmation. Record the decoded bytes for the list and any automatically requested receipt together. A 95-byte unchanged digest response measures an idle check. It cannot establish checkout response size or latency.
+
+A row can appear while its receipt is loading. Open a financial action only after the selected bill or group is verified for the current actor and venue. If verification fails, keep the displayed error and reconcile the bill by its original identifier before acting.

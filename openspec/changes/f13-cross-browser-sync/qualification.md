@@ -127,3 +127,78 @@ Linked-dues run f01-505caa4-20261201a reconciled five closed sources, five fully
 The three independent unfiltered 50-row checkout trials reached the last visible peer at **1,320 / 913 / 1,290 ms** after the canonical response. Cashier acknowledgement was 1,548 / 1,195 / 1,335 ms. All three closed and reconciled exactly once. Receipts f13-8dc89048, f13-0816a7cb and f13-40968317. The changed register response contained 222,944–240,991 decoded JSON bytes, versus 249,046 in the old control. Two independent misses activate the high-volume stop. Staging functional checks support continued testing. They do not qualify production latency percentiles or the physical tills. Before repeating the volume ramp, measure the notification delay and the time to fetch the visible list separately, and test a smaller first response for the 50-row register while retaining linked-dues, pagination, authorization and receipt-detail parity.
 
 Hosted quiet rejection f13-c5d2c6ea suppressed the final notification on all five peers. The terminal station cards converged in 194, 230, 860, 4,164 and 4,896 ms after the upstream response. Dialog-to-acknowledgement was 380 ms. The database confirmed one closed rejected session and zero bills. All synthetic browsers closed.
+
+## Compact register and exact receipt qualification
+
+### Control and database comparison
+
+On the previous staging client at `505caa4`, the unfiltered 50-row register first displayed in 392 ms with a 238,760-byte read. A separate checkout on that same run changed the register with a 226,168-byte response. Its five observers rendered 1,151–1,227 ms after the upstream canonical response. The matched checkout notification arrived 848–862 ms after that response; notification arrival to row render took 298–373 ms. The server WAL timestamp and browser wall clock provide additional diagnostic evidence, but the two clocks were not independently calibrated. The control journal is `f13-ba9831b2-451e-4bec-9693-2209be2059ac`.
+
+After installing the additive SQL on staging, an independent reader compared both contracts against the same first 50 bills. The original API returned 226,168 decoded bytes in 428 ms. The compact list returned 54,764 bytes in 181 ms and the first full receipt used 4,303 bytes in 118 ms. The combined 59,067 bytes reduced the payload by 73.9%. Unchanged digest replies used 95 bytes. Rows, order, amounts, payment dates and full selected stock and linked-dues receipt records matched. These are single direct-API observations. Browser first paint, automatic receipt readiness and inter-screen delay are separate measurements.
+
+The independent SQL review checked function definitions and caller permissions against the installed migration. Local PostgreSQL exercised 11 list queries, the 5,000-row request boundary, legacy values, membership revocation, missing bills and child-only changes. On the control client the guarded read-only browser check expanded 50 rows to 100 unique rows with the original first page intact, verified two linked bill numbers, opened and canceled the actual Void and Replace dialogs and restored the filter and tab. It admitted zero financial commands.
+
+### Reviewed client and local fault tests
+
+Client `422a3b57ddd8938fa20cd1b351fcdd3bd8fcfd17` separates row summaries from complete bill objects. A selected receipt has its own check, including when only a line or payment changes. Receipt and financial-action reads are scoped to the active user, venue and selection. Independent review found a stale-balance issue in the Receivables group view during development. The reviewed build refreshes that view's open bills, verifies each selected bill, and invalidates a draft whose relevant balance changed. Older pending bills can be selected outside the visible list. Tests cover a removed bill, a late selection response, child-only updates, a stale group balance, and an action on an unlisted historical bill.
+
+All 815 tests in 93 files passed, as did TypeScript and the staging and rollback builds. Six local browser profiles across Chromium, Firefox and WebKit exercised one cashier command with a missed final event and five failed reads. All register observers displayed the row while the receipt endpoint was deliberately held. Upon release the full receipt rendered; a subsequent line-only change appeared without a new list digest or event. The slowest visible repair took 4,877 ms in this local fault scenario.
+
+The first staging-backed browser gate held this client before deployment. A cold register row appeared in 373 ms, while the first receipt took 5,248 ms to be observed. The browser received two full list responses and two exact receipt responses. A mounted reproduction showed that a concurrent bootstrap refresh invalidated the first receipt response, leaving the next read until the four-to-five-second background check. The same refresh also restarted the list observer with an empty digest. The direct SQL size comparison above counts one list and one receipt; this failed browser gate demonstrates why actual browser transfer must also be measured.
+
+### Corrected cold path
+
+Commit `1de48350996fb2d3164cd4cb59034eef73066f24` preserves the list digest during a same-venue bootstrap refresh and permits one immediate recheck when an in-flight receipt read is superseded. Actor, venue, selection and financial-generation checks still discard stale data. A mounted test reproduced the old delay, then verified the corrected receipt within its 800 ms bound and the same digest on the second list check. A separate timer test verifies bounded retries. All 817 tests passed across 93 files. A fresh mixed-browser run reached the last screen in 4,890 ms under a dropped final notification and six failed reads. Staging-backed loopback trial `f13-a929c8bd` observed the actual first row at 181 ms and the complete preview iframe at 347 ms, with one 58,460-byte list and one 4,661-byte detail read.
+
+### Hosted six-screen comparison
+
+The staging Worker `cfad0943-bc5e-4ee4-a1f8-31b910f9bbb8` served all 13 distribution files byte-for-byte. Each scored checkout used six separate Chrome profiles on one host, one cashier command and five observing profiles with the unfiltered register open. Each of the three source sessions closed with exactly one bill and one payment.
+
+| Independent checkout | Cashier acknowledgement | Slowest peer after upstream response | Response to notification arrival | First row / first receipt | Register RPC bytes through first receipt |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `f13-d91e13d2` | 1,334 ms | 1,123 ms | 804–821 ms | 174 / 316 ms | 62,978 |
+| `f13-575da76c` | 1,119 ms | 857 ms | 576–596 ms | 439 / 1,098 ms | 62,885 |
+| `f13-a82ce9b5` | 1,174 ms | 1,127 ms | 842–868 ms | 186 / 534 ms | 67,598 |
+
+The last column includes duplicate and unchanged list/receipt responses. All REST responses observed while opening the register, including concurrent bootstrap traffic, totaled 62,978 / 67,512 / 72,225 decoded bytes. The comparable control window used 238,760 bytes. The three changed list responses were 58,102 / 58,130 / 58,158 bytes, versus 226,168 bytes on the control. The receipt can still require one immediate repeat on conflict (third run). The previous unfiltered checkout trials reached the last peer in 1,320 / 913 / 1,290 ms.
+
+Two of the three independent hosted trials exceeded one second even when measured from the upstream response, which already follows database commit. The larger load run stopped under the agreed gate. In those two runs, even before the browser could fetch the changed list, the matched checkout notification took 804–868 ms to arrive from the upstream response. A peer in the first run rendered before its matching notification, consistent with overlap with a scheduled refresh. Among peers that rendered after notification, event-to-visible times in the two misses ranged from 80 to 315 ms. The existing instrumentation does not separate publisher delay, Realtime delivery and network transit inside the pre-notification interval. These trials establish a release blocker without establishing population percentiles.
+
+The hosted filtered checkout `f13-16e14446` acknowledged in 1,213 ms. Its slowest peer displayed the bill in 754 ms after the upstream response. Hosted fault run `f13-ff7c56ff` withheld the final notification from five peers and failed four post-commit reads on the cashier. The cashier acknowledged in 1,447 ms and all peers repaired in 2,233–3,538 ms. Both runs independently confirmed one closed source, one bill and one matching payment. Healthy rejection `f13-a73cbb44` acknowledged 387 ms after confirmation and cleared every station card in 500–518 ms after the canonical response. The rejected source had zero bills.
+
+Quiet hosted rejection `f13-b5a4f7a1` acknowledged in 348 ms. Five withheld notifications led to five station-card repairs in 1,377–2,959 ms, with one rejected source and zero bills. An earlier sign-in preflight returned HTTP 429 before any operation was admitted. A fresh run after the login window supplied the reported observation.
+
+### Settlement filter correction
+
+In hosted trial `f13-022771e6`, the cashier issued a ₹5 deferred bill, typed its bill number and immediately clicked Settle. The expected dialog did not open. The server confirmed one closed source, one pending bill, zero payments and no settlement submission. The independent reviewer reproduced the lost click when only the selected read was delayed by 500 ms. The same control on a verified filter opened promptly. The previously enabled action could start during the 250 ms search debounce and lose its intent when the new query replaced it.
+
+Commit `16edadd17fa12308cab41bc4ff92f792ed26f1dc` disables row and preview financial actions until the server-verified filter matches the displayed filter. The mounted tests cover the same bill remaining in the results and a stale bill disappearing from them. The SQL, notification, row-fetch and rejection paths are unchanged from the three scored trials. All 819 tests in 93 files passed. Six mixed local profiles handled five failed reads with one checkout and visible repair within 4,886 ms. The build also passed TypeScript and produced a same-source rollback artifact.
+
+The corrected Gate 1 client performed the first and only settlement on the original ₹5 source, verifying both build identities and the prior zero-payment state first. The cashier acknowledged in 588 ms; five independent observers showed Issued, fully paid and zero due within 534–580 ms after the canonical response. One preflight failed at login with zero financial commands. Final staging Worker `a0ea943b-9a0b-4bc9-98d6-11be9a704dd4` serves the corrected client. A transient public asset 404 during propagation cleared on recheck. All 13 public files matched and the entry SHA-256 was `b3e2ad2b60a42aa1a1daabdbd155f88ff7a8bb03cc20594dd3eec69d138682f8`.
+
+On that final public build, fresh hosted case `f13-5b54cd06` repeated the immediate search and settlement through the normal cashier UI. One payment settled the bill. Cashier confirmation took 590 ms. The actual paid-row DOM transition on all five peers took 803–885 ms after the upstream response. The Playwright polling assertions confirmed it later (875–1,878 ms after acknowledgement). The preceding issue of the deferred bill reached those peers in 1,127–1,223 ms after its own upstream response, a further checkout deadline miss.
+
+| Final hosted case | Cashier / last peer | Independent outcome |
+| --- | --- | --- |
+| Healthy rejection, `f13-31c72b6c` | 549 ms acknowledgement / 690 ms | Five station cards showed Available, one rejected source, zero bills. |
+| Withheld rejection notifications, `f13-69255884` | Last peer 4,157 ms | All five final pushes were withheld. Every observer repaired; the verified rejected session had zero bills. |
+| Withheld checkout notifications and six failed reads, `f13-5003fc37` | 909 ms acknowledgement / 4,405 ms | All five final pushes were withheld. One closed source, one bill and one payment. |
+| Read-only register, `f13-6da0909f` | Opened 50 and expanded to 100 | Stable first page, exact linked receipts, bill selection and canceled action dialogs verified. |
+
+### Final deployed checkout timings
+
+| Independent unfiltered checkout | Cashier acknowledgement | Slowest peer after upstream response | First row / exact receipt | Register RPC bytes through preview | All concurrent REST bytes through preview |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `f13-58af3fd5` | 947 ms | 715 ms | 174 / 406 ms | 63,090 | 63,090 |
+| `f13-71d3b1ab` | 1,037 ms | 768 ms | 271 / 428 ms | 63,011 | 67,638 |
+| `f13-051c2e71` | 1,190 ms | 978 ms | 207 / 545 ms | 67,700 | 72,327 |
+
+All three closed exactly once with one bill and one payment. Changed list responses on these trials were 58,232 decoded bytes. The third cold open required one additional exact receipt read during a concurrent refresh. Against the 238,760-byte control window, the full observed first-open transfer fell by 70–74%, including concurrent bootstrap requests. Cross-clock WAL-to-last-render observations were 762 / 820 / 1,114 ms. The hosted database clock and browser clock were not calibrated against each other, so those are diagnostic observations. The final deferred checkout exceeded one second even on the conservative same-clock measurement. The qualification gate remains open for notification-delivery latency, peak traffic percentiles, and physical tills on the venue network.
+
+Hosted linked-dues acceptance `f01-16edadd-20261201a` reconciled five closed sessions, five fully paid bills and five cash payments of ₹45 each. Final due was zero. Two checkouts included three older dues. The ten expected customer/venue receipt jobs reached the outbox (1, 1, 1, 4 and 3). For the two linked checkouts the cashier acknowledgements took 772 and 1,035 ms; the expected outbox copies were ready another 374 and 373 ms later. Physical printing was outside this run.
+
+### Concurrent stock and production decision
+
+Hosted run `f13-stock-diag-20261201-r3` used two different cashier accounts and four observers. The admin and receptionist submitted separate stock checkouts 79 ms apart with 430 ms of upstream overlap. Click-to-acknowledgement took 1,107 and 667 ms. The four observer delays after each acknowledgement were 672 / 1,197 / 1,217 / 1,460 ms and 1,113 / 1,637 / 1,658 / 1,900 ms. All eight rendered within two seconds; one rendered within one second. Notification-to-DOM took 535–1,334 ms, which also warrants measuring concurrent reads and browser rendering. Each checkout had one ₹7 paid cash bill, payment, stock line and sale, a closed tab, one committed mutation record, event and actor-matched audit. The two depleted synthetic SKUs were archived. All six browser contexts closed.
+
+**Production decision: hold.** Functional staging acceptance passed for the exercised paths. The final deferred issue and the two overlapping stock sales missed the healthy one-second target. The three healthy unfiltered cash observations and one concurrent pair cannot establish p95 or p99. Physical tills, venue networking and physical paper remain unqualified. Keep the final candidate available on staging. Next, measure the interval from the committed event to its arrival on each browser and the interval from arrival to visible row during overlapping checkouts. Compare a venue-scoped wake-up sent after commit against the current delivery path, retaining an authoritative read and the missed-event repair. Rerun the same workload before resuming volume or physical checkout qualification.
