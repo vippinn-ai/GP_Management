@@ -27,8 +27,9 @@ const preflight = process.argv[2] === "--preflight";
 const inspectRegister = process.argv[2] === "--inspect-register";
 const inspectLinked = process.argv[2] === "--inspect-linked";
 const postflight = process.argv[2] === "--postflight" || inspectRegister || inspectLinked;
+const closeUnbilled = process.argv[2] === "--close-unbilled";
 const finishSettlement = process.argv[2] === "--finish-settlement";
-assert(preflight || postflight || finishSettlement || process.argv[2] === "--execute");
+assert(preflight || postflight || closeUnbilled || finishSettlement || process.argv[2] === "--execute");
 const run = process.env.F13_RUN_ID || "f13-" + crypto.randomUUID();
 assert.match(run, /^f13-[a-z0-9-]{6,48}$/);
 const screens = Number(process.env.F13_TEST_SCREENS || 2);
@@ -128,15 +129,17 @@ fs.mkdirSync(dir, { recursive: true });
 const fd = fs.openSync(
   path.join(
     dir,
-    preflight
-      ? "preflight.jsonl"
-      : postflight
-        ? inspectRegister
-          ? "register-inspection.jsonl"
-          : "postflight.jsonl"
-        : finishSettlement
-          ? "first-settlement.jsonl"
-          : "execute.jsonl"
+    closeUnbilled
+      ? "close-unbilled.jsonl"
+      : preflight
+        ? "preflight.jsonl"
+        : postflight
+          ? inspectRegister
+            ? "register-inspection.jsonl"
+            : "postflight.jsonl"
+          : finishSettlement
+            ? "first-settlement.jsonl"
+            : "execute.jsonl"
   ),
   "wx"
 );
@@ -311,7 +314,7 @@ async function open(isWriter, screen) {
         return route.abort("connectionreset");
       return route.fulfill({ response: res });
     } catch (e) {
-      record("guard or transport failure", { name, error: e.message });
+      record("guard or transport failure", { name, error: String(e.message).split("\n")[0] });
       return route.abort();
     }
   });
@@ -568,7 +571,38 @@ try {
   const rows = (table, query) =>
     readRestRows(page, identity.restBase, identity.headers, table, { organization_id: "eq." + org, ...query });
   const owned = (table, select) => rows(table, { customer_name: "eq." + guest, select });
-  if (finishSettlement) {
+  if (closeUnbilled) {
+    assert(process.env.F13_RUN_ID && /^session-[0-9a-f-]+$/.test(process.env.F13_UNBILLED_SESSION));
+    await attestDistribution(w);
+    const trace = fs
+      .readFileSync(path.join(dir, "execute.jsonl"), "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    assert(trace.some((r) => r.step === "admitted" && r.run === run));
+    assert.deepEqual(
+      trace.filter((r) => r.step === "admitted isolated fixture command").map((r) => r.name),
+      ["start_session"]
+    );
+    const entries = await owned("sessions", "id,status,station_id,closed_bill_id");
+    assert.equal(entries.length, 1);
+    const [source] = entries;
+    assert.equal(source.id, process.env.F13_UNBILLED_SESSION);
+    assert.equal(source.station_id, trace.find((r) => r.step === "admitted").stationId);
+    assert.equal(source.status, "active");
+    assert.equal(source.closed_bill_id, null);
+    assert.deepEqual(await owned("bills", "id"), []);
+    sessionId = source.id;
+    armed = "commit_session_rejection";
+    assert(await rejectSessionIfOpen(page, station, guest, run));
+    const closed = await owned("sessions", "id,status,close_disposition,closed_bill_id");
+    assert.deepEqual(closed, [
+      { id: sessionId, status: "closed", close_disposition: "rejected", closed_bill_id: null }
+    ]);
+    assert.deepEqual(await owned("bills", "id"), []);
+    assert.equal(commandCount, 1);
+    record("unbilled fixture retired and reconciled", { sessionId, bills: 0, commandCount });
+  } else if (finishSettlement) {
     assert(scenario === "settle" && localCandidate);
     const previous = fs
       .readFileSync(path.join(dir, "execute.jsonl"), "utf8")
@@ -1096,7 +1130,7 @@ try {
   console.log("PASS F13", preflight ? "preflight" : localCandidate ? "local candidate + staging DB" : "hosted", dir);
 } catch (e) {
   record("failed", {
-    error: String(e.message).slice(0, 2000),
+    error: String(e.message).split("\n")[0].slice(0, 500),
     sessionId,
     committedBillId: committed?.bill_id,
     commandCount
