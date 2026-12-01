@@ -223,7 +223,8 @@ async function execute({ page, rows, bills, sessions, combos }) {
     evidence("owned session", { sessionId });
     const manage = await openManagedSession(page, station);
     await button(manage, "Add food/drink combo").click();
-    const selector = manage.getByLabel("Food/drink combo", { exact: true });
+    const selector = manage.getByRole("combobox", { name: "Food/drink combo", exact: true });
+    await expect(selector.locator("option")).not.toHaveCount(1);
     const encoded = await selector
       .locator("option")
       .evaluateAll((opts, id) => opts.map((o) => o.value).find((v) => v && JSON.parse(v)[0] === id), chosen.id);
@@ -231,7 +232,7 @@ async function execute({ page, rows, bills, sessions, combos }) {
     await selector.selectOption(encoded);
     const choices = manage
       .locator("form")
-      .filter({ has: button(manage, "Apply combo") })
+      .filter({ has: page.getByRole("button", { name: "Apply combo", exact: true }) })
       .locator("select")
       .all();
     for (const slot of (await choices).slice(1)) await slot.selectOption({ index: 1 });
