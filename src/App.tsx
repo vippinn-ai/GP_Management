@@ -998,7 +998,7 @@ export default function App() {
     )) {
       setNormalizedReportRefreshSignal(previous => previous + 1);
     }
-    if (snapshot.refreshedSlices?.includes("bills")) {
+    if (snapshot.refreshedSlices?.includes("bills") && !snapshot.registerWokenForEvent) {
       setNormalizedBillRegisterRefreshSignal((previous) => previous + 1);
     }
     if (rebased.conflicts.length > 0) {
@@ -1306,6 +1306,7 @@ export default function App() {
   const normalizedReportReadsEnabled = backendConfigured &&
     (BACKEND_FEATURE_FLAGS.normalizedReportReads || BACKEND_FEATURE_FLAGS.analyticsSummaryReads);
   const [peerViewWarning, setPeerViewWarning] = useState("");
+  const confirmedFinancialGeneration = useRef(0);
   const lastPeerCheck = useRef<number | undefined>(undefined);
   const peerScope = BACKEND_FEATURE_FLAGS.normalizedPeerRecovery && backendConfigured && !!activeUserId &&
     !!displayedVenue && canAccessTab(activeTab) ? activeTab : undefined;
@@ -2155,16 +2156,19 @@ export default function App() {
       return watchPeerView(async signal => {
         if (historicRegisterKey.current === key) return;
         const before = appDataRef.current;
+        const localGeneration = confirmedFinancialGeneration.current;
         const {digest: nextDigest, page} = await readPeerRegister(displayedVenue, normalizedBillRegisterQuery, limit, digest, signal);
         if (signal.aborted || historicRegisterKey.current === key || key !== normalizedBillRegisterQueryKeyRef.current ||
             normalizedBillRegisterGenerationRef.current !== generation || activeUserIdRef.current !== activeUserId ||
             displayedOrganizationRef.current !== displayedVenue) return;
-        if (before.bills !== appDataRef.current.bills || before.payments !== appDataRef.current.payments) {
-          digest = null;
-          return;
-        }
+        // Reads are single-flight. Publish each completed database snapshot in order;
+        // a newer push schedules the next read without starving a busy register.
+        if (localGeneration !== confirmedFinancialGeneration.current) return;
         if (page) {
-          hydrateNormalizedBillRegisterPage(page);
+          // The visible register came from one authoritative snapshot. Keep separate
+          // app rows that were hydrated after the register read began.
+          if (before.bills === appDataRef.current.bills && before.payments === appDataRef.current.payments)
+            hydrateNormalizedBillRegisterPage(page);
           setNormalizedBillRegisterState({ ...page, loaded: true, loading: false, loadingMore: false, error: "", queryKey: key });
         } else setNormalizedBillRegisterState(prev => prev.error ? { ...prev, error: "", loading: false } : prev);
         digest = nextDigest;
@@ -2173,7 +2177,7 @@ export default function App() {
       }, () => {
         markPeerStale();
         setNormalizedBillRegisterState(prev => ({...prev, loading: false, loadingMore: false, error: "Unable to verify the current bills. Checking again."}));
-      });
+      }, displayedVenue);
     }
     let cancelled = false;
     const requestGeneration = ++normalizedBillRegisterGenerationRef.current;
@@ -2545,6 +2549,7 @@ export default function App() {
         unchanged(delta.payments, before.payments, appDataRef.current.payments).length !== delta.payments.length) {
       throw new Error("A newer bill or payment arrived. Checking the confirmed records again.");
     }
+    confirmedFinancialGeneration.current++;
     defaultRemoteDataGateway.retainConfirmedFinancialRows?.(intent.venue, {
       bills: delta.bills, payments: delta.payments,
       sessions: unchanged(delta.sessions, before.sessions, appDataRef.current.sessions),
@@ -2609,6 +2614,7 @@ export default function App() {
               row.closedBillId ? row : {...row, status: "closed" as const, closeDisposition: "billed" as const, closedBillId: bill.id,
                 closedAt: patch.customerTabs.find(source => source.id === row.id)?.closedAt})
           };
+          confirmedFinancialGeneration.current++;
           defaultRemoteDataGateway.retainConfirmedFinancialRows?.(intent!.venue, rows);
           const next = mergeNormalizedAppDataOverlay(current, rows);
           appDataRef.current = next;

@@ -44,3 +44,31 @@ it("coalesces wakeups, schedules a trailing read and aborts on context disposal"
   await vi.advanceTimersByTimeAsync(30000);
   expect(requests.length).toBe(2);
 });
+
+it("publishes each committed register snapshot during sustained venue traffic and follows the final hint", async () => {
+  let release!: () => void, committed = 0;
+  const displayed: number[] = [];
+  const read = vi.fn(async () => {
+    const observed = committed;
+    await new Promise<void>(r => { release = r; });
+    displayed.push(observed);
+  });
+  const stop = watchPeerView(read, vi.fn(), "venue");
+  window.dispatchEvent(new CustomEvent("bp-peer-bills",{detail:"other"}));
+  release();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(read).toHaveBeenCalledTimes(1);
+  const write = () => { committed++; window.dispatchEvent(new CustomEvent("bp-peer-bills",{detail:"venue"})); };
+  write();
+  for (let i = 0; i < 4; i++) {
+    write(); write(); write();
+    expect(read).toHaveBeenCalledTimes(i+2);
+    release();
+    await vi.advanceTimersByTimeAsync(1);
+  }
+  release();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(displayed).toEqual([0,1,4,7,10,13]);
+  expect(read).toHaveBeenCalledTimes(6);
+  stop();
+});

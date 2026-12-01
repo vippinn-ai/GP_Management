@@ -86,6 +86,30 @@ describe("normalized game floor recovery", () => {
     reads.overlay.mockResolvedValue({ appData: {}, refreshedSlices: [], requiresFullRefresh: false });
   });
 
+  it("wakes only the venue's bill observer before a blocked gateway read and deduplicates the financial event", async () => {
+    const gateway = createNormalizedRemoteDataGateway({...flags,normalizedPeerRecovery:true});
+    await gateway.loadAppDataSnapshot();
+    const changed = vi.fn(), wake = vi.fn();
+    window.addEventListener("bp-peer-bills", wake);
+    const dispose = gateway.subscribeToAppData(changed);
+    try {
+      let release!: (snapshot: unknown) => void;
+      reads.overlay.mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
+      const pending = transport().receive(event);
+      await vi.waitFor(() => expect(reads.overlay).toHaveBeenCalledTimes(1));
+      const financial = {...event,id:"evt-checkout",event_type:"financial_checkout_committed_v2"};
+      const foreign = transport().receive({...financial,organization_id:"other"});
+      expect(wake).not.toHaveBeenCalled();
+      const first = transport().receive(financial), duplicate = transport().receive(financial);
+      expect(wake).toHaveBeenCalledTimes(1);
+      expect((wake.mock.calls[0][0] as CustomEvent).detail).toBe("org-primary");
+      expect(changed).not.toHaveBeenCalled();
+      release({appData:{},refreshedSlices:[]});
+      await Promise.all([pending,foreign,first,duplicate]);
+      expect(changed.mock.lastCall?.[0].registerWokenForEvent).toBe(true);
+    } finally { window.removeEventListener("bp-peer-bills",wake); dispose(); }
+  });
+
   it("keeps a confirmed bill, payment and closed station when an older read completes, then accepts later changes", async () => {
     const activeSession = {id:"s", stationId:"table1", status:"active"};
     const pendingBill = {id:"b", status:"pending", amountDue:50};

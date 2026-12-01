@@ -621,7 +621,7 @@ export function createNormalizedRemoteDataGateway(_flags: BackendFeatureFlags): 
               }
             });
         }
-        const applyEvent = async (event: OperationalEventRow) => {
+        const applyEvent = async (event: OperationalEventRow, registerWoken: boolean) => {
           const startedAt = Date.now();
           try {
             if (!lastSnapshot) {
@@ -667,7 +667,10 @@ export function createNormalizedRemoteDataGateway(_flags: BackendFeatureFlags): 
               skippedFullSnapshot: !overlay.requiresFullRefresh
             });
             const published = await withAcknowledgedDefinitions(lastSnapshot);
-            if (active) onChange(protectInFlightSnapshot(published));
+            if (active) {
+              const next = protectInFlightSnapshot(published);
+              onChange(registerWoken ? { ...next, registerWokenForEvent: true } : next);
+            }
           } catch (error) {
             recordCompactRealtimeTelemetry({
               eventPayload: event,
@@ -684,8 +687,20 @@ export function createNormalizedRemoteDataGateway(_flags: BackendFeatureFlags): 
             console.warn("Unable to apply compact realtime event.", error);
           }
         };
+        const recentRegisterHints = new Set<string>();
         const unsubscribe = subscribeToOperationalEvents(client,
-          (event) => enqueue(() => applyEvent(event)),
+          (event) => {
+            const registerWoken = _flags.normalizedPeerRecovery && active && !!event.id &&
+              !!lastSnapshot?.organizationId && event.organization_id === lastSnapshot.organizationId &&
+              (event.event_type === "financial_checkout_committed_v2" || event.event_type === "financial_adjustment_committed_v2") &&
+              typeof window !== "undefined";
+            if (registerWoken && !recentRegisterHints.has(event.id)) {
+              recentRegisterHints.add(event.id);
+              if (recentRegisterHints.size > 64) recentRegisterHints.delete(recentRegisterHints.values().next().value!);
+              window.dispatchEvent(new CustomEvent("bp-peer-bills", { detail: event.organization_id }));
+            }
+            return enqueue(() => applyEvent(event, registerWoken));
+          },
           (_flags.normalizedGameHop || _flags.normalizedPeerRecovery) ? () => {
             if (_flags.normalizedPeerRecovery && active && typeof window !== "undefined") window.dispatchEvent(new Event("bp-peer-rejoined"));
             void enqueue(async () => {
