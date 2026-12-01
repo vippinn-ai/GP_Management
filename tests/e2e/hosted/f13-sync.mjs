@@ -147,7 +147,8 @@ async function open(isWriter) {
     locale: "en-IN",
     timezoneId: "Asia/Calcutta"
   });
-  const counts = { billReads: 0, joins: 0, drops: 0, eventAt: undefined, renderedAt: undefined };
+  const registerRequests = new Map();
+  const counts = { registerRequests, billReads: 0, joins: 0, drops: 0, eventAt: undefined, renderedAt: undefined };
   if (!isWriter)
     await ctx.routeWebSocket(/\/realtime\/v1\/websocket/, (socket) => {
       assert.equal(new URL(socket.url()).hostname, STAGING_PROJECT_REF + ".supabase.co");
@@ -261,6 +262,22 @@ async function open(isWriter) {
   const page = await ctx.newPage(),
     requests = [];
   captureAuthenticatedRestRequests(page, requests);
+  if (!isWriter) {
+    page.on("request", (request) => {
+      if (
+        request.method() === "POST" &&
+        new URL(request.url()).pathname.endsWith("/rpc/read_peer_view") &&
+        request.postDataJSON()?.p_view === "register"
+      ) {
+        registerRequests.set(request, { start: performance.now() });
+        if (registerRequests.size > 15) registerRequests.delete(registerRequests.keys().next().value);
+      }
+    });
+    page.on("requestfinished", (request) => {
+      const row = registerRequests.get(request);
+      if (row) row.end = performance.now();
+    });
+  }
   const slot = isWriter ? "A" : "B";
   await page.goto(web);
   await page.getByLabel("Username", { exact: true }).fill(qa["E2E_USER_" + slot]);
@@ -533,6 +550,7 @@ try {
         sockets.drop = scenario === "issue";
         armed = "commit_checkout_bill_v2";
         const t = performance.now();
+        const traceStarted = Date.now();
         const [ack] = await Promise.all([
           page.waitForResponse(
             (r) =>
@@ -604,7 +622,28 @@ try {
         record("issue peer observation", {
           screens,
           ackMs: Math.round(acknowledged - t),
-          peerVisibleAfterAckMs: times
+          peerVisibleAfterAckMs: times,
+          registerWaterfall: peers.map((peer) =>
+            [...peer.counts.registerRequests.values()]
+              .filter((r) => r.start >= t - 1000)
+              .map((r) => ({
+                startFromCommandMs: Math.round(r.start - t),
+                endFromCommandMs: r.end ? Math.round(r.end - t) : null,
+                eventToRequestMs: peer.counts.eventAt ? Math.round(r.start - peer.counts.eventAt) : null,
+                responseToRenderMs: r.end && peer.counts.renderedAt ? Math.round(peer.counts.renderedAt - r.end) : null
+              }))
+          ),
+          registerReadSamples: await Promise.all(
+            peers.map((peer) =>
+              peer.page.evaluate(
+                (since) =>
+                  (window.__GP_PEER_CHECKS__?.getSamples() ?? [])
+                    .filter((sample) => sample.view === "register" && sample.at >= since)
+                    .map(({ status, durationMs, bytes }) => ({ status, durationMs, bytes })),
+                traceStarted
+              )
+            )
+          )
         });
         if (scenario === "settle") {
           await settleFixture(page, peers);
