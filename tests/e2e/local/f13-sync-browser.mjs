@@ -112,6 +112,10 @@ const session = {
 const count = Number(process.env.F13_TEST_SCREENS || 2);
 assert.ok([2, 5, 6].includes(count));
 const browsers = [];
+let releaseDetail;
+const detailGate = new Promise((resolve) => { releaseDetail = resolve; });
+let detailDescription = "Fixture receipt line from the detail RPC";
+let detailDigest = "e".repeat(64);
 try {
   await server.listen();
   const origin = "http://127.0.0.1:" + server.httpServer.address().port;
@@ -138,6 +142,7 @@ try {
         errors: [],
         joins: 0,
         billReads: 0,
+        detailReads: 0,
         floorReads: 0,
         register: writerCase ? index % 2 === 1 : index % 2 === 0,
         writer: writerCase && index === 0,
@@ -170,7 +175,7 @@ try {
         if (url.origin === origin) return route.continue();
         if (url.origin !== backend) return route.abort();
         const table = url.pathname.split("/").pop();
-        if (table === "bills" || (table === "read_peer_view" && request.postDataJSON()?.p_view === "register"))
+        if (table === "read_peer_register_list")
           state.billReads++;
         let result = rows[table] || [];
         if (url.pathname.includes("/rpc/")) {
@@ -216,7 +221,28 @@ try {
           }
           assert.match(table, /^(read_|get_|current_user_)/);
           if (table === "get_financial_mutation_result") return route.fulfill({ json: committedResult });
-          if (table === "read_peer_view") {
+          if (table === "read_peer_register_list") {
+            const { p_org, p_digest } = request.postDataJSON();
+            assert.equal(p_org, org);
+            const digest = (rows.bills.length ? "b" : "a").repeat(64);
+            // List rows deliberately have no receipt lines or payment records.
+            const billRows = rows.bills.map(({ id, bill_number, status, issued_at, created_at_source, customer_name, total, amount_due, amount_paid, payment_mode }) =>
+              ({ id, bill_number, status, issued_at, created_at_source, customer_name, total, amount_due, amount_paid, payment_mode, raw_data: {} }));
+            result = { digest, projection: p_digest === digest ? null : { billRows, paymentRows: [], hasMore: false } };
+          } else if (table === "read_peer_bill_detail") {
+            const { p_org, p_bill_id, p_digest } = request.postDataJSON();
+            assert.equal(p_org, org);
+            const full = rows.bills.find((record) => record.id === p_bill_id);
+            assert.ok(full);
+            state.detailReads++;
+            await detailGate;
+            const digest = detailDigest;
+            result = { digest, projection: p_digest === digest ? null : {
+              billRows: [full], relatedBillRows: [], billDiscountRows: [], lineDiscountRows: [], paymentRows: [],
+              lineRows: [{ id: "fixture-detail-line", bill_id: full.id, type: "inventory_item", description: detailDescription,
+                quantity: 1, unit_price: full.total, subtotal: full.total, discount_amount: 0, total: full.total, raw_data: {} }]
+            } };
+          } else if (table === "read_peer_view") {
             const q = request.postDataJSON(),
               register = q.p_view === "register";
             const digest = (
@@ -315,12 +341,27 @@ try {
   await Promise.all(
     observers.map(async (o, i) => {
       if (o.register)
-        await expect(o.page.getByText(billNumber, { exact: true }).first()).toBeVisible({ timeout: 10_000 });
+        await expect(o.page.locator(".bill-register-list-scroll tbody tr").filter({ hasText: billNumber })).toBeVisible({ timeout: 10_000 });
       else await expect(o.page.locator("article.station-card").first()).toContainText("Available", { timeout: 10_000 });
       if (!o.writer) assert.ok((o.register ? o.billReads : o.floorReads) > previous[i], "a peer missing the final event must reread authoritative rows");
       assert.deepEqual(o.errors, []);
     })
   );
+  const maxVisibleMs = Math.round(performance.now() - start);
+  releaseDetail();
+  for (const observer of observers.filter((o) => o.register)) {
+    const preview = observer.page.locator(`iframe[title="Receipt preview for ${billNumber}"]`);
+    await expect(preview).toHaveAttribute("srcdoc", new RegExp(detailDescription), { timeout: 10000 });
+    assert.ok(observer.detailReads > 0);
+  }
+  // Change only a receipt child without changing the list digest or sending a notification.
+  detailDescription = "Corrected fixture receipt line";
+  detailDigest = "f".repeat(64);
+  await Promise.all(observers.filter(o => o.register).map(async o => {
+    await expect(o.page.locator(`iframe[title="Receipt preview for ${billNumber}"]`))
+      .toHaveAttribute("srcdoc", new RegExp(detailDescription), { timeout: 10000 });
+    assert.deepEqual(o.errors, []);
+  }));
   console.log(
     JSON.stringify({
       screens: count,
@@ -329,11 +370,14 @@ try {
       writerCase,
       commandCount,
       hydrationFaults,
-      maxVisibleMs: Math.round(performance.now() - start),
+      maxVisibleMs,
+      listVisibleWithDetailHeld: true,
+      childOnlyRepair: true,
       reads: observers.map((o, i) => (o.register ? o.billReads : o.floorReads) - previous[i])
     })
   );
 } finally {
+  releaseDetail();
   await Promise.all(browsers.map(browser => browser.close()));
   await server.close();
 }
