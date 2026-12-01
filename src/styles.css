@@ -3403,5 +3403,7 @@ span.catalog-card-icon-large {
 .frame-slip-preview { box-sizing: border-box; width: 72mm; max-width: 100%; margin: 12px auto; padding: 8px; background: white; color: black; font: 14px Arial, sans-serif; }
 .frame-slip-preview table { width: 100%; min-width: 0; border-collapse: collapse; table-layout: fixed; }
 .frame-slip-preview td { border: 0; padding: 5px 2px; overflow-wrap: anywhere; vertical-align: top; }
-.frame-slip-preview td:first-child { width: 42%; }
+.frame-slip-preview th { padding: 4px 1px; font-size: 11px; text-align: right; }
+.frame-slip-preview th:first-child { width: 28%; text-align: left; }
+.frame-slip-preview tfoot { border-top: 1px solid #777; font-weight: bold; }
 .frame-slip-preview td:not(:first-child) { text-align: right; }

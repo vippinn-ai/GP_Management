@@ -85,6 +85,7 @@ export async function verifyF02({ admin, operator, observer, actor, secondActor,
   await mustFail(operator.query("select resume_session($1)",[resumePayload("f02-pending-resume")]),"frame_pending");
   assert.deepEqual(await pauses(),pauseState);
   const checkout = await checkoutCommand(sid);
+  checkout.payload.primary_bill.receiptPricingDisclosureVersion = 1;
   await mustFail(operator.query("select commit_checkout_bill_v2($1)",[checkout]),"frame_pending");
   assert.equal((await row()).status,"paused");
   assert.equal((await admin.query("select count(*)::int n from bills where id=$1",[checkout.payload.primary_bill.id])).rows[0].n,0);
@@ -107,7 +108,8 @@ export async function verifyF02({ admin, operator, observer, actor, secondActor,
   // Even an altered/removed allocation must not change the venue's actual ten-minute bill.
   const issued=(await operator.query("select commit_checkout_bill_v2($1) receipt",[checkout])).rows[0].receipt;
   assert.ok(issued);
-  assert.equal((await admin.query("select total::numeric total from bills where id=$1",[checkout.payload.primary_bill.id])).rows[0].total,"10.00");
+  const storedBill = (await admin.query("select total, raw_data->>'receiptPricingDisclosureVersion' as disclosure from bills where id=$1", [checkout.payload.primary_bill.id])).rows[0];
+  assert.deepEqual(storedBill, {total:"10.00", disclosure:"1"});
   assert.equal((await row()).frame_state.frames.length,1);
   assert.equal((await apply(save)).event_id,saveReceipt.event_id);
   await mustFail(apply({...save,mutation_id:"f02-after-close"}),"session_not_open");

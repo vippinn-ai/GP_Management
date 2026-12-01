@@ -15,7 +15,7 @@ export function DraftReceiptPreview({business, priced, customerName, roundOffEna
   const bill: Bill = {
     id: "draft", billNumber: "PREVIEW", status: "pending", paymentMode: "deferred",
     createdAt: openedAt, issuedAt: openedAt, issuedByUserId: "", customerName,
-    receiptType: "digital", subtotal: priced.subtotal, total: priced.total,
+    receiptType: "digital", receiptPricingDisclosureVersion: 1, subtotal: priced.subtotal, total: priced.total,
     amountPaid: 0, amountDue: priced.total, roundOffEnabled, roundOffAmount: priced.roundOffAmount,
     billDiscountAmount: priced.billDiscountAmount, totalDiscountAmount: priced.lineDiscountAmount + priced.billDiscountAmount,
     lineDiscounts: [], lines: priced.processedLines, sectionPricing: priced.sectionPricing

@@ -1,3 +1,4 @@
+import { billPriceDisclosure } from "./billPriceDisclosure";
 import { receiptTaxTable } from "./receiptTaxTable";
 import { validatedSectionPricing } from "./sectionSnapshot";
 import type { ReceiptCopy } from "./receiptPrinter";
@@ -32,6 +33,7 @@ interface ReceiptPreviewModel {
   entries: ReceiptDisplayEntry[];
   subtotal: string;
   discount: string;
+  beforeRoundOff?: string;
   roundOff?: string;
   total: string;
   previousDueSummary?: {
@@ -187,7 +189,7 @@ function receiptArticles(business: BusinessProfile, bill: Bill, allBills?: Bill[
     ${grouped ? "<div>Amounts in INR</div>" : ""}
     ${items}
     ${grouped ? "" : row("Subtotal", receipt.subtotal) + row("Discount", receipt.discount)}
-    ${receipt.roundOff ? row("Round off", receipt.roundOff) : ""}<div class="receipt-total">${row(grouped ? "GRAND TOTAL" : "TOTAL", receipt.total)}</div>
+    ${receipt.beforeRoundOff ? row("Before round-off", receipt.beforeRoundOff) : ""}${receipt.roundOff ? row("Round off", receipt.roundOff) : ""}<div class="receipt-total">${row(grouped ? "GRAND TOTAL" : "TOTAL", receipt.total)}</div>
     ${(venue ? balances : []).filter(r => r.label === "Amount paid" || r.label === "Remaining due").map(r =>
       row(r.label === "Amount paid" ? "Paid" : "Balance due", r.value)).join("")}
     ${venue && extra ? `<hr>${row("Previous dues paid",extra.total)}${row("Bills",extra.billNumbers)}${row("Cash / UPI",extra.cash+" / "+extra.upi)}` : ""}
@@ -315,9 +317,11 @@ export function buildReceiptPreviewModel(business: BusinessProfile, bill: Bill, 
     entries,
     subtotal: currency(bill.subtotal),
     discount: currency(bill.totalDiscountAmount),
+    beforeRoundOff: bill.receiptPricingDisclosureVersion === 1 && (bill.roundOffEnabled || Math.abs(bill.roundOffAmount) > 0.0001)
+      ? currency(billPriceDisclosure(bill.total, bill.roundOffAmount).beforeRoundPaise / 100) : undefined,
     roundOff:
       bill.roundOffEnabled || Math.abs(bill.roundOffAmount) > 0.0001
-        ? currency(bill.roundOffAmount)
+        ? currency(bill.receiptPricingDisclosureVersion === 1 ? billPriceDisclosure(bill.total, bill.roundOffAmount).roundOffPaise / 100 : bill.roundOffAmount)
         : undefined,
     total: currency(bill.total),
     previousDueSummary,

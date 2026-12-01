@@ -293,12 +293,20 @@ try {
         page.getByText("Printer unavailable or slip not sent. You may try again.", { exact: true })
       ).toBeVisible();
       const cells = await article
-        .locator("tr")
+        .locator("tbody tr")
         .evaluateAll((rows) => rows.map((r) => Array.from(r.children, (c) => c.textContent)));
       assert.deepEqual(
         cells,
-        frames.map((f) => [f.loser, Number(f.durationMinutes.toFixed(6)) + " min", "₹" + f.amount.toFixed(2)])
+        frames.map((f, index) => {
+          // Independent integer-paise oracle; do not use the UI's allocation helper.
+          const before = frames.slice(0,index).reduce((n,entry)=>n+Math.round(entry.amount*100),0);
+          const after = before + Math.round(f.amount*100);
+          const settle = Math.floor((after+50)/100)-Math.floor((before+50)/100);
+          return [f.loser, Number(f.durationMinutes.toFixed(6)) + " min", "₹" + f.amount.toFixed(2), "₹"+settle];
+        })
       );
+      const calculatedPaise=frames.reduce((n,f)=>n+Math.round(f.amount*100),0);
+      await expect(article.locator("tfoot").locator("th,td")).toHaveText(["Combined",Number(frames.reduce((n,f)=>n+f.durationMinutes,0).toFixed(6))+" min","₹"+(calculatedPaise/100).toFixed(2),"₹"+Math.floor((calculatedPaise+50)/100)]);
       assert.equal(await article.locator("header,footer,img,svg").count(), 0);
       await article.screenshot({ path: path.join(dir, "player-slip.png") });
       await popup.screenshot({ path: path.join(dir, "frame-slip-popup.png") });

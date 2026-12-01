@@ -1,3 +1,5 @@
+import { billPriceDisclosure } from "./billPriceDisclosure";
+import { FrameCheckoutReconciliation } from "./components/FrameCheckoutReconciliation";
 import { reconcileFrame } from "./dataGateway/frameReceipt";
 import { frameEligible, type FrameCommand } from "./frames";
 import { FramePanel } from "./components/FramePanel";
@@ -6253,6 +6255,7 @@ export default function App() {
         sectionPricing: preview.sectionPricing,
         lines: preview.processedLines,
         receiptType: "digital" as const,
+        receiptPricingDisclosureVersion: 1 as const,
         replacementOfBillId: replacementBill?.id,
         replaceReason: replacementBill ? checkoutState.replaceReason?.trim() : undefined
       };
@@ -9283,7 +9286,7 @@ export default function App() {
             )}
           </div>
           {(frameEligible(managedSession, appData.stations.find(s => s.id === managedSession.stationId)) || managedSession.frameState) && (
-            <FramePanel key={managedSession.id} printScope={(displayedOrganizationRef.current ?? "local") + "/" + activeUser.id} session={managedSession} enabled={frameEligible(managedSession, appData.stations.find(s => s.id === managedSession.stationId))}
+            <FramePanel key={JSON.stringify([displayedOrganizationRef.current, activeUser.id, managedSession.id])} printScope={(displayedOrganizationRef.current ?? "local") + "/" + activeUser.id} session={managedSession} enabled={frameEligible(managedSession, appData.stations.find(s => s.id === managedSession.stationId))}
               submit={command => submitFrame(managedSession, command)} />
           )}
           {managedSessionPreviousHops.length > 0 && (
@@ -10171,6 +10174,9 @@ export default function App() {
           {checkoutPreview.sectionPricing.version === 2 && checkoutLines.some(line => line.type === "combo_package" &&
             !checkoutPreview.sectionPricing.lines.find(saved => saved.lineId === line.id)?.allocations?.length) &&
             <p role="status">A combo has no reliable standalone price breakdown. Its charge is under Other for admin review.</p>}
+          {!isHopMode && <FrameCheckoutReconciliation sessions={appData.sessions}
+            sourceSessionIds={[...(checkoutState.sessionId ? [checkoutState.sessionId] : []), ...(checkoutState.hoppedSessionIds ?? [])]}
+            lines={checkoutLines} priced={checkoutPreview} />}
           {!isHopMode && <DraftReceiptPreview business={appData.businessProfile} priced={checkoutPreview}
             customerName={checkoutState.customerName} roundOffEnabled={checkoutState.roundOffEnabled} />}
           {checkoutPreview.sectionPricing.sections.map(({section, label, subtotal, total}) => {
@@ -10210,7 +10216,8 @@ export default function App() {
             <div><span className="muted">Line Discounts</span><strong>{checkoutSummaryCurrency(checkoutPreview.lineDiscountAmount)}</strong></div>
             <div><span className="muted">Section Discounts</span><strong>{checkoutSummaryCurrency(checkoutPreview.sectionAmount)}</strong></div>
             <div><span className="muted">Bill Discount</span><strong>{checkoutSummaryCurrency(checkoutPreview.wholeAmount)}</strong></div>
-            <div><span className="muted">Round Off</span><strong>{currency(checkoutPreview.roundOffAmount)}</strong></div>
+            <div><span className="muted">Before round-off</span><strong>{currency(billPriceDisclosure(checkoutPreview.total, checkoutPreview.roundOffAmount).beforeRoundPaise / 100)}</strong></div>
+            <div><span className="muted">Round Off</span><strong>{currency(billPriceDisclosure(checkoutPreview.total, checkoutPreview.roundOffAmount).roundOffPaise / 100)}</strong></div>
             <div><span className="muted">Total</span><strong>{checkoutSummaryCurrency(checkoutPreview.total)}</strong></div>
             {checkoutState.paymentMode === "split" && (
               <>

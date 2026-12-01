@@ -323,6 +323,7 @@ export interface SectionPricing {
 }
 
 export interface Bill {
+  receiptPricingDisclosureVersion?: 1;
   sectionPricing?: SectionPricing;
   id: string;
   billNumber: string;

@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Session } from "../types";
+import { saveFrameSlip } from "../frameSlipHistory";
 import { FramePanel } from "./FramePanel";
 import { printFrameJob, type FramePrintState } from "../framePrinter";
 
@@ -8,6 +9,7 @@ vi.mock("../framePrinter", async importOriginal => ({
   ...await importOriginal<typeof import("../framePrinter")>(),
   printFrameJob: vi.fn()
 }));
+vi.mock("../frameSlipHistory", () => ({ saveFrameSlip: vi.fn().mockResolvedValue(undefined), readFrameSlips: vi.fn().mockResolvedValue([]) }));
 const print = vi.mocked(printFrameJob);
 const key = "bp-frame-print/org/operator/session";
 function session(): Session {
@@ -23,14 +25,15 @@ beforeEach(() => { localStorage.clear(); print.mockReset(); });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
 describe("FramePanel printer fallback", () => {
-  it.each(["unavailable", "unsupported", "unsent"] as FramePrintState[])("shows only the three frozen slip fields when %s", async state => {
+  it.each(["unavailable", "unsupported", "unsent"] as FramePrintState[])("shows only the calculated and settlement fields when %s", async state => {
     print.mockResolvedValue(state);
     const values = props();
     const view = render(<FramePanel {...values} />);
     fireEvent.click(screen.getByRole("button", { name: "Print frames" }));
     const dialog = await screen.findByRole("dialog", { name: "Frame slip" });
     const slip = within(dialog).getByRole("article", { name: "Player settlement slip" });
-    expect(within(slip).getAllByRole("cell").map(cell => cell.textContent)).toEqual(["B <script>", "10.5 min", "₹21.00"]);
+    expect(within(slip.querySelector("tbody")!).getAllByRole("cell").map(cell => cell.textContent)).toEqual(["B <script>", "10.5 min", "₹21.00", "₹21"]);
+    expect(slip.querySelector("tfoot")).toHaveTextContent("Combined10.5 min₹21.00₹21");
     expect(slip.querySelector("script,img,header,footer")).toBeNull();
     expect(values.submit).not.toHaveBeenCalled();
     expect(print).toHaveBeenCalledTimes(1);
@@ -43,6 +46,32 @@ describe("FramePanel printer fallback", () => {
     expect(print).toHaveBeenCalledTimes(1);
   });
 
+  it("shows the downstream effect before confirming removal, including for repeated names", async () => {
+    const values = props();
+    const sample = values.session.frameState!.frames[0];
+    values.session.frameState!.frames = ["first", "second"].map(id => ({
+      ...sample, id, loser: "B", amount: 10.49, durationMinutes: 10.49, hourlyRate: 60
+    }));
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    render(<FramePanel {...values} />);
+    fireEvent.click(screen.getAllByRole("button", { name: "Remove frame" })[0]);
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining("B: ₹11 → ₹10"));
+    expect(values.submit).not.toHaveBeenCalled();
+    confirm.mockReturnValue(true);
+    fireEvent.click(screen.getAllByRole("button", { name: "Remove frame" })[0]);
+    await vi.waitFor(() => expect(values.submit).toHaveBeenCalledWith(expect.objectContaining({action:"remove",frameId:"first"})));
+  });
+
+  it("shows a preview and avoids dispatch if the till cannot archive the job", async () => {
+    vi.mocked(saveFrameSlip).mockRejectedValueOnce(new Error("storage full"));
+    render(<FramePanel {...props()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Print frames" }));
+    await screen.findByRole("dialog", { name: "Frame slip" });
+    expect(screen.getByRole("status")).toHaveTextContent("Preview only");
+    expect(print).not.toHaveBeenCalled();
+    expect(localStorage.getItem(key)).toBeNull();
+  });
+
   it("does not offer fallback or dispatch twice while the first print is unresolved", async () => {
     let finish!: (state: FramePrintState) => void;
     print.mockReturnValue(new Promise(resolve => { finish = resolve; }));
@@ -50,7 +79,7 @@ describe("FramePanel printer fallback", () => {
     const button = screen.getByRole("button", { name: "Print frames" });
     fireEvent.click(button); fireEvent.click(button);
     expect(button).toBeDisabled();
-    expect(print).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(print).toHaveBeenCalledTimes(1));
     expect(screen.queryByRole("dialog", { name: "Frame slip" })).toBeNull();
     await act(async () => finish("accepted"));
     expect(screen.getByRole("status")).toHaveTextContent("Sent to printer");

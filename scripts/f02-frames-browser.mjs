@@ -12,7 +12,7 @@ const startedAt = new Date(now - 60 * 60000).toISOString();
 function fixture(status) {
   const station = {
     id: "station",
-    name: status === "paused" ? "Snooker" : "PlayStation",
+    name: status === "paused" ? "Snooker" : "Pool",
     mode: "timed",
     active: true,
     ltpEnabled: false, frameBreakEnabled: true
@@ -121,8 +121,8 @@ async function scenario(browser, origin, status) {
       const url=new URL(route.request().url());
       if(url.origin===origin) return route.continue();
       if(status==="paused" && url.href==="http://127.0.0.1:18765/status") return route.abort();
-      if(url.href==="http://127.0.0.1:18765/status") return route.fulfill({json:{ready:true,token:"local-test",capabilities:["frame-slip-v1"]}});
-      if(url.href==="http://127.0.0.1:18765/frame-slip") {printed=route.request().postDataJSON();return route.fulfill({json:{accepted:true}});}
+      if(url.href==="http://127.0.0.1:18765/status") return route.fulfill({json:{ready:true,token:"local-test",capabilities:["frame-slip-v2"]}});
+      if(url.href==="http://127.0.0.1:18765/frame-slip") {printed=route.request().postDataJSON();return route.fulfill({json:{accepted:true,version:2}});}
       return route.abort();
     });
     const page=await context.newPage(); page.setDefaultTimeout(10000);
@@ -142,39 +142,76 @@ async function scenario(browser, origin, status) {
     assert.equal(state.bills.length,0);assert.equal(state.payments.length,0);
     await page.reload();await signIn(page);await button(page,"Manage").click();
     await button(page,"Finish pending frame").click();
-    await editor.getByLabel("Losing player").fill("B");await editor.getByLabel("Frame duration (minutes)").fill("10.25");
+    await editor.getByLabel("Losing player").fill("B");await editor.getByLabel("Frame duration (minutes)").fill("5.245");
     await button(editor,"Save frame").click();await expect(editor).toHaveCount(0);
-    state=(await persisted(page)).state;assert.equal(state.sessions[0].frameState.frames[0].amount,20.5);assert.equal(state.sessions[0].status,"paused");
+    state=(await persisted(page)).state;assert.equal(state.sessions[0].frameState.frames[0].amount,10.49);assert.equal(state.sessions[0].status,"paused");
     await page.clock.setFixedTime(new Date("2026-12-01T09:05:00Z"));
     await page.getByRole("button",{name:/> Resume Session/}).click();
     await page.clock.setFixedTime(new Date("2026-12-01T09:15:30Z"));
     await page.getByLabel("Two or more players are playing").check();await button(page,"Frame break").click();
     await expect(editor.getByLabel("Frame duration (minutes)")).toHaveValue("10.5");
-    await editor.getByLabel("Losing player").fill("C");await button(editor,"Save frame").click();await expect(editor).toHaveCount(0);
+    await editor.getByLabel("Losing player").fill("C");await editor.getByLabel("Frame duration (minutes)").fill("5.245");await button(editor,"Save frame").click();await expect(editor).toHaveCount(0);
     state=(await persisted(page)).state;assert.equal(state.sessions[0].frameState.frames.length,2);
     const search=page.getByRole("textbox",{name:"Search inventory item"});await search.fill("Salted chips");await search.press("Enter");await button(page,"Add Item").click();
-    await button(page,"Print frames").click();
-    if(status==="paused") {
-      const popup=page.getByRole("dialog",{name:"Frame slip",exact:true});
-      const slip=popup.getByRole("article",{name:"Player settlement slip"});
-      await expect(slip.getByRole("cell")).toHaveText(["B","10.25 min","₹20.50","C","10.5 min","₹21.00"]);
-      await slip.screenshot({path:"/private/tmp/f02-local-fallback-slip.png"});
-      await button(popup,"Close").click();
-      assert.equal(printed,undefined);
-    } else {
-      await expect(page.getByText("Sent to printer. Check the printed slip.")).toBeVisible();
-      assert.deepEqual(printed.rows,[{loser:"B",minutes:10.25,amount:20.5},{loser:"C",minutes:10.5,amount:21}]);
-      assert.deepEqual(Object.keys(printed).sort(),["id","rows"]);
+    async function assertSlip(expected) {
+      printed = undefined;
+      await button(page,"Print frames").click();
+      if(status==="paused") {
+        const popup=page.getByRole("dialog",{name:"Frame slip",exact:true});
+        const slip=popup.getByRole("article",{name:"Player settlement slip"});
+        await expect(slip.locator("tbody").getByRole("cell")).toHaveText(expected.flatMap(row => [row.loser, row.minutes+" min", "₹"+row.amount.toFixed(2), "₹"+row.settleRupees]));
+        await expect(slip.locator("tfoot").locator("th,td")).toHaveText(["Combined", Number(expected.reduce((n,row)=>n+row.minutes,0).toFixed(6))+" min", "₹"+(expected.reduce((n,row)=>n+Math.round(row.amount*100),0)/100).toFixed(2), "₹"+expected.reduce((n,row)=>n+row.settleRupees,0)]);
+        await slip.screenshot({path:"/private/tmp/f02-local-rounding-slip.png"});
+        await button(popup,"Close").click();
+        assert.equal(printed,undefined);
+      } else {
+        await expect.poll(()=>printed).toBeTruthy();
+        // The helper payload must carry independently computed cumulative allocations.
+        assert.deepEqual(printed.rows,expected);
+      }
     }
+    await assertSlip([{loser:"B",minutes:5.245,amount:10.49,settleRupees:10},{loser:"C",minutes:5.245,amount:10.49,settleRupees:11}]);
+    // Appending preserves the earlier printed allocations, despite the third fraction.
+    await page.clock.setFixedTime(new Date("2026-12-01T09:16:00Z"));
+    await page.getByRole("button",{name:/> Resume Session/}).click();
+    await page.clock.setFixedTime(new Date("2026-12-01T09:16:30Z"));
+    await page.getByLabel("Two or more players are playing").check();await button(page,"Frame break").click();
+    await expect(editor.getByLabel("Frame duration (minutes)")).toHaveValue("0.5");
+    await editor.getByLabel("Losing player").fill("D");await editor.getByLabel("Frame duration (minutes)").fill("5.245");
+    await button(editor,"Save frame").click();await expect(editor).toHaveCount(0);
+    await assertSlip([{loser:"B",minutes:5.245,amount:10.49,settleRupees:10},{loser:"C",minutes:5.245,amount:10.49,settleRupees:11},{loser:"D",minutes:5.245,amount:10.49,settleRupees:10}]);
+    // Correcting the first duration must disclose downstream rounding changes.
+    await button(page,"Edit frame").first().click();
+    await editor.getByLabel("Frame duration (minutes)").fill("5");
+    await expect(editor).toContainText("C: ₹11 → ₹10");
+    await expect(editor).toContainText("D: ₹10 → ₹11");
+    await button(editor,"Save frame").click();await expect(editor).toHaveCount(0);
+    await assertSlip([{loser:"B",minutes:5,amount:10,settleRupees:10},{loser:"C",minutes:5.245,amount:10.49,settleRupees:10},{loser:"D",minutes:5.245,amount:10.49,settleRupees:11}]);
+    await page.reload();await signIn(page);await button(page,"Manage").click();
+    await button(page,"Previous slips on this till").click();
+    const history=page.getByRole("dialog",{name:"Previous slips on this till",exact:true});
+    const earlier=history.locator("details").filter({has:page.locator("summary",{hasText:"Earlier version"})});
+    await expect(earlier).toHaveCount(2);
+    const original=earlier.last();
+    await original.locator("summary").click();
+    const historicalCells=await original.locator("tbody").getByRole("cell").allTextContents();
+    assert.deepEqual(historicalCells.slice(0,8),["B","5.245 min","₹10.49","₹10","C","5.245 min","₹10.49","₹11"]);
+    await button(history,"Close").click();
     assert.equal((await persisted(page)).state.bills.length,0);
     await page.screenshot({path:"/private/tmp/f02-"+status+".png",fullPage:true});
-    await button(page,"Proceed to Checkout").click();await button(page,"Issue Bill").click();
+    await button(page,"Proceed to Checkout").click();
+    const reconciliation=page.getByRole("region",{name:"Frame settlement reconciliation"});
+    await expect(reconciliation).toBeVisible();
+    for(const label of ["Calculated frames","Players settle","Venue gaming charge","Gaming minus frames","Player rounding","Before bill round-off","Bill round-off","Authoritative bill total","Bill minus player allocations"]) await expect(reconciliation).toContainText(label);
+    // Frame F=30.98, S=31; venue G=142, food=45, T=187. No frame adjustment is a bill charge.
+    for(const value of ["30.98","31.00","142.00","111.02","0.02","187.00","156.00"]) await expect(reconciliation).toContainText(value);
+    await button(page,"Issue Bill").click();
     await expect(button(page,"Issue Bill")).toHaveCount(0);
     await page.reload();state=(await persisted(page)).state;
-    assert.equal(state.bills.length,1);assert.equal(state.bills[0].total,186);assert.equal(state.payments.length,1);
-    assert.equal(state.sessions[0].frameState.frames.length,2);assert.equal(state.sessions[0].status,"closed");
-    assert.equal(state.bills[0].lines.filter(l=>l.type==="session_charge")[0].total,141);
-    assert.deepEqual(errors,[]);console.log("PASS F02",status,"cancel/reload/two frames/print/ordinary bill and food");
+    assert.equal(state.bills.length,1);assert.equal(state.bills[0].total,187);assert.equal(state.payments.length,1);
+    assert.equal(state.sessions[0].frameState.frames.length,3);assert.equal(state.sessions[0].status,"closed");
+    assert.equal(state.bills[0].lines.filter(l=>l.type==="session_charge")[0].total,142);
+    assert.deepEqual(errors,[]);console.log("PASS F02",status,"cancel/reload/cumulative rounding/append stability/correction/print/ordinary bill and food");
   } finally {await context.close();}
 }
 const server = await createServer({

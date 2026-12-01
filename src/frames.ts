@@ -40,10 +40,23 @@ export function frameMinutes(start: string, end: string, pauses: SessionPauseLog
   }
   return Math.max(0, intervals.reduce((n, [a, b]) => n + b - a, 0) / 60000);
 }
+// Match PostgreSQL numeric arithmetic on the JSON decimals used by the frame RPC.
+function decimalParts(value: number) {
+  const [coefficient, exponent = "0"] = String(value).toLowerCase().split("e");
+  const [whole, fraction = ""] = coefficient.split(".");
+  return { digits: BigInt(whole + fraction), scale: fraction.length - Number(exponent) };
+}
+
 export function frameAmount(minutes: number, rate: number) {
   if (!Number.isFinite(minutes) || minutes <= 0 || minutes > 10080 || !Number.isFinite(rate) || rate < 0)
     throw new Error("Enter a valid duration in minutes (greater than zero, up to 10080).");
-  return Math.round((minutes * rate / 60 + Number.EPSILON) * 100) / 100;
+  const time = decimalParts(minutes), price = decimalParts(rate);
+  const scale = time.scale + price.scale;
+  const numerator = time.digits * price.digits * 100n * 10n ** BigInt(Math.max(0, -scale));
+  const denominator = 60n * 10n ** BigInt(Math.max(0, scale));
+  const paise = Number((2n * numerator + denominator) / (2n * denominator));
+  if (!Number.isSafeInteger(paise)) throw new Error("Frame price exceeds the supported settlement range.");
+  return paise / 100;
 }
 export function applyFrameCommand(data: AppData, command: FrameCommand) {
   const session = data.sessions.find(s => s.id === command.sessionId);

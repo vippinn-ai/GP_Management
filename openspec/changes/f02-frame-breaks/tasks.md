@@ -10,3 +10,11 @@
 - [x] Hosted staging frame lifecycle, no-printer slip and checkout qualification. Settings save timed out during setup and remains an open issue.
 - [ ] Physical GPOS80 slip acceptance on intended till.
 - [ ] Explicitly approved production release and closeout.
+
+### Whole-rupee settlement follow-up
+
+- [x] Cumulative integer-paise allocation, revision impact preview and scoped till-local slip history.
+- [x] Dual-amount popup and versioned thermal document with row and Combined totals.
+- [x] Session-linked checkout comparison, signed differences and versioned bill disclosure.
+- [x] Independent code and architecture reviews, arithmetic sweep, production build, current-source suite, local PostgreSQL, Chrome and simulated thermal acceptance.
+- [ ] Hosted qualification of the rounding update; the previous staging campaign used paise-only slips.

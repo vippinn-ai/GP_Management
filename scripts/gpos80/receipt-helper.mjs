@@ -125,10 +125,21 @@ export function renderWith(browser) {
           : route.abort()
       );
       await page.goto(documentUrl, { waitUntil: "load", timeout: 5000 });
-      const isFrame = copy === "FRAME_SLIP";
+      const isFrameV2 = copy === "FRAME_SLIP_V2";
+      const isFrame = copy === "FRAME_SLIP" || isFrameV2;
       const sheet = page.locator(isFrame ? "article.frame-slip" : "article.receipt-shell");
-      if (isFrame && (await sheet.locator("tr").count() === 0 || await sheet.locator("header,footer,img,svg,.meta").count() !== 0 ||
-          !await sheet.locator("tr").evaluateAll(rows => rows.every(row => row.children.length === 3 && [...row.children].every(cell => cell.tagName === "TD" && cell.children.length === 0))))) throw fail(422,"unsent");
+      if (isFrame) {
+        if (await sheet.locator("header,footer,img,svg,.meta").count() !== 0) throw fail(422,"unsent");
+        if (isFrameV2) {
+          if (await sheet.getAttribute("data-frame-version") !== "2" ||
+              JSON.stringify(await sheet.locator("thead th").allTextContents()) !== JSON.stringify(["Player","Duration","Calculated","Settle"]) ||
+              await sheet.locator("thead tr").count() !== 1 || await sheet.locator("tbody tr").count() === 0 ||
+              await sheet.locator("tfoot tr").count() !== 1 || await sheet.locator("tfoot th").textContent() !== "Combined" ||
+              !await sheet.locator("tfoot tr").evaluateAll(rows => rows.every(row => row.children.length === 4 && [...row.children].every((cell,i) => cell.tagName === (i === 0 ? "TH" : "TD") && cell.children.length === 0))) ||
+              !await sheet.locator("tbody tr").evaluateAll(rows => rows.every(row => row.children.length === 4 && [...row.children].every(cell => cell.tagName === "TD" && cell.children.length === 0)))) throw fail(422,"unsent");
+        } else if (await sheet.locator("tr").count() === 0 ||
+            !await sheet.locator("tr").evaluateAll(rows => rows.every(row => row.children.length === 3 && [...row.children].every(cell => cell.tagName === "TD" && cell.children.length === 0)))) throw fail(422,"unsent");
+      }
       if (
         (await sheet.count()) !== 1 ||
         (!isFrame && ((await sheet.getAttribute("data-copy")) !== copy ||
@@ -267,7 +278,7 @@ export function serverFor(origins, device, submit, submitFrame) {
     }
     if (req.method === "GET" && req.url === "/status") {
       const ready = await device.ready();
-      return reply(200, { ready, ...(submitFrame ? { capabilities: ["frame-slip-v1"] } : {}), printer: device.printer, ...(ready ? { token } : {}) });
+      return reply(200, { ready, ...(submitFrame ? { capabilities: ["frame-slip-v1", "frame-slip-v2"] } : {}), printer: device.printer, ...(ready ? { token } : {}) });
     }
     const auth = Buffer.from(req.headers.authorization || ""),
       expected = Buffer.from("Bearer " + token);
@@ -296,7 +307,7 @@ export function serverFor(origins, device, submit, submitFrame) {
       if (!body || typeof body !== "object") throw fail(422, "unsent");
       if (req.url === "/frame-slip") {
         if (!submitFrame) return reply(422, { accepted: false, state: "unsent" });
-        await submitFrame(origin, body); return reply(200, { accepted: true });
+        await submitFrame(origin, body); return reply(200, { accepted: true, version: body.version ?? 1 });
       }
       const batch = req.url === "/receipts";
       if ((batch && !Array.isArray(body.copies)) || (!batch && Array.isArray(body))) throw fail(422, "unsent");

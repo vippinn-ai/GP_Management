@@ -382,6 +382,7 @@ export function mapNormalizedBill(row: BillRow, params: {
     billDiscount: params.billDiscount,
     lines: params.lines ?? [],
     receiptType: "digital",
+    ...(raw.receiptPricingDisclosureVersion === 1 ? { receiptPricingDisclosureVersion: 1 as const } : {}),
     replacementOfBillId: toOptionalString(raw.replacementOfBillId) ?? toOptionalString(row.replacement_of_bill_id),
     replacedByBillId: toOptionalString(raw.replacedByBillId) ?? toOptionalString(row.replaced_by_bill_id),
     replacedAt: toOptionalString(raw.replacedAt) ?? toOptionalString(row.replaced_at),
