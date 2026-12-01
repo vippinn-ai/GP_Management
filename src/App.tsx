@@ -2138,8 +2138,9 @@ export default function App() {
     setInventoryReportRefreshSignal((previous) => previous + 1);
   }, []);
 
+  const canViewBillRegister = canAccessTab("bills");
   useEffect(() => {
-    if (!normalizedBillHistoryReadsEnabled || activeTab !== "bills" || !activeUserId || !canAccessTab("bills")) {
+    if (!normalizedBillHistoryReadsEnabled || activeTab !== "bills" || !activeUserId || !canViewBillRegister) {
       return;
     }
     if (BACKEND_FEATURE_FLAGS.normalizedPeerRecovery && displayedVenue) {
@@ -2236,7 +2237,7 @@ export default function App() {
   }, [
     activeTab,
     activeUserId,
-    canAccessTab,
+    canViewBillRegister,
     normalizedBillHistoryReadsEnabled,
     normalizedBillRegisterQuery,
     displayedVenue, peerRole, peerRegisterDepth, markPeerStale,
