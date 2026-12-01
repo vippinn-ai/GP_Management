@@ -295,6 +295,11 @@ try {
       rollbackAndDriftGuards: true
     })
   );
+  if (process.argv.includes("--compact")) {
+    await admin.query(forward);
+    const { verifyCompactRegister } = await import("./verify-f13-compact-register-local.mjs");
+    await verifyCompactRegister({ admin, client, role, sqlDir });
+  }
 } finally {
   await client?.end();
   await admin?.end();
