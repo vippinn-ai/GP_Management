@@ -75,6 +75,7 @@ export function BillRegisterPanel(props: {
     enabled: boolean;
     initialized: boolean;
     ready: boolean;
+    queryKey?: string;
     loading: boolean;
     loadingMore: boolean;
     error: string;
@@ -322,7 +323,12 @@ export function BillRegisterPanel(props: {
     );
   }
 
-  const normalizedRowsActionable = !props.normalizedHistory?.enabled || props.normalizedHistory.ready;
+  // A matching row can remain visible during search debounce or while the parent
+  // is still verifying the new filter. Actions belong to the verified query.
+  const normalizedRowsActionable = !props.normalizedHistory?.enabled || (
+    props.normalizedHistory.ready && search.trim() === debouncedServerSearch &&
+    (props.normalizedHistory.queryKey === undefined || props.normalizedHistory.queryKey === normalizedServerQueryKey)
+  );
 
   if (registerView === "receivables") {
     return (
@@ -534,7 +540,7 @@ export function BillRegisterPanel(props: {
       <div className="bill-register-workspace">
 
         {/* Bill list */}
-        <div className="bill-register-list-pane">
+        <div className="bill-register-list-pane" aria-busy={!normalizedRowsActionable}>
           <div className="bill-register-list-scroll">
             <table>
               <thead>

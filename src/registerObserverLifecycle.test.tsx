@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within, fireEvent } from "@testing-library/react";
 import { useAppSync } from "./hooks/useAppSync";
 import { loadNormalizedPendingBills } from "./dataGateway";
 import { loadAppData } from "./storage";
@@ -253,4 +253,44 @@ it("rechecks a superseded cold receipt immediately and retains the list digest a
   expect(preview()).not.toContain("superseded receipt");
   expect(vi.mocked(readPeerBillDetail).mock.calls.map(call => call[2])).toEqual([null, null]);
   expect(vi.mocked(readPeerRegister).mock.calls.map(call => call[3])).toEqual([null, "same-list"]);
+});
+
+it("keeps Settle disabled from the first search keystroke until the server verifies that filter and bill", async () => {
+  stubList("QA-ONE");
+  const original = vi.mocked(readPeerRegister).getMockImplementation()!;
+  let finishSearch!: () => void;
+  vi.mocked(readPeerRegister).mockImplementation(async (...args) => {
+    if (args[1].search === "QA-ONE") await new Promise<void>(resolve => { finishSearch = resolve; });
+    return original(...args);
+  });
+  vi.mocked(readPeerBillDetail).mockReset().mockImplementation(async () => full("QA-ONE", "verified detail"));
+  await openRegister();
+  await waitFor(() => expect(preview()).toContain("verified detail"));
+  const action = () => screen.queryByRole<HTMLButtonElement>("button", {name: /^Settle$/});
+  expect(action()?.disabled).toBe(false);
+  fireEvent.change(screen.getByPlaceholderText("Search bill #, customer name or phone..."), {target:{value:"QA-ONE"}});
+  expect(action()?.disabled).toBe(true);
+  await waitFor(() => expect(finishSearch).toBeDefined());
+  expect(action()?.disabled ?? true).toBe(true);
+  await act(async () => finishSearch());
+  await waitFor(() => expect(action()?.disabled).toBe(false));
+  await act(async () => action()!.click());
+  expect(await screen.findByRole("dialog",{name:/Settle Bill/})).toBeTruthy();
+});
+
+it("does not open an action for a visible cached row omitted from the verified filter", async () => {
+  stubList("QA-ONE");
+  const original = vi.mocked(readPeerRegister).getMockImplementation()!;
+  vi.mocked(readPeerRegister).mockImplementation(async (...args) => args[1].search
+    ? { digest: "empty", page: { summaries: [], paymentDates: [], hasMore: false, nextCursor: undefined } }
+    : original(...args));
+  vi.mocked(readPeerBillDetail).mockReset().mockResolvedValue(full("QA-ONE", "verified receipt"));
+  await openRegister();
+  await waitFor(() => expect(preview()).toContain("verified receipt"));
+  fireEvent.change(screen.getByPlaceholderText("Search bill #, customer name or phone..."), { target: { value: "QA-ONE" } });
+  const cachedAction = screen.getByRole<HTMLButtonElement>("button", { name: /^Settle$/ });
+  expect(cachedAction.disabled).toBe(true);
+  await act(async () => cachedAction.click());
+  await waitFor(() => expect(screen.queryByText("QA-ONE", { selector: "td strong" })).toBeNull());
+  expect(screen.queryByRole("dialog", { name: /Settle Bill/ })).toBeNull();
 });

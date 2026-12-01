@@ -9375,6 +9375,7 @@ export default function App() {
                     enabled: true,
                     initialized: normalizedBillRegisterState.loaded,
                     ready: normalizedBillRegisterDisplayEnabled,
+                    queryKey: JSON.stringify(normalizedBillRegisterQuery),
                     loading: normalizedBillRegisterState.loading,
                     loadingMore: normalizedBillRegisterState.loadingMore,
                     error: normalizedBillRegisterState.error,
