@@ -120,6 +120,7 @@ async function scenario(browser, origin, status) {
     await context.route("**/*", route => {
       const url=new URL(route.request().url());
       if(url.origin===origin) return route.continue();
+      if(status==="paused" && url.href==="http://127.0.0.1:18765/status") return route.abort();
       if(url.href==="http://127.0.0.1:18765/status") return route.fulfill({json:{ready:true,token:"local-test",capabilities:["frame-slip-v1"]}});
       if(url.href==="http://127.0.0.1:18765/frame-slip") {printed=route.request().postDataJSON();return route.fulfill({json:{accepted:true}});}
       return route.abort();
@@ -152,9 +153,19 @@ async function scenario(browser, origin, status) {
     await editor.getByLabel("Losing player").fill("C");await button(editor,"Save frame").click();await expect(editor).toHaveCount(0);
     state=(await persisted(page)).state;assert.equal(state.sessions[0].frameState.frames.length,2);
     const search=page.getByRole("textbox",{name:"Search inventory item"});await search.fill("Salted chips");await search.press("Enter");await button(page,"Add Item").click();
-    await button(page,"Print frames").click();await expect(page.getByText("Sent to printer. Check the printed slip.")).toBeVisible();
-    assert.deepEqual(printed.rows,[{loser:"B",minutes:10.25,amount:20.5},{loser:"C",minutes:10.5,amount:21}]);
-    assert.deepEqual(Object.keys(printed).sort(),["id","rows"]);
+    await button(page,"Print frames").click();
+    if(status==="paused") {
+      const popup=page.getByRole("dialog",{name:"Frame slip",exact:true});
+      const slip=popup.getByRole("article",{name:"Player settlement slip"});
+      await expect(slip.getByRole("cell")).toHaveText(["B","10.25 min","₹20.50","C","10.5 min","₹21.00"]);
+      await slip.screenshot({path:"/private/tmp/f02-local-fallback-slip.png"});
+      await button(popup,"Close").click();
+      assert.equal(printed,undefined);
+    } else {
+      await expect(page.getByText("Sent to printer. Check the printed slip.")).toBeVisible();
+      assert.deepEqual(printed.rows,[{loser:"B",minutes:10.25,amount:20.5},{loser:"C",minutes:10.5,amount:21}]);
+      assert.deepEqual(Object.keys(printed).sort(),["id","rows"]);
+    }
     assert.equal((await persisted(page)).state.bills.length,0);
     await page.screenshot({path:"/private/tmp/f02-"+status+".png",fullPage:true});
     await button(page,"Proceed to Checkout").click();await button(page,"Issue Bill").click();

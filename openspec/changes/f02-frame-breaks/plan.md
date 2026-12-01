@@ -35,3 +35,7 @@ This is local acceptance, not hosted acceptance. No staging deployment, hosted m
 Qualify a real GPOS80 slip on the intended Windows till separately. Preserve normal receipts and confirm cutter, text wrapping and readability. Do not infer physical success from spooling or a raster test.
 
 If rollout stops, disable new Frame break entry; retain the compatible UI/helper/SQL to finish pending frames and read existing allocations. Do not drop `frame_state`, delete audit data, or roll back to an old frontend that cannot resolve pending frames. Existing frame state must remain readable through checkout/hop closure. Production release always requires immediate explicit approval under deploymentrules.md.
+
+## Staging preview update
+
+On 1 December the owner requested a popup when a printer is unavailable and authorized hosted staging qualification. Print frames now opens the saved player slip in a dialog when the helper reports unavailable, unsupported or unsent. The dialog displays one row per saved frame. Closing the preview returns staff to the paused session. An uncertain dispatch still follows the existing paper-check recovery flow.

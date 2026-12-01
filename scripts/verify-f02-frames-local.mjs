@@ -7,8 +7,25 @@ export async function verifyF02({ admin, operator, observer, actor, secondActor,
   const migration = await readFile(new URL("../supabase/migrations/20261201074254_frame_breaks.sql", import.meta.url), "utf8");
   await admin.query(await readFile(new URL("../supabase/phase4-pause-resume-session-rpcs.sql", import.meta.url), "utf8"));
   await admin.query(await readFile(new URL("../supabase/phase11-operational-maintenance-rpcs.sql", import.meta.url), "utf8"));
+  // Reproduce hosted ACLs, including a column privilege that table REVOKE alone misses.
+  await admin.query("grant all privileges on sessions,session_pause_logs to anon,authenticated");
+  await admin.query("grant insert(raw_data),update(raw_data) on sessions to authenticated");
+  await admin.query("grant insert(paused_at),update(paused_at) on session_pause_logs to public");
+  assert.equal((await admin.query("select has_table_privilege('authenticated','sessions','UPDATE') allowed")).rows[0].allowed,true);
   await admin.query(migration);
   await admin.query(migration);
+  for(const table of ["sessions","session_pause_logs"]) for(const role of ["anon","authenticated"]) {
+    const acl=(await admin.query(`select has_table_privilege($1,$2,'SELECT') readable,
+      has_table_privilege($1,$2,'INSERT,UPDATE,DELETE,TRUNCATE') writable,
+      has_any_column_privilege($1,$2,'INSERT,UPDATE') column_writable`,[role,table])).rows[0];
+    assert.deepEqual(acl,{readable:true,writable:false,column_writable:false});
+  }
+  for(const sql of ["insert into sessions(organization_id,id,frame_state) values('org-primary','forged','{}')",
+    "insert into session_pause_logs(organization_id,id) values('org-primary','frame-pause-forged')",
+    "update sessions set frame_state='{}' where id='forged'", "update session_pause_logs set resumed_at=now() where id='frame-pause-forged'",
+    "delete from sessions where id='forged'","delete from session_pause_logs where id='frame-pause-forged'",
+    "truncate sessions cascade","truncate session_pause_logs cascade"])
+    await assert.rejects(operator.query(sql),/permission denied/);
   // The isolated schema harness omits the hosted Data API read grants.
   await admin.query("grant select on sessions to authenticated");
   const grants = (await admin.query(`select has_function_privilege('anon','commit_session_frame(jsonb)','execute') anon,
@@ -159,7 +176,7 @@ export async function verifyF02({ admin, operator, observer, actor, secondActor,
   await mustFail(apply(await cmd("f02-disabled-begin")),"frame_not_enabled");
   assert.equal((await pauses()).length,0);
   console.log(JSON.stringify({f02:true,postgres:(await admin.query("show server_version")).rows[0].server_version,
-    migrationReentry:true,privileges:true,tenantActor:true,replayAndIdentity:true,exactMinutes:true,cancelPersistence:true,
+    migrationReentry:true,privileges:true,hostedAclHardening:true,columnGrantBypassRemoved:true,directDmlAndTruncateDenied:true,tenantActor:true,replayAndIdentity:true,exactMinutes:true,cancelPersistence:true,
     pendingResumeAndCheckoutRollback:true,correctionRemovalBillingInvariant:true,actualCheckout:true,resumeBoundary:true,
     ordinaryPausePreserved:true,concurrentBreak:true,saveCheckoutRace:true,checkoutBreakRace:true,measuredFractionalMinutes:true,framePauseEditingBlocked:true,staleResumeTargetRejected:true,ordinaryPauseDeletionPreserved:true,groupAndStationEligibility:true},null,2));
 }

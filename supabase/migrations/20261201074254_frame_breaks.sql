@@ -3,6 +3,22 @@
 begin;
 alter table public.sessions add column if not exists frame_state jsonb;
 
+-- Hosted normalized tables historically granted direct DML to API roles. These
+-- two records are now command-owned: direct writes could bypass frame revision,
+-- audit and lifecycle checks. Preserve SELECT and all definer-RPC execute grants.
+-- TRUNCATE is not subject to RLS. Clear column grants too: a table REVOKE alone
+-- does not remove an existing column-level INSERT/UPDATE privilege.
+revoke insert,update,delete,truncate on public.sessions,public.session_pause_logs from public,anon,authenticated;
+do $frame_acl$
+declare target regclass; columns text;
+begin
+  foreach target in array array['public.sessions'::regclass,'public.session_pause_logs'::regclass] loop
+    select string_agg(quote_ident(attname),',' order by attnum) into columns
+      from pg_attribute where attrelid=target and attnum>0 and not attisdropped;
+    execute format('revoke insert (%s),update (%s) on %s from public,anon,authenticated',columns,columns,target);
+  end loop;
+end $frame_acl$;
+
 -- Protect every existing resume/checkout/hop/reject path, including older tills.
 create or replace function public.f02_frame_lifecycle_guard() returns trigger
 language plpgsql set search_path=public as $$
