@@ -200,6 +200,15 @@ async function execute({ page, rows, bills, sessions, combos }) {
         assert.equal(p.payload.primary_bill.customerName, guest);
         assert.deepEqual(p.payload.settlement_expectations, []);
         assert.equal(p.payload.primary_bill.paymentMode, "cash");
+        assert.equal(p.payload.mode, "session");
+        assert.deepEqual(
+          p.payload.bill_updates.filter((b) => b.id !== p.payload.primary_bill.id),
+          []
+        );
+        assert.equal(p.payload.payments.length, 1);
+        assert.equal(p.payload.payments[0].billId, p.payload.primary_bill.id);
+        assert.equal(p.payload.payments[0].amount, p.payload.primary_bill.total);
+        assert(p.payload.primary_bill.total >= Number(chosen.price));
         checkoutAttempted = true;
       } else assert.fail("Unexpected operation");
       evidence("admitted one command", { name, id: p.mutation_id });
@@ -308,11 +317,29 @@ async function execute({ page, rows, bills, sessions, combos }) {
         .filter((l) => l.type === "inventory_item")
         .every((l) => l.combo_application_id === app.id && Number(l.total) === 0)
     );
+    assert.equal(lines.filter((l) => l.type === "inventory_item").length, items.length);
+    const receipts = await page.evaluate(
+      (id) =>
+        Object.keys(localStorage)
+          .filter((k) => k.startsWith("bp-receipt-outbox-v1:"))
+          .map((k) => JSON.parse(localStorage.getItem(k)).document)
+          .filter((d) => d.billId === id),
+      bill.id
+    );
+    assert.deepEqual(receipts.map((d) => d.copy).sort(), ["CUSTOMER", "VENUE"]);
+    assert(receipts.every((d) => d.html.includes(chosen.name)));
+    const sales = await rows("stock_movements", { related_bill_id: "eq." + bill.id, select: "item_id,type,quantity" });
+    assert(sales.every((s) => s.type === "sale" && needed.has(s.item_id)));
     const final = new Map((await stock()).map((i) => [i.id, i]));
     for (const [id, qty] of needed)
       assert.equal(
         Number(final.get(id).stock_qty),
         Number(initial.get(id).stock_qty) - (initial.get(id).is_reusable ? 0 : qty)
+      );
+    for (const [id, qty] of needed)
+      assert.equal(
+        sales.filter((s) => s.item_id === id).reduce((sum, s) => sum + Number(s.quantity), 0),
+        initial.get(id).is_reusable ? 0 : -qty
       );
     assert.deepEqual(await sessions(), [
       { id: sessionId, status: "closed", close_disposition: "billed", closed_bill_id: bill.id }
