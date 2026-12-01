@@ -36,6 +36,8 @@ const scenario = process.env.F13_SCENARIO || "issue";
 assert.ok(["issue", "reject", "lost-ack", "settle", "rollback", "healthy"].includes(scenario));
 const healthyTransition = process.env.F13_TRANSITION_DELIVERY === "healthy";
 assert(!process.env.F13_TRANSITION_DELIVERY || (healthyTransition && ["reject", "settle"].includes(scenario)));
+const registerScope = process.env.F13_REGISTER_SCOPE || "fixture";
+assert.ok(["fixture", "unfiltered"].includes(registerScope));
 const guest = "QA " + run,
   org = "org-primary",
   station = "8 Ball Pool";
@@ -53,16 +55,21 @@ let web = new URL(STAGING_APP_URL).origin,
   rollbackHash,
   rollbackStarted = false;
 if (scenario === "rollback") assert(localCandidate);
-if (localCandidate) {
-  assert(process.env.F13_DIST && process.env.F13_MANIFEST, "Exact staging candidate manifest and dist required");
-  const dist = path.resolve(process.env.F13_DIST);
+function pinnedManifest(dist) {
   const manifest = JSON.parse(fs.readFileSync(process.env.F13_MANIFEST, "utf8"));
   const entry = fs.readFileSync(dist + "/index.html", "utf8").match(/src="(\/assets\/index-[\w-]+\.js)"/)?.[1];
   assert.equal(entry, manifest.entry);
   const data = fs.readFileSync(dist + entry);
-  candidateHash = crypto.createHash("sha256").update(data).digest("hex");
-  assert.equal(candidateHash, manifest.sha);
+  const hash = crypto.createHash("sha256").update(data).digest("hex");
+  assert.equal(hash, manifest.sha);
   assert(data.includes(STAGING_PROJECT_REF) && !data.includes("rrdwbxvuwrbxefarxnse"));
+  return manifest;
+}
+if (localCandidate) {
+  assert(process.env.F13_DIST && process.env.F13_MANIFEST, "Exact staging candidate manifest and dist required");
+  const dist = path.resolve(process.env.F13_DIST);
+  const manifest = pinnedManifest(dist);
+  candidateHash = manifest.sha;
   const whitelist = new Set([
     "/index.html",
     "/favicon.png",
@@ -437,7 +444,9 @@ try {
     await Promise.all(
       peers.map(async (peer) => {
         await peer.page.getByRole("button", { name: "Bill Register", exact: true }).click();
-        await peer.page.getByPlaceholder("Search bill #, customer name or phone...").fill(guest);
+        const search = peer.page.getByPlaceholder("Search bill #, customer name or phone...");
+        if (registerScope === "fixture") await search.fill(guest);
+        else await expect(search).toHaveValue("");
         await expect.poll(() => peer.counts.joins).toBeGreaterThan(0);
       })
     );
@@ -505,6 +514,7 @@ try {
       scenario,
       candidateHash,
       healthyTransition,
+      registerScope,
       origin: localCandidate ? "loopback candidate" : "hosted worker"
     });
     if (preflight && process.env.F13_READ_BASELINE === "yes") {
@@ -548,12 +558,17 @@ try {
     if (!preflight) {
       assert(process.env.F13_DIST, "F13_DIST must contain the exact approved candidate");
       const dist = path.resolve(process.env.F13_DIST);
-      for (const file of ["index.html", ...fs.readdirSync(path.join(dist, "assets")).map((f) => "assets/" + f)]) {
+      if (process.env.F13_MANIFEST) candidateHash = pinnedManifest(dist).sha;
+      for (const file of [
+        "index.html",
+        "favicon.png",
+        ...fs.readdirSync(path.join(dist, "assets")).map((f) => "assets/" + f)
+      ]) {
         const result = await page.request.get(web + "/" + (file === "index.html" ? "" : file), { maxRedirects: 0 });
         assert.equal(result.status(), 200);
         assert.ok(fs.readFileSync(path.join(dist, file)).equals(await result.body()), file);
       }
-      record("served candidate matches distribution");
+      record("served candidate matches distribution", { candidateHash });
       const peers = await Promise.all(Array.from({ length: screens - 1 }, () => open(false)));
       for (const peer of peers) {
         if (scenario === "reject") {
@@ -561,7 +576,9 @@ try {
           continue;
         }
         await peer.page.getByRole("button", { name: "Bill Register", exact: true }).click();
-        await peer.page.getByPlaceholder("Search bill #, customer name or phone...").fill(guest);
+        const search = peer.page.getByPlaceholder("Search bill #, customer name or phone...");
+        if (registerScope === "fixture") await search.fill(guest);
+        else await expect(search).toHaveValue("");
         await expect.poll(() => peer.counts.joins).toBeGreaterThan(0);
         await expect.poll(() => peer.counts.billReads, { timeout: 12000 }).toBeGreaterThan(0);
       }
