@@ -2,6 +2,10 @@
 
 Status: implementation plan prepared 1 December 2026. Option 2 is the delivery target. Stop after it passes qualification. A durable venue feed (option 1) remains a separately scoped design decision. This document authorizes no production writes. Track actual completion by linking evidence beside each unchecked step.
 
+## Staging results for the combined candidate · 1 December
+
+Commit 505caa4 is deployed to hosted staging. The SQL migration, rollback and independent authorization checks passed. The early rejection publish and optimized financial reads are active. See the [measured checkout, rejection and settlement results](qualification.md#combined-register-and-rejection-improvements). Physical till acceptance, peak-load percentiles and production rollout remain open.
+
 ## Execution record · 1 December
 
 Steps 1–3 are implemented on the local F13 branch. Step 0 verified the public release, backend contracts and flag baseline; actual physical till inventory remains a rollout task. Step 4 includes local mixed-engine checks, 120 independent PostgreSQL checkouts, guarded staging-database cashier scenarios and one same-origin rollback. Hosted staging acceptance cases ran on e103065. Three independent six-screen checkout trials and a separate overlapping two-cashier stock sale repeatedly exceeded the proposed one-second peer deadline. The sustained high-volume run is on hold pending timing improvements. Physical till acceptance remains open. Step 5 requires the repository and production gates. See the [candidate and qualification evidence](qualification.md).
