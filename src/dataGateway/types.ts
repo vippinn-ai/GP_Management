@@ -196,6 +196,7 @@ export interface RemoteDataGateway {
     expectedVersion: number,
     telemetryOptions?: SaveRemoteTelemetryOptions
   ): Promise<number>;
+  retainConfirmedFinancialRows?(organizationId: string, rows: Pick<AppData, "bills" | "payments"> & Partial<Pick<AppData, "sessions" | "customerTabs" | "sessionPauseLogs">>): void;
   reconcilePeerFloor?(org: string, digest: string | null, signal: AbortSignal): Promise<{digest: string; floor?: Pick<AppData, "sessions" | "sessionPauseLogs" | "customerTabs">} | undefined>;
   reconcileRecurringReport?(org: string, signal: AbortSignal): Promise<Pick<AppData, "expenseTemplates" | "expenseTemplateOverrides"> | undefined>;
   getRecurringExpenseData?(org: string | undefined): Pick<AppData, "expenseTemplates" | "expenseTemplateOverrides"> | undefined;

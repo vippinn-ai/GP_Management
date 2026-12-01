@@ -39,6 +39,8 @@ if (action === "baseline") {
   if (action === "build" || action === "rollback-build" || action === "deploy") assert.equal(hash(bytes), baseline.sha, "Staging changed since baseline");
   if (action === "build" || action === "rollback-build") {
     const rollback = action === "rollback-build";
+    const changes = execFileSync("git", ["status","--porcelain","--untracked-files=all","--","src","supabase","public","package.json","package-lock.json","index.html","tsconfig.json","vite.config.ts"], {encoding:"utf8"}).trim();
+    assert.equal(changes,"","Commit candidate application inputs before recording a release artifact");
     const buildEnv = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("VITE_")));
     Object.assign(buildEnv, { VITE_SUPABASE_URL:env.VITE_SUPABASE_URL, VITE_SUPABASE_ANON_KEY:env.VITE_SUPABASE_ANON_KEY,
       ...baseline.flags, VITE_BACKEND_NORMALIZED_PEER_RECOVERY:String(!rollback), VITE_BACKEND_NORMALIZED_SESSION_REJECTION:String(!rollback), VITE_SUSPEND_NEW_SESSION_REJECTIONS:String(rollback) });
@@ -53,6 +55,9 @@ if (action === "baseline") {
     const candidate = JSON.parse(readFileSync(dir + "/candidate.json"));
     assert.equal(hash(readFileSync("dist" + candidate.entry)), candidate.sha);
     if (action === "deploy") {
+      const remote = execFileSync("git",["ls-remote","origin","refs/heads/codex/f13-sync"],{encoding:"utf8"}).split(/\s+/)[0];
+      assert.equal(remote,candidate.commit,"Publish the reviewed feature branch before staging deployment");
+      assert.equal(execFileSync("git",["rev-parse","HEAD"],{encoding:"utf8"}).trim(),candidate.commit);
       const result = execFileSync("node_modules/.bin/wrangler", ["deploy","--config","wrangler.jsonc","--name",worker], {encoding:"utf8"});
       write("deployment.json", { result }); console.log(result.slice(-500));
     } else {

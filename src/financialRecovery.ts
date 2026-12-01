@@ -34,6 +34,10 @@ export function financialIntents(storage: Storage, venue: string, actor: string)
   return storedIntents(storage, venue, actor);
 }
 
+export function hasPendingFinancialSource(storage: Storage, venue: string, source: string) {
+  return storedIntents(storage, venue).some(entry => entry.sources.includes(source));
+}
+
 export function beginFinancialIntent(storage: Storage, venue: string, patch: Patch): FinancialIntent {
   const sources = new Set(patch.bills.map(bill => "bill/" + bill.id));
   if ("sessions" in patch) {

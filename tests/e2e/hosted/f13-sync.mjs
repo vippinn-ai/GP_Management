@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
+import http from "node:http";
 import { chromium, expect } from "@playwright/test";
 import {
   assertLiveCredentials,
@@ -16,7 +17,6 @@ import {
   assertAuthoritativeOrganizationIdentity,
   captureAuthenticatedRestRequests,
   readRestRows,
-  signIn,
   rejectSessionIfOpen,
   startSession,
   stationCard,
@@ -30,7 +30,7 @@ assert.match(run, /^f13-[a-z0-9-]{6,48}$/);
 const screens = Number(process.env.F13_TEST_SCREENS || 2);
 assert.ok([2, 5, 6].includes(screens));
 const scenario = process.env.F13_SCENARIO || "issue";
-assert.ok(["issue", "reject", "lost-ack"].includes(scenario));
+assert.ok(["issue", "reject", "lost-ack", "settle"].includes(scenario));
 const guest = "QA " + run,
   org = "org-primary",
   station = "8 Ball Pool";
@@ -39,8 +39,47 @@ const qa = parseEnvFile("../../../.env.e2e.local"),
 assertLiveCredentials(qa);
 assertStagingBaseUrl(qa.E2E_BASE_URL);
 assertStagingSupabaseEnvironment(stage, true);
-const web = new URL(STAGING_APP_URL).origin,
-  db = "https://" + STAGING_PROJECT_REF + ".supabase.co";
+const localCandidate = process.env.F13_LOCAL_CANDIDATE === "yes";
+let web = new URL(STAGING_APP_URL).origin,
+  localServer,
+  candidateHash;
+if (localCandidate) {
+  assert(process.env.F13_DIST && process.env.F13_MANIFEST, "Exact staging candidate manifest and dist required");
+  const dist = path.resolve(process.env.F13_DIST);
+  const manifest = JSON.parse(fs.readFileSync(process.env.F13_MANIFEST, "utf8"));
+  const entry = fs.readFileSync(dist + "/index.html", "utf8").match(/src="(\/assets\/index-[\w-]+\.js)"/)?.[1];
+  assert.equal(entry, manifest.entry);
+  const data = fs.readFileSync(dist + entry);
+  candidateHash = crypto.createHash("sha256").update(data).digest("hex");
+  assert.equal(candidateHash, manifest.sha);
+  assert(data.includes(STAGING_PROJECT_REF) && !data.includes("rrdwbxvuwrbxefarxnse"));
+  const whitelist = new Set([
+    "/index.html",
+    "/favicon.png",
+    ...fs.readdirSync(dist + "/assets").map((f) => "/assets/" + f)
+  ]);
+  const servedFiles = new Map([...whitelist].map((file) => [file, fs.readFileSync(dist + file)]));
+  localServer = http.createServer((request, response) => {
+    const requested = new URL(request.url, "http://localhost").pathname,
+      file = requested === "/" ? "/index.html" : requested;
+    if (request.method !== "GET" || !whitelist.has(file)) {
+      response.writeHead(404).end();
+      return;
+    }
+    const type = file.endsWith(".html")
+      ? "text/html"
+      : file.endsWith(".js")
+        ? "text/javascript"
+        : file.endsWith(".css")
+          ? "text/css"
+          : "application/octet-stream";
+    response.writeHead(200, { "content-type": type, "cache-control": "no-store" });
+    response.end(servedFiles.get(file));
+  });
+  await new Promise((resolve, reject) => localServer.once("error", reject).listen(4173, "127.0.0.1", resolve));
+  web = "http://localhost:" + localServer.address().port;
+}
+const db = "https://" + STAGING_PROJECT_REF + ".supabase.co";
 const dir = path.join("test-artifacts", run);
 fs.mkdirSync(dir, { recursive: true });
 const fd = fs.openSync(path.join(dir, preflight ? "preflight.jsonl" : "execute.jsonl"), "wx");
@@ -58,7 +97,7 @@ let armed,
 const seen = new Set();
 async function open(isWriter) {
   const ctx = await browser.newContext({
-    baseURL: STAGING_APP_URL,
+    baseURL: web,
     serviceWorkers: "block",
     locale: "en-IN",
     timezoneId: "Asia/Calcutta"
@@ -124,10 +163,23 @@ async function open(isWriter) {
         assert.deepEqual(p.payload.source_customer_tab_ids, []);
         assert.equal(p.payload.primary_bill.customerName, guest);
         assert.deepEqual(p.payload.settlement_expectations, []);
-        assert.equal(p.payload.primary_bill.paymentMode, "cash");
-        assert.equal(p.payload.payments.length, 1);
-        assert.equal(p.payload.payments[0].amount, p.payload.primary_bill.total);
+        assert.equal(p.payload.primary_bill.paymentMode, scenario === "settle" ? "deferred" : "cash");
+        assert.equal(p.payload.payments.length, scenario === "settle" ? 0 : 1);
+        if (scenario !== "settle") assert.equal(p.payload.payments[0].amount, p.payload.primary_bill.total);
         assert.ok(p.payload.primary_bill.total > 0);
+      } else if (name === "commit_financial_adjustment_v2" && scenario === "settle") {
+        assert.equal(p.mutation_kind, "settlePendingBills");
+        assert.deepEqual(
+          p.payload.bill_updates.map((b) => b.id),
+          [committed.bill_id]
+        );
+        assert.deepEqual(
+          p.payload.payments.map((v) => v.billId),
+          [committed.bill_id]
+        );
+        assert.deepEqual(p.payload.inventory_updates, []);
+        assert.deepEqual(p.payload.stock_movements, []);
+        assert.equal(p.payload.payments[0].amount, committed.canonical_bill.amountDue);
       } else assert.fail("unapproved command");
       record("admitted isolated fixture command", { name, mutationId: p.mutation_id });
       commandCount++;
@@ -150,7 +202,7 @@ async function open(isWriter) {
     requests = [];
   captureAuthenticatedRestRequests(page, requests);
   const slot = isWriter ? "A" : "B";
-  await page.goto(STAGING_APP_URL);
+  await page.goto(web);
   await page.getByLabel("Username", { exact: true }).fill(qa["E2E_USER_" + slot]);
   await page.getByLabel("Password", { exact: true }).fill(qa["E2E_PASSWORD_" + slot]);
   await page.getByRole("button", { name: "Sign In", exact: true }).click();
@@ -178,7 +230,14 @@ try {
   assert.deepEqual(sessions, []);
   assert.deepEqual(bills, []);
   await expect(stationCard(page, station)).toContainText("Available");
-  record("admitted", { stationId, run, screens, scenario });
+  record("admitted", {
+    stationId,
+    run,
+    screens,
+    scenario,
+    candidateHash,
+    origin: localCandidate ? "loopback candidate" : "hosted worker"
+  });
   if (preflight && process.env.F13_READ_BASELINE === "yes") {
     const view = async (p_view, p_query, p_digest) => {
       const started = performance.now();
@@ -282,7 +341,9 @@ try {
       if (elapsed < 61000) await page.waitForTimeout(61000 - elapsed);
       await manage.getByRole("button", { name: "Proceed to Checkout", exact: true }).click();
       const checkout = page.getByRole("dialog", { name: "Close Session Bill", exact: true });
-      sockets.drop = true;
+      if (scenario === "settle")
+        await checkout.locator("label").filter({ hasText: "Payment Mode" }).locator("select").selectOption("deferred");
+      sockets.drop = scenario !== "settle";
       armed = "commit_checkout_bill_v2";
       const t = performance.now();
       const [ack] = await Promise.all([
@@ -303,14 +364,44 @@ try {
           await expect(peer.page.getByText(committed.bill_number, { exact: true }).first()).toBeVisible({
             timeout: 10000
           });
-          assert.ok(peer.counts.drops > 0, "the quiet connection must actually suppress a database change");
+          if (scenario !== "settle")
+            assert.ok(peer.counts.drops > 0, "the quiet connection must actually suppress a database change");
           return Math.round(performance.now() - acknowledged);
         })
       );
       await expect(checkout).toBeHidden({ timeout: 10000 });
       if (scenario === "issue") assert.ok(faultedReads > 0, "writer post-commit read was not fault-injected");
       failHydration = false;
-      assert.equal(commandCount, 2);
+      if (scenario === "settle") {
+        const rowFor = (page) =>
+          page.locator(".bill-register-list-scroll tbody tr").filter({ hasText: committed.bill_number });
+        await Promise.all(peers.map((peer) => expect(rowFor(peer.page)).toContainText("Pending")));
+        await page.getByRole("button", { name: "Bill Register", exact: true }).click();
+        await page.getByPlaceholder("Search bill #, customer name or phone...").fill(committed.bill_number);
+        await rowFor(page).getByRole("button", { name: "Settle", exact: true }).click();
+        const modal = page.getByRole("dialog", { name: "Settle Bill - " + committed.bill_number, exact: true });
+        await modal.getByRole("button", { name: /^Pay Full Amount/ }).click();
+        sockets.drop = true;
+        armed = "commit_financial_adjustment_v2";
+        const [response] = await Promise.all([
+          page.waitForResponse(
+            (r) => r.url().endsWith("/rpc/commit_financial_adjustment_v2") && r.request().method() === "POST"
+          ),
+          modal.getByRole("button", { name: "Confirm Settlement", exact: true }).click()
+        ]);
+        assert.equal(response.status(), 200);
+        const ackAt = performance.now();
+        await expect(modal).toBeHidden({ timeout: 10000 });
+        const settleMs = await Promise.all(
+          peers.map(async (peer) => {
+            await expect(rowFor(peer.page)).toContainText("Issued", { timeout: 10000 });
+            assert.ok(peer.counts.drops > 0);
+            return Math.round(performance.now() - ackAt);
+          })
+        );
+        record("quiet final settlement", { peerVisibleAfterAckMs: settleMs });
+      }
+      assert.equal(commandCount, scenario === "settle" ? 3 : 2);
       const [closed] = await owned("sessions", "id,status,closed_bill_id");
       const bs = await owned("bills", "id,total,amount_paid,amount_due");
       assert.equal(bs.length, 1);
@@ -333,7 +424,7 @@ try {
       });
     }
   }
-  console.log("PASS F13", preflight ? "preflight" : "hosted", dir);
+  console.log("PASS F13", preflight ? "preflight" : localCandidate ? "local candidate + staging DB" : "hosted", dir);
 } catch (e) {
   record("failed", {
     error: String(e.message).slice(0, 2000),
@@ -344,5 +435,6 @@ try {
   throw e;
 } finally {
   await browser.close();
+  if (localServer) await new Promise((resolve) => localServer.close(resolve));
   fs.closeSync(fd);
 }

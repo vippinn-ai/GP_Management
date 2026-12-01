@@ -1,4 +1,4 @@
-import { beginFinancialIntent, afterFinancialRows, financialIntents, finishFinancialIntent, isDefinitiveFinancialFailure, verifiedFinancialRows, requireFinancialRows, type FinancialIntent } from "./financialRecovery";
+import { beginFinancialIntent, hasPendingFinancialSource, afterFinancialRows, financialIntents, finishFinancialIntent, isDefinitiveFinancialFailure, verifiedFinancialRows, requireFinancialRows, type FinancialIntent } from "./financialRecovery";
 import { FinancialCheckoutRpcError, lookupFinancialMutationResult } from "./dataGateway/financialRpcClient";
 import { getSupabaseClient } from "./backend";
 import { billPriceDisclosure } from "./billPriceDisclosure";
@@ -2470,6 +2470,18 @@ export default function App() {
     return () => { active = false; window.clearInterval(timer); window.removeEventListener("online", reconcile); window.removeEventListener("focus", reconcile); };
   }, [activeUserId, displayedVenue, applyRemoteSnapshotWithPending]);
 
+  function canCloseFinancialSource(source: string) {
+    const venue = displayedOrganizationRef.current;
+    if (!backendConfigured || !BACKEND_FEATURE_FLAGS.financialRpcV2 || !venue) return true;
+    try {
+      if (!hasPendingFinancialSource(window.localStorage, venue, source)) return true;
+      setFinancialNotice("A financial operation on this source is awaiting confirmation. Check its original reference.");
+    } catch {
+      setFinancialNotice("Financial recovery data needs inspection before closing this source.");
+    }
+    return false;
+  }
+
   async function registerFinancialIntent(patch: FinancialCheckoutPatch | FinancialAdjustmentPatch) {
     if (!BACKEND_FEATURE_FLAGS.financialRpcV2) return;
     const venue = displayedOrganizationRef.current;
@@ -2533,6 +2545,12 @@ export default function App() {
         unchanged(delta.payments, before.payments, appDataRef.current.payments).length !== delta.payments.length) {
       throw new Error("A newer bill or payment arrived. Checking the confirmed records again.");
     }
+    defaultRemoteDataGateway.retainConfirmedFinancialRows?.(intent.venue, {
+      bills: delta.bills, payments: delta.payments,
+      sessions: unchanged(delta.sessions, before.sessions, appDataRef.current.sessions),
+      customerTabs: unchanged(delta.customerTabs, before.customerTabs, appDataRef.current.customerTabs),
+      sessionPauseLogs: unchanged(delta.sessionPauseLogs, before.sessionPauseLogs, appDataRef.current.sessionPauseLogs)
+    });
     setAppData((previous) => !financialViewerMatches(intent) ? previous : ({
       ...previous,
       bills: mergeBillsById(unchanged(delta.bills, before.bills, previous.bills), previous.bills),
@@ -2573,7 +2591,30 @@ export default function App() {
       setRemoteError("");
       setPendingRetryData(null);
       if (BACKEND_FEATURE_FLAGS.financialRpcV2) {
-        const confirmedRows = hydrateNormalizedFinancialDelta(verifiedFinancialRows(intent!, result.raw), intent!).then(delta => {
+        const changed = verifiedFinancialRows(intent!, result.raw);
+        if (result.canonicalBill) {
+          const bill = result.canonicalBill;
+          const current = appDataRef.current;
+          // A replay can arrive after a later adjustment. Insert the canonical issued bill
+          // only if missing, and close only the still-open sources confirmed by this command.
+          const sourceSessions = new Set(patch.sessions.map(row => row.id));
+          const sourceTabs = new Set(patch.customerTabs.map(row => row.id));
+          const rows = {
+            bills: [current.bills.find(row => row.id === bill.id) ?? bill],
+            payments: (result.canonicalPayments ?? []).map(payment => current.payments.find(row => row.id === payment.id) ?? payment),
+            sessions: current.sessions.filter(row => sourceSessions.has(row.id) && changed.sessionIds.includes(row.id)).map(row =>
+              row.closedBillId ? row : {...row, status: "closed" as const, closeDisposition: "billed" as const, closedBillId: bill.id,
+                endedAt: patch.sessions.find(source => source.id === row.id)?.endedAt}),
+            customerTabs: current.customerTabs.filter(row => sourceTabs.has(row.id) && changed.customerTabIds.includes(row.id)).map(row =>
+              row.closedBillId ? row : {...row, status: "closed" as const, closeDisposition: "billed" as const, closedBillId: bill.id,
+                closedAt: patch.customerTabs.find(source => source.id === row.id)?.closedAt})
+          };
+          defaultRemoteDataGateway.retainConfirmedFinancialRows?.(intent!.venue, rows);
+          const next = mergeNormalizedAppDataOverlay(current, rows);
+          appDataRef.current = next;
+          setAppData(next);
+        }
+        const confirmedRows = hydrateNormalizedFinancialDelta(changed, intent!).then(delta => {
           if (intent) finishFinancialIntent(window.localStorage, intent);
           return delta;
         }).catch(() => {
@@ -5431,6 +5472,7 @@ export default function App() {
   }
 
   async function rejectSession(sessionId: string) {
+    if (!canCloseFinancialSource("session/" + sessionId)) return;
     if (getSessionById(sessionId)?.frameState?.pending) { window.alert("Save the pending frame before closing."); return; }
     if (!activeUser) {
       return;
@@ -5558,6 +5600,7 @@ export default function App() {
       return;
     }
     const sessionId = checkoutState.sessionId;
+    if (!canCloseFinancialSource("session/" + sessionId)) return;
     setCheckoutSubmissionError("");
     if (backendConfigured && !guardRemoteWrite()) {
       setCheckoutSubmissionError(remoteReadOnlyMessage);
@@ -5856,6 +5899,7 @@ export default function App() {
   }
 
   async function rejectCustomerTab(customerTabId: string) {
+    if (!canCloseFinancialSource("customer_tab/" + customerTabId)) return;
     if (!activeUser) {
       return;
     }

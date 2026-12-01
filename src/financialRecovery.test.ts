@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { beginFinancialIntent, financialIntents, finishFinancialIntent, afterFinancialRows, verifiedFinancialRows, requireFinancialRows, isDefinitiveFinancialFailure } from "./financialRecovery";
+import { hasPendingFinancialSource, beginFinancialIntent, financialIntents, finishFinancialIntent, afterFinancialRows, verifiedFinancialRows, requireFinancialRows, isDefinitiveFinancialFailure } from "./financialRecovery";
 import type { FinancialAdjustmentPatch } from "./dataGateway/types";
 
 const patch = (mutationId: string, bills: string[], userId = "cashier") => ({
@@ -12,6 +12,8 @@ describe("unknown financial outcome", () => {
   it("retains the original identity across reload and blocks overlapping groups", () => {
     const pending = beginFinancialIntent(localStorage, "venue", patch("first", ["a","b"]));
     expect(financialIntents(localStorage, "venue", "cashier")).toEqual([pending]);
+    expect(hasPendingFinancialSource(localStorage, "venue", "bill/b")).toBe(true);
+    expect(hasPendingFinancialSource(localStorage, "venue", "session/b")).toBe(false);
     expect(() => beginFinancialIntent(localStorage, "venue", patch("new", ["b","c"]))).toThrow(/first/);
     expect(() => beginFinancialIntent(localStorage, "venue", patch("other", ["c"]))).not.toThrow();
     finishFinancialIntent(localStorage, pending);

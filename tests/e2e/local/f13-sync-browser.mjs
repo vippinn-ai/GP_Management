@@ -111,19 +111,22 @@ const session = {
 };
 const count = Number(process.env.F13_TEST_SCREENS || 2);
 assert.ok([2, 5, 6].includes(count));
-let browser;
+const browsers = [];
 try {
   await server.listen();
   const origin = "http://127.0.0.1:" + server.httpServer.address().port;
   const chrome = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
   const engine = process.env.F13_TEST_ENGINE || "chromium";
-  assert.ok(["chromium", "firefox", "webkit"].includes(engine));
-  browser = await { chromium, firefox, webkit }[engine].launch({
-    executablePath: engine === "chromium" && existsSync(chrome) ? chrome : undefined
-  });
+  const engines = engine === "mixed" ? ["chromium", "firefox", "webkit"] : [engine];
+  for (const name of engines) {
+    assert.ok(["chromium", "firefox", "webkit"].includes(name));
+    browsers.push(await { chromium, firefox, webkit }[name].launch({
+      executablePath: name === "chromium" && existsSync(chrome) ? chrome : undefined
+    }));
+  }
   const observers = await Promise.all(
     Array.from({ length: count }, async (_, index) => {
-      const context = await browser.newContext();
+      const context = await browsers[index % browsers.length].newContext();
       await context.addInitScript(
         ({ session }) => {
           if (window.top === window) localStorage.setItem("sb-127-auth-token", JSON.stringify(session));
@@ -314,13 +317,14 @@ try {
       if (o.register)
         await expect(o.page.getByText(billNumber, { exact: true }).first()).toBeVisible({ timeout: 10_000 });
       else await expect(o.page.locator("article.station-card").first()).toContainText("Available", { timeout: 10_000 });
-      assert.ok((o.register ? o.billReads : o.floorReads) > previous[i], "view must reread authoritative rows");
+      if (!o.writer) assert.ok((o.register ? o.billReads : o.floorReads) > previous[i], "a peer missing the final event must reread authoritative rows");
       assert.deepEqual(o.errors, []);
     })
   );
   console.log(
     JSON.stringify({
       screens: count,
+      engines,
       missedFinalBill: true,
       writerCase,
       commandCount,
@@ -330,6 +334,6 @@ try {
     })
   );
 } finally {
-  await browser?.close();
+  await Promise.all(browsers.map(browser => browser.close()));
   await server.close();
 }

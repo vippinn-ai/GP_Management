@@ -86,6 +86,34 @@ describe("normalized game floor recovery", () => {
     reads.overlay.mockResolvedValue({ appData: {}, refreshedSlices: [], requiresFullRefresh: false });
   });
 
+  it("keeps a confirmed bill, payment and closed station when an older read completes, then accepts later changes", async () => {
+    const activeSession = {id:"s", stationId:"table1", status:"active"};
+    const pendingBill = {id:"b", status:"pending", amountDue:50};
+    reads.bootstrap.mockResolvedValue({organizationId:"org-primary",appData:{sessions:[activeSession], bills:[pendingBill]}});
+    const gateway = createNormalizedRemoteDataGateway({...flags,normalizedPeerRecovery:true});
+    await gateway.loadAppDataSnapshot();
+    const changed = vi.fn<(s: RemoteAppDataSnapshot) => void>();
+    const dispose = gateway.subscribeToAppData(changed);
+    let release!: (snapshot: unknown) => void;
+    reads.overlay.mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
+    const older = transport().receive(event);
+    await vi.waitFor(() => expect(reads.overlay).toHaveBeenCalledTimes(1));
+    const closed = {...activeSession,status:"closed",closeDisposition:"billed",closedBillId:"b"};
+    const paid = {...pendingBill,status:"paid", amountDue:0};
+    const payment = {id:"p",billId:"b",amount:50};
+    gateway.retainConfirmedFinancialRows!("org-primary",{sessions:[closed],bills:[paid],payments:[payment]} as never);
+    release({appData:{sessions:[activeSession],bills:[pendingBill],payments:[]},refreshedSlices:["live","bills"]});
+    await older;
+    expect(changed.mock.lastCall?.[0].appData).toMatchObject({sessions:[closed],bills:[paid],payments:[payment]});
+    await transport().receive(event);
+    expect(changed.mock.lastCall?.[0].appData).toMatchObject({sessions:[closed],bills:[paid],payments:[payment]});
+    const refunded = {...paid,status:"refunded"};
+    reads.overlay.mockResolvedValueOnce({appData:{bills:[refunded]},refreshedSlices:["bills"]});
+    await transport().receive(event);
+    expect(changed.mock.lastCall?.[0].appData.bills).toEqual([refunded]);
+    dispose();
+  });
+
   it("protects an acknowledged frame revision during a quiet floor scan with game hop off", async () => {
     const before = "2026-12-01T00:00:00.000001Z", after = "2026-12-01T00:00:01.000002Z";
     const original = {id:"s",status:"active",remoteRevision:before,items:[]};

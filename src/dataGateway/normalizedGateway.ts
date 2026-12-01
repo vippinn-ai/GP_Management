@@ -434,9 +434,29 @@ export function createNormalizedRemoteDataGateway(_flags: BackendFeatureFlags): 
   let lastSnapshot: RemoteAppDataSnapshot | null = null;
   let needsFullRecovery = false;
   let ordered = Promise.resolve();
+  type ConfirmedRows = Parameters<NonNullable<RemoteDataGateway["retainConfirmedFinancialRows"]>>[1];
+  // Only reads already in flight can predate a locally confirmed result. A later
+  // authoritative read is free to publish new payments, refunds and adjustments.
+  let confirmationsDuringRead: Array<{org: string; rows: ConfirmedRows}> | undefined;
+  function protectInFlightSnapshot(snapshot: RemoteAppDataSnapshot) {
+    let published = snapshot;
+    for (const {org, rows} of confirmationsDuringRead ?? []) {
+      if (org !== snapshot.organizationId) continue;
+      published = {...published, appData: mergeNormalizedAppDataOverlay(published.appData, rows)};
+
+    }
+    return published;
+  }
   // Reconnect and explicit login/refresh reads publish through the same sequence.
   function inSnapshotOrder<T>(work: () => Promise<T>): Promise<T> {
-    const result = ordered.then(work);
+    const result = ordered.then(async () => {
+      confirmationsDuringRead = [];
+      try { return await work(); }
+      finally {
+        if (lastSnapshot && confirmationsDuringRead.length) lastSnapshot = protectInFlightSnapshot(lastSnapshot);
+        confirmationsDuringRead = undefined;
+      }
+    });
     ordered = result.then(() => undefined, () => undefined);
     return result;
   }
@@ -554,12 +574,17 @@ export function createNormalizedRemoteDataGateway(_flags: BackendFeatureFlags): 
     return lastSnapshot;
   }
   const gateway: RemoteDataGateway = {
+    retainConfirmedFinancialRows(org, rows) {
+      if (lastSnapshot?.organizationId !== org) return;
+      lastSnapshot = {...lastSnapshot, appData: mergeNormalizedAppDataOverlay(lastSnapshot.appData, rows)};
+      confirmationsDuringRead?.push({org, rows});
+    },
     getRecurringExpenseData(org) {
       if (!org || lastSnapshot?.organizationId !== org) return undefined;
       return { expenseTemplates: lastSnapshot.appData.expenseTemplates, expenseTemplateOverrides: lastSnapshot.appData.expenseTemplateOverrides };
     },
     loadAppDataSnapshot() {
-      return inSnapshotOrder(async () => withAcknowledgedDefinitions(await loadDirectSnapshot()));
+      return inSnapshotOrder(async () => protectInFlightSnapshot(await withAcknowledgedDefinitions(await loadDirectSnapshot())));
     },
     async saveAppData(appData, activeUserId, expectedVersion, telemetryOptions) {
       if (_flags.normalizedBootstrap) {
@@ -642,7 +667,7 @@ export function createNormalizedRemoteDataGateway(_flags: BackendFeatureFlags): 
               skippedFullSnapshot: !overlay.requiresFullRefresh
             });
             const published = await withAcknowledgedDefinitions(lastSnapshot);
-            if (active) onChange(published);
+            if (active) onChange(protectInFlightSnapshot(published));
           } catch (error) {
             recordCompactRealtimeTelemetry({
               eventPayload: event,
@@ -709,7 +734,7 @@ export function createNormalizedRemoteDataGateway(_flags: BackendFeatureFlags): 
               needsFullRecovery = false;
               lastSnapshot = snapshot;
               const published = await withAcknowledgedDefinitions(snapshot);
-              if (active) onChange(published);
+              if (active) onChange(protectInFlightSnapshot(published));
             }
           }); } : undefined,
           _flags.normalizedPeerRecovery ? () => {
