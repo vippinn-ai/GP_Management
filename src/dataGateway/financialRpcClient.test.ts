@@ -305,6 +305,19 @@ describe("financial checkout RPC client", () => {
     expect(payload.payload.payments[0]).not.toHaveProperty("receivedByUserId");
   });
 
+  it("binds the financial command to the submitting session, including an auth switch before fetch", async () => {
+    const patch = createPatch();
+    const setHeader = vi.fn();
+    const rpc = vi.fn(() => Object.assign(Promise.resolve({ data: {}, error: null }), { setHeader }));
+    const getSession = vi.fn().mockResolvedValue({ data: { session: { user: { id: patch.userId }, access_token: "test-token" } } });
+    const options = { useV2: true, organizationId: "original", userId: patch.userId, client: { rpc, auth: { getSession } } as never };
+    await invokeFinancialCheckoutRpc(patch, options);
+    expect(setHeader).toHaveBeenCalledWith("Authorization", "Bearer test-token");
+    getSession.mockResolvedValue({ data: { session: { user: { id: "someone-else" }, access_token: "other-token" } } });
+    await expect(invokeFinancialCheckoutRpc(patch, options)).rejects.toMatchObject({ code: "financial_not_sent" });
+    expect(rpc).toHaveBeenCalledTimes(1);
+  });
+
   it("reconciles a lost v2 response by the same mutation ID instead of issuing again", async () => {
     const patch = createPatch();
     const rpc = vi

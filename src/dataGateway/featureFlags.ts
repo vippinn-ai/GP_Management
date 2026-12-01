@@ -10,6 +10,7 @@ export interface BackendFeatureFlags {
   inventoryReportReads: boolean;
   normalizedBillHistoryReads: boolean;
   normalizedRealtime: boolean;
+  normalizedPeerRecovery: boolean;
   rpcOperationalWrites: boolean;
   rpcFinancialWrites: boolean;
   financialRpcV2: boolean;
@@ -39,6 +40,7 @@ export const DEFAULT_BACKEND_FEATURE_FLAGS: BackendFeatureFlags = Object.freeze(
   inventoryReportReads: false,
   normalizedBillHistoryReads: false,
   normalizedRealtime: false,
+  normalizedPeerRecovery: false,
   rpcOperationalWrites: false,
   rpcFinancialWrites: false,
   financialRpcV2: false,
@@ -70,6 +72,7 @@ const ENV_FLAG_NAMES: Record<BackendFeatureFlagKey, keyof ImportMetaEnv> = {
   inventoryReportReads: "VITE_BACKEND_INVENTORY_REPORT_READS",
   normalizedBillHistoryReads: "VITE_BACKEND_NORMALIZED_BILL_HISTORY_READS",
   normalizedRealtime: "VITE_BACKEND_NORMALIZED_REALTIME",
+  normalizedPeerRecovery: "VITE_BACKEND_NORMALIZED_PEER_RECOVERY",
   rpcOperationalWrites: "VITE_BACKEND_RPC_OPERATIONAL_WRITES",
   rpcFinancialWrites: "VITE_BACKEND_RPC_FINANCIAL_WRITES",
   financialRpcV2: "VITE_BACKEND_FINANCIAL_RPC_V2",
@@ -109,7 +112,13 @@ export function resolveBackendFeatureFlags(
   if (merged.normalizedGameHop && !(merged.normalizedBootstrap && merged.normalizedLiveReads && merged.normalizedRealtime && merged.rpcOperationalWrites && merged.financialRpcV2)) {
     throw new Error("Normalized game hop requires normalized startup, live reads, realtime, operational writes and financial v2.");
   }
-  if ((merged.normalizedSessionRejection || merged.normalizedTabRejection) && !merged.normalizedGameHop) {
+  if (merged.normalizedPeerRecovery && !(merged.normalizedBootstrap && merged.normalizedLiveReads && merged.normalizedRealtime && merged.financialRpcV2)) {
+    throw new Error("Normalized peer recovery requires normalized startup, live reads, realtime and financial v2.");
+  }
+  if (merged.normalizedSessionRejection && (!merged.rpcOperationalWrites || !(merged.normalizedPeerRecovery || merged.normalizedGameHop))) {
+    throw new Error("Normalized session rejection requires operational RPC writes and either peer recovery or normalized game hop.");
+  }
+  if (merged.normalizedTabRejection && !merged.normalizedGameHop) {
     throw new Error("Normalized rejection requires the normalized game hop and its realtime recovery path.");
   }
   if (merged.normalizedComboAvailability && !merged.normalizedComboDefinition) {

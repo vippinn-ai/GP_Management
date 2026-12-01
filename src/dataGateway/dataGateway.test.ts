@@ -333,6 +333,7 @@ describe("data gateway feature flags", () => {
       inventoryReportReads: false,
       normalizedBillHistoryReads: false,
       normalizedRealtime: false,
+      normalizedPeerRecovery: false,
       rpcOperationalWrites: false,
       rpcFinancialWrites: false,
       normalizedGameHop: false,
@@ -349,6 +350,20 @@ describe("data gateway feature flags", () => {
       financialRpcV2: false,
       activityFeed: false
     });
+  });
+
+  it("qualifies peer recovery and session rejection independently of game hop", () => {
+    const flags = {
+      normalizedPeerRecovery: true, normalizedSessionRejection: true,
+      normalizedBootstrap: true, normalizedLiveReads: true, normalizedRealtime: true,
+      financialRpcV2: true, normalizedCustomerSearchReads: true, normalizedReportReads: true,
+      inventoryReportReads: true, normalizedBillHistoryReads: true, rpcOperationalWrites: true, rpcFinancialWrites: true
+    };
+    expect(resolveBackendFeatureFlags(flags, {}).normalizedGameHop).toBe(false);
+    expect(() => resolveBackendFeatureFlags({ ...flags, rpcOperationalWrites: false }, {})).toThrow(/operational RPC writes/i);
+    expect(() => resolveBackendFeatureFlags({ ...flags, normalizedPeerRecovery: false }, {})).toThrow(/session rejection/i);
+    expect(() => resolveBackendFeatureFlags({ ...flags, normalizedLiveReads: false }, {})).toThrow(/peer recovery/i);
+    expect(() => resolveBackendFeatureFlags({ ...flags, normalizedTabRejection: true }, {})).toThrow(/game hop/i);
   });
 
   it("resolves explicit env flags and lets caller overrides win", () => {

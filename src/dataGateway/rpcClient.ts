@@ -4,7 +4,7 @@ import { inventoryTaxRpcArgs } from "../taxCatalog";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { ExpenseTemplate } from "../types";
 import { isExpenseTemplateCommand, type TemplatePayload, isExpenseCommand, type ExpenseCreatePayload, type ExpenseDeletePayload } from "../operationalSync";
-import { tabRevisionToken } from "./tabComboReceipt";
+import { matchesIds, tabRevisionToken } from "./tabComboReceipt";
 import { getSupabaseClient } from "../backend";
 import type { ComboAvailabilityPayload, ComboDefinitionPayload, CatalogItemEditPayload, InventoryItemCreationPayload, InventoryItemAvailabilityPayload, InventoryStockMovementPayload, OperationalMutation, OperationalMutationKind } from "../operationalSync";
 import { loadNormalizedCombosByIds, loadNormalizedLiveDataByIds, loadNormalizedAuditLogsByIds, loadNormalizedInventoryItemsByIds, loadNormalizedStockMovementsByIds } from "./normalizedReads";
@@ -239,6 +239,7 @@ export async function invokeOperationalMutationRpc(
   options: {
     organizationId?: string;
     client?: SupabaseClient;
+    acknowledgeSessionRejection?: boolean;
   } = {}
 ): Promise<OperationalRpcCommitResult> {
   const client = options.client ?? getSupabaseClient();
@@ -248,6 +249,18 @@ export async function invokeOperationalMutationRpc(
   const comboCommand = mutation.kind === "saveComboDefinition" || mutation.kind === "setComboAvailability";
   if ((expenseCommand || comboCommand || mutation.kind === "createInventoryItem" || mutation.confirmTabCombo || mutation.kind === "applySessionConsumablesCombo" || mutation.kind === "frameSession") && (!mutation.organizationId || mutation.organizationId !== organizationId)) {
     throw new Error("This command belongs to a different or unverified venue. Restore the original venue before retrying.");
+  }
+  let rejectionAccessToken: string | undefined;
+  if (mutation.kind === "rejectSession") {
+    if (!mutation.organizationId || mutation.organizationId !== organizationId) {
+      throw new Error("The original venue of this rejection cannot be verified. Have a manager reconcile the saved action on this till.");
+    }
+    const { data, error } = await client.auth.getSession();
+    if (error || !data.session?.access_token || data.session.user.id !== mutation.userId) {
+      throw new Error("Sign in as the operator who submitted this rejection.");
+    }
+    // Pin the JWT for this request in case the browser switches accounts during dispatch.
+    rejectionAccessToken = data.session.access_token;
   }
   const canonicalHop = mutation.kind === "hopSession" && Boolean(mutation.hopRevision);
   const canonicalRejection = mutation.kind === "rejectSession" && Boolean(mutation.rejectionRevision);
@@ -278,8 +291,10 @@ export async function invokeOperationalMutationRpc(
 
   let result: RpcResult<unknown>;
   try {
+    const request = client.rpc(mutation.taxAssignment ? "commit_tax_inventory_change" : rpcName, { payload, ...(mutation.taxAssignment ? inventoryTaxRpcArgs(mutation.taxAssignment) : {}) });
+    if (rejectionAccessToken) request.setHeader("Authorization", `Bearer ${rejectionAccessToken}`);
     result = await withOperationalRpcTimeout(
-      client.rpc(mutation.taxAssignment ? "commit_tax_inventory_change" : rpcName, { payload, ...(mutation.taxAssignment ? inventoryTaxRpcArgs(mutation.taxAssignment) : {}) }) as unknown as PromiseLike<RpcResult<unknown>>,
+      request as unknown as PromiseLike<RpcResult<unknown>>,
       rpcName
     );
   } catch (error) {
@@ -466,6 +481,19 @@ export async function invokeOperationalMutationRpc(
         row.organization_id !== organizationId || !mapped.eventId || !auditId) {
       throw new Error("The server response could not be verified. Recover the same action.");
     }
+    if (canonicalRejection && options.acknowledgeSessionRejection) {
+      const changed = mapped.changedRows ?? {};
+      const pauseIds = changed.session_pause_logs;
+      if (row.entity_type !== "session" || !matchesIds(changed.sessions, [mutation.entityId]) ||
+          !matchesIds(changed.operational_events, [mapped.eventId]) || !matchesIds(changed.audit_logs, [auditId]) ||
+          !Array.isArray(pauseIds) || pauseIds.length > 1 || !pauseIds.every(id => typeof id === "string" && id) ||
+          !tabRevisionToken(row.server_time) || typeof rejectedEntity.closeReason !== "string") {
+        throw new Error("The rejection receipt could not be verified. Recover the same action.");
+      }
+      mapped.confirmedRejection = { sessionId: mutation.entityId, pauseIds, endedAt: row.server_time as string,
+        reason: rejectedEntity.closeReason.trim() };
+      return mapped;
+    }
     const changedIds = tabRejection ? { customerTabIds: [mutation.entityId] } : { sessionIds: [mutation.entityId] };
     const [live, auditLogs] = await Promise.all([
       loadNormalizedLiveDataByIds(organizationId, changedIds, client),
@@ -475,9 +503,9 @@ export async function invokeOperationalMutationRpc(
     if (entities.length !== 1 || entities[0].status !== "closed" || auditLogs.length !== 1) {
       throw new Error("The change was acknowledged, but its records are not available yet. Recover the same action.");
     }
-    if (tabRejection && (row.entity_type !== "customer_tab" || entities[0].closedBillId ||
+    if (rejection && (row.entity_type !== mutation.entityType || entities[0].closedBillId ||
         entities[0].continuedFromSessionIds?.length)) {
-      throw new Error("The rejected tab has inconsistent billing or continuation records. Recover the same action.");
+      throw new Error("The rejected record has inconsistent billing or continuation records. Recover the same action.");
     }
     if (rejection && (entities[0].id !== mutation.entityId ||
         entities[0].closeDisposition !== "rejected" || entities[0].closeReason !== rejectedEntity.closeReason ||

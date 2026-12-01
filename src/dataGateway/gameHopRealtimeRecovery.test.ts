@@ -9,6 +9,7 @@ const reads = vi.hoisted(() => ({
   bootstrap: vi.fn(),
   missedCatalog: vi.fn(),
   floor: vi.fn(),
+  peer: vi.fn(),
   coherentTab: vi.fn(),
   coherentSession: vi.fn(),
   recurring: vi.fn(),
@@ -18,6 +19,7 @@ const reads = vi.hoisted(() => ({
   subscribe: vi.fn()
 }));
 
+vi.mock("./peerView", () => ({readPeerFloor: reads.peer, isFloorSession: (s: {status: string}) => s.status !== "closed"}));
 vi.mock("./rpcClient", () => ({ invokeOperationalMutationRpc: reads.commit }));
 vi.mock("../backend", () => ({
   getSupabaseClient: () => ({}),
@@ -82,6 +84,36 @@ describe("normalized game floor recovery", () => {
     reads.floor.mockResolvedValue(emptyFloor);
     reads.recurring.mockResolvedValue({ expenseTemplates: [], expenseTemplateOverrides: [] });
     reads.overlay.mockResolvedValue({ appData: {}, refreshedSlices: [], requiresFullRefresh: false });
+  });
+
+  it("protects an acknowledged frame revision during a quiet floor scan with game hop off", async () => {
+    const before = "2026-12-01T00:00:00.000001Z", after = "2026-12-01T00:00:01.000002Z";
+    const original = {id:"s",status:"active",remoteRevision:before,items:[]};
+    const confirmed = {...original, status:"paused", remoteRevision:after};
+    reads.bootstrap.mockResolvedValue({organizationId:"org-primary",appData:{sessions:[original]}});
+    const gateway = createNormalizedRemoteDataGateway({...flags, normalizedGameHop:false,normalizedPeerRecovery:true,rpcOperationalWrites:true});
+    await gateway.loadAppDataSnapshot();
+    const mutation = {id:"f",kind:"frameSession",entityId:"s"};
+    reads.commit.mockResolvedValue({entityId:"s",organizationId:"org-primary",frameCommit:{mutation,before,after}});
+    reads.coherentSession.mockResolvedValue({session:confirmed,sessionPauseLogs:[]});
+    await gateway.commitOperationalMutation!(mutation as never);
+    reads.peer.mockResolvedValue({digest:"d",sessions:["s"], tabs:[], floor:{...emptyFloor,sessions:[original]}});
+    const repair = await gateway.reconcilePeerFloor!("org-primary",null,new AbortController().signal);
+    expect(repair?.floor?.sessions.find(s => s.id === "s")).toMatchObject(confirmed);
+    expect(reads.coherentSession).toHaveBeenCalledTimes(1);
+  });
+
+  it("removes a vanished session and does not publish an abandoned venue read", async () => {
+    reads.bootstrap.mockResolvedValue({organizationId:"org-primary",appData:{sessions:[{id:"s", status:"active"}]}});
+    const gateway = createNormalizedRemoteDataGateway({...flags,normalizedGameHop:false,normalizedPeerRecovery:true});
+    await gateway.loadAppDataSnapshot();
+    expect(await gateway.reconcilePeerFloor!("other",null,new AbortController().signal)).toBeUndefined();
+    expect(reads.peer).not.toHaveBeenCalled();
+    const cancel = new AbortController();
+    const gone = {digest:"d",sessions:["s"],tabs:[],floor:emptyFloor};
+    reads.peer.mockImplementationOnce(async () => { cancel.abort(); return gone; }).mockResolvedValue(gone);
+    expect(await gateway.reconcilePeerFloor!("org-primary",null,cancel.signal)).toBeUndefined();
+    expect((await gateway.reconcilePeerFloor!("org-primary",null,new AbortController().signal))?.floor?.sessions).toEqual([]);
   });
 
   it.each([true, false])("recovers templates and overrides on first join with the writer set to %s", async enabled => {

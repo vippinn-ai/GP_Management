@@ -1,0 +1,20 @@
+# F13 till rollout and recovery
+
+Use the verified candidate for the exact environment. A staging asset references staging Supabase and is unsuitable for production. Verify the active Worker, backend host, applied functions/grants, terminal trigger and supported roles immediately before rollout. Record each terminal, browser profile, operator, build, queue depth and any unresolved operation references. Bring dormant profiles online and reconcile the original actor and venue. Preserve all rows, receipts and till storage.
+
+## Cashier actions
+
+- **Checking financial operation.** Keep the displayed reference. Continue unrelated work. The till checks status with the original actor and venue after reconnect or sign-in. If this persists, give the shift lead the reference and approximate time. The lead verifies the committed mutation record, bill and payment together. A missing lookup alone cannot establish failure. Never issue a new payment or clear browser storage to resolve an unknown outcome.
+- **Confirmed, updating register.** The command succeeded. Let the register refresh and use its normal receipt/reprint control if additional receipt data was unavailable. A recovery lookup does not automatically print again.
+- **Stale screen.** Reconnect and bring the tab into the foreground. The floor and Bill Register automatically reconcile; a stale or permission conflict on a command requires reviewing the authoritative state before acting again.
+- **Older rejection awaiting reconciliation.** Use its originating profile and verify the original venue/actor before resolving it. An old unbound entry cannot be safely dispatched to a newly selected venue. Keep its ID and seek an independent lookup.
+
+## Acceptance and rollback
+
+Before promotion build and checksum both a candidate and a same-source rollback for the target environment. The rollback disables peer recovery and new normalized rejection, suspends new session rejections, and retains support for recognizing persisted commands and financial status reconciliation. Keep additive SQL, both rejection handlers and terminal guards. Do not roll back by dropping the status ledger, changing stored commands, or restoring a database snapshot. If one till disagrees with verified financial data, suspend dependent operations, stop rollout, and reconcile read-only before any intervention. Production writes require immediate owner approval.
+
+## View coverage
+
+Floor and sale monitor live sessions, pauses, item/combination lines, active tabs and closures. The normalized Bill Register monitors its current filtered and loaded rows, payments, and related bills for receipt rendering. Register order and page membership participate in comparison. Historical report, inventory report and customer history queries already fetch on open and are refreshed again on return or reconnect. Recurring expense reporting keeps its specialized reconciliation. Broader historical summaries, management/settings, user changes, tax configuration, counts outside the active floor, physical printing and WAN-offline operation retain their individual workflows. No ten-second durability claim applies to those screens.
+
+Record actual phase times separately. Till-local peer check samples are available through window.__GP_PEER_CHECKS__.getSamples(). Their bytes measure decoded JSON size and their durations measure read time. Collect DOM timings from the independent test observer. Exclude credentials, IDs identifying customers, and bill contents from shared evidence.

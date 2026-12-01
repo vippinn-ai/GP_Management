@@ -1,3 +1,5 @@
+import { applySessionRejectionReceipt } from "./sessionRejectionReceipt";
+import { isFloorSession, readPeerFloor } from "./peerView";
 import { hasObservedFrame, reconcileFrame } from "./frameReceipt";
 import { hasObservedSessionCombo, overlaySessionCombo } from "./sessionComboReceipt";
 import { applyRecurringChanges, replaceExpenseTemplate } from "../recurringTemplate";
@@ -443,7 +445,7 @@ export function createNormalizedRemoteDataGateway(_flags: BackendFeatureFlags): 
   // and this terminal receiving its own creation event. Keep confirmed rows
   // visible while the independently maintained subscription catches up.
   const unobservedDefinitions = new Map<string, OperationalRpcCommitResult>();
-  async function withAcknowledgedDefinitions(snapshot: RemoteAppDataSnapshot): Promise<RemoteAppDataSnapshot> {
+  async function withAcknowledgedDefinitions(snapshot: RemoteAppDataSnapshot, coherentFloor = false): Promise<RemoteAppDataSnapshot> {
     const generation = receiptGeneration;
     let direct = snapshot.appData;
     const receipts = [...unobservedDefinitions];
@@ -463,7 +465,7 @@ export function createNormalizedRemoteDataGateway(_flags: BackendFeatureFlags): 
       if (!commit || receipt.organizationId !== snapshot.organizationId || coherentSessions.has(receipt.entityId)) continue;
       const current = direct.sessions.find(session => session.id === receipt.entityId);
       // Independent parent and child queries can straddle a concurrent purchase or checkout.
-      if (current?.status !== "closed" && tabRevisionToken(current?.remoteRevision) !== tabRevisionToken(commit.before)) {
+      if (!coherentFloor && current?.status !== "closed" && tabRevisionToken(current?.remoteRevision) !== tabRevisionToken(commit.before)) {
         const canonical = await readCoherentComboSession(receipt.organizationId, receipt.entityId);
         direct = { ...direct,
           sessions: [...direct.sessions.filter(s => s.id !== receipt.entityId), canonical.session],
@@ -472,17 +474,26 @@ export function createNormalizedRemoteDataGateway(_flags: BackendFeatureFlags): 
       }
     }
     for (const id of laterTabs) {
+      if (coherentFloor) { coherentTabs.add(id); continue; }
       const tab = await readCoherentCustomerTab(snapshot.organizationId!, id);
       if (tab) {
         coherentTabs.add(id);
         direct = { ...direct, customerTabs: direct.customerTabs.map(entry => entry.id === id ? tab : entry) };
       }
     }
-    if (receiptGeneration !== generation) return withAcknowledgedDefinitions(snapshot);
+    if (receiptGeneration !== generation) return withAcknowledgedDefinitions(snapshot, coherentFloor);
     if (direct !== snapshot.appData && lastSnapshot === snapshot) lastSnapshot = { ...snapshot, appData: direct };
     let data = direct;
     for (const [id, receipt] of receipts) {
       if (receipt.organizationId !== snapshot.organizationId) continue;
+      if (receipt.confirmedRejection) {
+        const rejection = receipt.confirmedRejection;
+        const observed = direct.sessions.find(s => s.id === rejection.sessionId);
+        if (observed?.status === "closed" && observed.closeDisposition === "rejected" && observed.closeReason === rejection.reason) {
+          unobservedDefinitions.delete(id);
+        } else data = applySessionRejectionReceipt(data, rejection);
+        continue;
+      }
       if (receipt.frameCommit) {
         if (hasObservedFrame(direct, receipt.frameCommit)) unobservedDefinitions.delete(id);
         else data = reconcileFrame(data, receipt.frameCommit);
@@ -644,13 +655,15 @@ export function createNormalizedRemoteDataGateway(_flags: BackendFeatureFlags): 
               errorMessage: error instanceof Error ? error.message : "Unable to refresh compact realtime event.",
               skippedFullSnapshot: true
             });
-            if (_flags.normalizedGameHop) throw error;
+            if (_flags.normalizedGameHop || _flags.normalizedPeerRecovery) throw error;
             console.warn("Unable to apply compact realtime event.", error);
           }
         };
         const unsubscribe = subscribeToOperationalEvents(client,
           (event) => enqueue(() => applyEvent(event)),
-          _flags.normalizedGameHop ? () => { void enqueue(async () => {
+          (_flags.normalizedGameHop || _flags.normalizedPeerRecovery) ? () => {
+            if (_flags.normalizedPeerRecovery && active && typeof window !== "undefined") window.dispatchEvent(new Event("bp-peer-rejoined"));
+            void enqueue(async () => {
             // Cover changes while disconnected and between initial load and subscribe.
             const previous = lastSnapshot;
             let snapshot: RemoteAppDataSnapshot;
@@ -690,6 +703,7 @@ export function createNormalizedRemoteDataGateway(_flags: BackendFeatureFlags): 
               if (_flags.normalizedCatalogEdit) snapshot = { ...snapshot, refreshedSlices: ["catalog", ...(_flags.normalizedStockMovement ? ["stock_movements"] : [])] };
             }
             if (_flags.normalizedOneOffExpenses) snapshot = { ...snapshot, refreshedSlices: [...(snapshot.refreshedSlices ?? []), "expenses"] };
+            if (_flags.normalizedPeerRecovery) snapshot = { ...snapshot, refreshedSlices: [...(snapshot.refreshedSlices ?? []), "bills"] };
             joined = true;
             if (active) {
               needsFullRecovery = false;
@@ -697,13 +711,45 @@ export function createNormalizedRemoteDataGateway(_flags: BackendFeatureFlags): 
               const published = await withAcknowledgedDefinitions(snapshot);
               if (active) onChange(published);
             }
-          }); } : undefined
+          }); } : undefined,
+          _flags.normalizedPeerRecovery ? () => {
+            if (active && typeof window !== "undefined") window.dispatchEvent(new Event("bp-peer-interrupted"));
+          } : undefined
         );
         return () => { active = false; unsubscribe(); };
       }
       return appStateRemoteDataGateway.subscribeToAppData(onChange);
     }
   };
+  if (_flags.normalizedPeerRecovery) {
+    let verifiedSnapshot: RemoteAppDataSnapshot | undefined;
+    gateway.reconcilePeerFloor = (org, digest, signal) => inSnapshotOrder(async () => {
+      const before = lastSnapshot;
+      if (signal.aborted || !before || before.organizationId !== org) return;
+      const checked = await readPeerFloor(org, before.appData, before === verifiedSnapshot ? digest : null, signal);
+      if (signal.aborted || lastSnapshot !== before) return;
+      if (checked.floor) {
+        const sessionIds = new Set(checked.sessions);
+        // Retain history. Open rows missing in the authoritative result must leave the floor.
+        const history = { ...before.appData,
+          sessions: before.appData.sessions.filter(row => !isFloorSession(row)),
+          customerTabs: before.appData.customerTabs.filter(row => row.status !== "open"),
+          sessionPauseLogs: before.appData.sessionPauseLogs.filter(row => !sessionIds.has(row.sessionId))
+        };
+        const candidate = { ...before, appData: mergeNormalizedAppDataOverlay(history, checked.floor) };
+        const protectedSnapshot = await withAcknowledgedDefinitions(candidate, true);
+        if (signal.aborted || lastSnapshot !== before) return;
+        const next = protectedSnapshot.appData;
+        lastSnapshot = protectedSnapshot;
+        verifiedSnapshot = lastSnapshot;
+        return { digest: checked.digest, floor: {
+          sessions: next.sessions, customerTabs: next.customerTabs, sessionPauseLogs: next.sessionPauseLogs
+        } };
+      }
+      verifiedSnapshot = before;
+      return { digest: checked.digest };
+    });
+  }
   if (_flags.normalizedBootstrap && _flags.normalizedReportReads) {
     gateway.reconcileRecurringReport = (org, signal) => inSnapshotOrder(async () => {
       if (signal.aborted || lastSnapshot?.organizationId !== org) return;
@@ -731,7 +777,9 @@ export function createNormalizedRemoteDataGateway(_flags: BackendFeatureFlags): 
   });
   if (_flags.rpcOperationalWrites) {
     gateway.commitOperationalMutation = async (mutation) => {
-      const receipt = await invokeOperationalMutationRpc(mutation);
+      const receipt = _flags.normalizedPeerRecovery && mutation.kind === "rejectSession"
+        ? await invokeOperationalMutationRpc(mutation, {acknowledgeSessionRejection: true})
+        : await invokeOperationalMutationRpc(mutation);
       if ((mutation.kind === "pauseSession" || mutation.kind === "resumeSession") &&
           lastSnapshot?.appData.sessions.some(s => s.id === mutation.entityId && s.frameState)) {
         const canonical = await inSnapshotOrder(() => readCoherentComboSession(receipt.organizationId, receipt.entityId));
@@ -764,7 +812,7 @@ export function createNormalizedRemoteDataGateway(_flags: BackendFeatureFlags): 
         commit.canonical = canonical;
       }
       if (receipt.confirmedTemplate) receipt.currentTemplate = await gateway.refreshExpenseTemplate!(receipt.organizationId, mutation.entityId);
-      if ((mutation.kind === "createInventoryItem" && receipt.editedCatalogItem) || receipt.savedCombo || receipt.tabComboCommit || receipt.sessionComboCommit || receipt.frameCommit) {
+      if ((mutation.kind === "createInventoryItem" && receipt.editedCatalogItem) || receipt.savedCombo || receipt.tabComboCommit || receipt.sessionComboCommit || receipt.frameCommit || receipt.confirmedRejection) {
         unobservedDefinitions.set(mutation.id, receipt);
         receiptGeneration++;
       }
@@ -772,8 +820,8 @@ export function createNormalizedRemoteDataGateway(_flags: BackendFeatureFlags): 
     };
   }
   if (_flags.rpcFinancialWrites || _flags.financialRpcV2) {
-    gateway.commitFinancialCheckout = (patch) => invokeFinancialCheckoutRpc(patch, { useV2: _flags.financialRpcV2 });
-    gateway.commitFinancialAdjustment = (patch) => invokeFinancialAdjustmentRpc(patch, { useV2: _flags.financialRpcV2 });
+    gateway.commitFinancialCheckout = (patch, origin) => invokeFinancialCheckoutRpc(patch, { useV2: _flags.financialRpcV2, ...origin });
+    gateway.commitFinancialAdjustment = (patch, origin) => invokeFinancialAdjustmentRpc(patch, { useV2: _flags.financialRpcV2, ...origin });
   }
   gateway.commitAdminDataChange = (patch) => invokeAdminDataChangeRpc(patch);
   return gateway;

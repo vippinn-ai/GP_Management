@@ -1,4 +1,4 @@
-import { useEffect, type MutableRefObject } from "react";
+import { useEffect, useRef, type MutableRefObject } from "react";
 import {
   resolveRemoteSessionProfile,
   type RemoteAppDataSnapshot,
@@ -98,6 +98,8 @@ export function useAppSync(params: {
     applyRemoteSnapshot,
     dataGateway = defaultRemoteDataGateway
   } = params;
+  const restoreStateRef = useRef(remoteRestoreState);
+  restoreStateRef.current = remoteRestoreState;
 
   useEffect(() => {
     if (!backendConfigured) {
@@ -214,7 +216,9 @@ export function useAppSync(params: {
     if (!backendConfigured || !activeUserId) {
       return;
     }
-    return dataGateway.subscribeToAppData((snapshot) => {
+    let active = true;
+    const unsubscribe = dataGateway.subscribeToAppData((snapshot) => {
+      if (!active) return;
       if (applyRemoteSnapshot) {
         applyRemoteSnapshot(snapshot);
       } else {
@@ -222,15 +226,17 @@ export function useAppSync(params: {
         setAppData(normalizeAppDataCustomers(snapshot.appData));
         setRemoteVersion(snapshot.version);
       }
-      if (remoteRestoreState !== "ready") {
+      if (restoreStateRef.current !== "ready") {
         setRemoteError("");
       }
       setRemoteRestoreState("ready");
     }, (error) => {
+      if (!active) return;
       setRemoteError(error.message);
       setRemoteRestoreState("stale-cache");
     });
-  }, [activeUserId, backendConfigured, dataGateway, remoteRestoreState]); // eslint-disable-line react-hooks/exhaustive-deps
+    return () => { active = false; unsubscribe(); };
+  }, [activeUserId, backendConfigured, dataGateway]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (!backendConfigured) {

@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { loadAppData } from "../storage";
-import { canRetryFromSyncPanel, rebasePendingMutations, type OperationalMutation } from "../operationalSync";
+import { loadPendingOperationalMutations, savePendingOperationalMutations, isOperationalMutationSyncable, PENDING_OPERATION_STORAGE_KEY, canViewPendingMutation, canRetryFromSyncPanel, rebasePendingMutations, type OperationalMutation } from "../operationalSync";
 import { invokeOperationalMutationRpc } from "./rpcClient";
 import { loadNormalizedAuditLogsByIds, loadNormalizedLiveDataByIds } from "./normalizedReads";
 
@@ -15,29 +15,79 @@ const audit = { id: "audit-1", action: "session_rejected", entityType: "session"
 const session = { id: "s1", status: "closed", closeDisposition: "rejected", closeReason: "Duplicate game" };
 const mutation = {
   id: "cmd-1", kind: "rejectSession", entityType: "session", entityId: "s1", userId: "operator",
-  status: "failed", optimistic: false, retryPolicy: "manual", rejectionRevision: revision,
+  organizationId: "org", status: "failed", optimistic: false, retryPolicy: "manual", rejectionRevision: revision,
   payload: { session, auditLog: audit }
 } as OperationalMutation;
-const receipt = { organization_id: "org", mutation_id: "cmd-1", entity_id: "s1", event_id: "e1" };
+const receipt = { entity_type: "session", organization_id: "org", mutation_id: "cmd-1", entity_id: "s1", event_id: "e1" };
 const rpc = vi.fn();
-const commit = () => invokeOperationalMutationRpc(mutation, { organizationId: "org", client: { rpc } as unknown as SupabaseClient });
+const getSession = vi.fn();
+const setHeader = vi.fn();
+const commit = (entry = mutation) => invokeOperationalMutationRpc(entry, {
+  organizationId: "org", client: { rpc, auth: { getSession } } as unknown as SupabaseClient
+});
 
 describe("server-owned session rejection", () => {
   beforeEach(() => {
     vi.resetAllMocks();
-    rpc.mockResolvedValue({ data: receipt, error: null });
+    getSession.mockResolvedValue({ data: { session: { user: { id: "operator" }, access_token: "test-token" } } });
+    rpc.mockImplementation(() => Object.assign(Promise.resolve({ data: receipt, error: null }), { setHeader }));
     vi.mocked(loadNormalizedLiveDataByIds).mockResolvedValue({ sessions: [session], sessionPauseLogs: [] } as never);
     vi.mocked(loadNormalizedAuditLogsByIds).mockResolvedValue([audit] as never);
   });
 
   it("sends the original revision and reason and reconciles the server rows", async () => {
     const result = await commit();
+    expect(setHeader).toHaveBeenCalledWith("Authorization", "Bearer test-token");
     expect(rpc).toHaveBeenCalledWith("commit_session_rejection", { payload: {
       organization_id: "org", mutation_id: "cmd-1", mutation_kind: "rejectSession", entity_type: "session",
       entity_id: "s1", payload: { reason: "Duplicate game", expected_revision: revision, audit_log_id: "audit-1" }
     } });
     expect(result.canonicalChange).toEqual({ sessions: [session], sessionPauseLogs: [], auditLogs: [audit] });
     expect(result.appStateVersion).toBeUndefined();
+  });
+
+  it("confirms F13 rejection from the transaction receipt while peer reads are unavailable", async () => {
+    const data = {...receipt, server_time: revision, changed_rows: {sessions:["s1"], audit_logs:["audit-1"], operational_events:["e1"], session_pause_logs:[]}};
+    rpc.mockImplementation(() => Object.assign(Promise.resolve({data, error: null}), {setHeader}));
+    const result = await invokeOperationalMutationRpc(mutation, {organizationId:"org", acknowledgeSessionRejection:true,
+      client: {rpc, auth:{getSession}} as unknown as SupabaseClient});
+    expect(result.confirmedRejection).toEqual({sessionId:"s1", endedAt:revision, pauseIds:[],reason:"Duplicate game"});
+    expect(loadNormalizedLiveDataByIds).not.toHaveBeenCalled();
+    expect(loadNormalizedAuditLogsByIds).not.toHaveBeenCalled();
+    data.changed_rows.sessions = ["other"];
+    await expect(invokeOperationalMutationRpc(mutation, {organizationId:"org", acknowledgeSessionRejection:true,
+      client: {rpc, auth:{getSession}} as unknown as SupabaseClient})).rejects.toThrow(/receipt/);
+  });
+
+  it("retains unbound commands for the originating operator and refuses foreign venues or operators before writing", async () => {
+    for (const organizationId of [undefined, "other"]) {
+      await expect(commit({ ...mutation, organizationId })).rejects.toThrow(/original venue/i);
+    }
+    expect(canViewPendingMutation(mutation, { userId: "other", organizationId: "org" })).toBe(false);
+    expect(canViewPendingMutation(mutation, { userId: "operator", organizationId: "other" })).toBe(false);
+    expect(canRetryFromSyncPanel({ ...mutation, organizationId: undefined })).toBe(false);
+    getSession.mockResolvedValue({ data: { session: { user: { id: "other" }, access_token: "other-token" } } });
+    await expect(commit()).rejects.toThrow(/operator/);
+    expect(rpc).not.toHaveBeenCalled();
+  });
+
+  it("holds an interrupted pre-upgrade rejection after reload without losing its command identity", () => {
+    const older = { ...mutation, organizationId: undefined, status: "syncing" as const };
+    try {
+      savePendingOperationalMutations([older], true);
+      const [held] = loadPendingOperationalMutations();
+      expect(held).toMatchObject({ id: older.id, userId: older.userId, status: "failed", rejectionRevision: revision, payload: older.payload });
+      expect(isOperationalMutationSyncable(held)).toBe(false);
+      expect(canRetryFromSyncPanel(held)).toBe(false);
+      const viewer = { userId: older.userId, organizationId: "org" };
+      expect(rebasePendingMutations(loadAppData({ useStoredCache: false }), [held], viewer).pendingMutations).toEqual([held]);
+    } finally {
+      window.localStorage.removeItem(PENDING_OPERATION_STORAGE_KEY);
+    }
+  });
+
+  it("retains a bound legacy command's original route after upgrade", async () => {
+    expect((await commit({ ...mutation, rejectionRevision: undefined })).rpcName).toBe("reject_session");
   });
 
   it("refuses to acknowledge a different actor's audit", async () => {

@@ -22,6 +22,7 @@ import type {
 } from "../types";
 
 export interface OperationalRpcCommitResult {
+  confirmedRejection?: import("./sessionRejectionReceipt").SessionRejectionReceipt;
   frameCommit?: import("./frameReceipt").FrameReceipt;
   startedSessionRevision?: string;
   sessionComboCommit?: SessionComboReceipt;
@@ -195,12 +196,13 @@ export interface RemoteDataGateway {
     expectedVersion: number,
     telemetryOptions?: SaveRemoteTelemetryOptions
   ): Promise<number>;
+  reconcilePeerFloor?(org: string, digest: string | null, signal: AbortSignal): Promise<{digest: string; floor?: Pick<AppData, "sessions" | "sessionPauseLogs" | "customerTabs">} | undefined>;
   reconcileRecurringReport?(org: string, signal: AbortSignal): Promise<Pick<AppData, "expenseTemplates" | "expenseTemplateOverrides"> | undefined>;
   getRecurringExpenseData?(org: string | undefined): Pick<AppData, "expenseTemplates" | "expenseTemplateOverrides"> | undefined;
   refreshExpenseTemplate?(organizationId: string, id: string): Promise<ExpenseTemplate | null>;
   commitOperationalMutation?(mutation: OperationalMutation): Promise<OperationalRpcCommitResult>;
-  commitFinancialCheckout?(patch: FinancialCheckoutPatch): Promise<FinancialCheckoutCommitResult>;
-  commitFinancialAdjustment?(patch: FinancialAdjustmentPatch): Promise<FinancialAdjustmentCommitResult>;
+  commitFinancialCheckout?(patch: FinancialCheckoutPatch, origin?: { organizationId: string; userId: string }): Promise<FinancialCheckoutCommitResult>;
+  commitFinancialAdjustment?(patch: FinancialAdjustmentPatch, origin?: { organizationId: string; userId: string }): Promise<FinancialAdjustmentCommitResult>;
   commitAdminDataChange?(patch: AdminDataChangePatch): Promise<AdminDataChangeCommitResult>;
   subscribeToAppData(onChange: (snapshot: RemoteAppDataSnapshot) => void, onError?: (error: Error) => void): () => void;
 }

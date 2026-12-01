@@ -1,0 +1,348 @@
+// Requires a candidate directory and fresh fixture ID. No command retries or production mode.
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import crypto from "node:crypto";
+import { chromium, expect } from "@playwright/test";
+import {
+  assertLiveCredentials,
+  assertStagingBaseUrl,
+  assertStagingSupabaseEnvironment,
+  parseEnvFile,
+  STAGING_APP_URL,
+  STAGING_PROJECT_REF
+} from "../../../scripts/playwright-staging-env.mjs";
+import {
+  assertAuthoritativeOrganizationIdentity,
+  captureAuthenticatedRestRequests,
+  readRestRows,
+  signIn,
+  rejectSessionIfOpen,
+  startSession,
+  stationCard,
+  openManagedSession,
+  waitForSynced
+} from "../staging/support/app.ts";
+const preflight = process.argv[2] === "--preflight";
+assert(preflight || process.argv[2] === "--execute");
+const run = process.env.F13_RUN_ID || "f13-" + crypto.randomUUID();
+assert.match(run, /^f13-[a-z0-9-]{6,48}$/);
+const screens = Number(process.env.F13_TEST_SCREENS || 2);
+assert.ok([2, 5, 6].includes(screens));
+const scenario = process.env.F13_SCENARIO || "issue";
+assert.ok(["issue", "reject", "lost-ack"].includes(scenario));
+const guest = "QA " + run,
+  org = "org-primary",
+  station = "8 Ball Pool";
+const qa = parseEnvFile("../../../.env.e2e.local"),
+  stage = parseEnvFile("../../../.env.staging");
+assertLiveCredentials(qa);
+assertStagingBaseUrl(qa.E2E_BASE_URL);
+assertStagingSupabaseEnvironment(stage, true);
+const web = new URL(STAGING_APP_URL).origin,
+  db = "https://" + STAGING_PROJECT_REF + ".supabase.co";
+const dir = path.join("test-artifacts", run);
+fs.mkdirSync(dir, { recursive: true });
+const fd = fs.openSync(path.join(dir, preflight ? "preflight.jsonl" : "execute.jsonl"), "wx");
+const record = (step, data = {}) =>
+  fs.writeSync(fd, JSON.stringify({ step, at: new Date().toISOString(), ...data }) + "\n");
+const browser = await chromium.launch({ channel: "chrome" });
+const sockets = { drop: false, suppressed: 0 };
+let armed,
+  sessionId,
+  stationId,
+  committed,
+  failHydration = false,
+  faultedReads = 0,
+  commandCount = 0;
+const seen = new Set();
+async function open(isWriter) {
+  const ctx = await browser.newContext({
+    baseURL: STAGING_APP_URL,
+    serviceWorkers: "block",
+    locale: "en-IN",
+    timezoneId: "Asia/Calcutta"
+  });
+  const counts = { billReads: 0, joins: 0, drops: 0 };
+  if (!isWriter)
+    await ctx.routeWebSocket(/\/realtime\/v1\/websocket/, (socket) => {
+      assert.equal(new URL(socket.url()).hostname, STAGING_PROJECT_REF + ".supabase.co");
+      const remote = socket.connectToServer();
+      remote.onMessage((message) => {
+        const raw = typeof message === "string" ? message : message.toString();
+        if (raw.includes("phx_reply") && raw.includes("postgres_changes")) counts.joins++;
+        if (sockets.drop && raw.includes("postgres_changes") && !raw.includes("phx_reply")) {
+          counts.drops++;
+          sockets.suppressed++;
+          return;
+        }
+        socket.send(message);
+      });
+    });
+  await ctx.route("**/*", async (route) => {
+    const req = route.request(),
+      u = new URL(req.url()),
+      method = req.method();
+    if (u.origin === web && ["GET", "HEAD"].includes(method)) return route.continue();
+    if (u.origin !== db) return route.abort();
+    if (["GET", "HEAD", "OPTIONS"].includes(method)) {
+      if (
+        failHydration &&
+        isWriter &&
+        u.pathname === "/rest/v1/bills" &&
+        u.search.includes(encodeURIComponent(committed?.bill_id || "no-id"))
+      ) {
+        faultedReads++;
+        return route.fulfill({ status: 503, json: { message: "Synthetic F13 post-commit bill read failure" } });
+      }
+      return route.continue();
+    }
+    if (method === "POST" && ["/auth/v1/token", "/functions/v1/resolve-login-email"].includes(u.pathname))
+      return route.continue();
+    const name = u.pathname.split("/").pop();
+    if (method === "POST" && u.pathname.startsWith("/rest/v1/rpc/") && /^(read_|get_|current_user_)/.test(name)) {
+      if (name === "read_peer_view" && req.postDataJSON()?.p_view === "register") counts.billReads++;
+      return route.continue();
+    }
+    if (!isWriter || preflight || armed !== name || !u.pathname.startsWith("/rest/v1/rpc/") || method !== "POST")
+      return route.abort();
+    armed = undefined;
+    try {
+      const p = req.postDataJSON().payload;
+      assert.equal(p.organization_id, org);
+      assert.ok(p.mutation_id && !seen.has(p.mutation_id));
+      seen.add(p.mutation_id);
+      if (name === "start_session") {
+        assert.equal(p.payload.session.stationId, stationId);
+        assert.equal(p.payload.session.customerName, guest);
+      } else if (name === "commit_session_rejection") {
+        assert.equal(p.entity_id, sessionId);
+        assert.equal(p.payload.reason, run);
+        assert.ok(p.payload.expected_revision);
+      } else if (name === "commit_checkout_bill_v2") {
+        assert.deepEqual(p.payload.source_session_ids, [sessionId]);
+        assert.deepEqual(p.payload.source_customer_tab_ids, []);
+        assert.equal(p.payload.primary_bill.customerName, guest);
+        assert.deepEqual(p.payload.settlement_expectations, []);
+        assert.equal(p.payload.primary_bill.paymentMode, "cash");
+        assert.equal(p.payload.payments.length, 1);
+        assert.equal(p.payload.payments[0].amount, p.payload.primary_bill.total);
+        assert.ok(p.payload.primary_bill.total > 0);
+      } else assert.fail("unapproved command");
+      record("admitted isolated fixture command", { name, mutationId: p.mutation_id });
+      commandCount++;
+      const res = await route.fetch({ maxRetries: 0, maxRedirects: 0 });
+      if (name === "commit_checkout_bill_v2" && res.ok()) {
+        committed = await res.json();
+        failHydration = scenario === "issue";
+        assert.ok(committed.bill_id && committed.bill_number);
+        record("upstream canonical checkout", { billId: committed.bill_id });
+      }
+      if (name === "commit_checkout_bill_v2" && res.ok() && scenario === "lost-ack")
+        return route.abort("connectionreset");
+      return route.fulfill({ response: res });
+    } catch (e) {
+      record("guard or transport failure", { name, error: e.message });
+      return route.abort();
+    }
+  });
+  const page = await ctx.newPage(),
+    requests = [];
+  captureAuthenticatedRestRequests(page, requests);
+  const slot = isWriter ? "A" : "B";
+  await page.goto(STAGING_APP_URL);
+  await page.getByLabel("Username", { exact: true }).fill(qa["E2E_USER_" + slot]);
+  await page.getByLabel("Password", { exact: true }).fill(qa["E2E_PASSWORD_" + slot]);
+  await page.getByRole("button", { name: "Sign In", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Live Dashboard", exact: true })).toBeVisible({ timeout: 45000 });
+  await waitForSynced(page);
+  return { page, requests, counts };
+}
+try {
+  const w = await open(true),
+    page = w.page;
+  const identity = await assertAuthoritativeOrganizationIdentity(page, w.requests, "admin", org);
+  assert.equal(identity.restBase, db + "/rest/v1");
+  const rows = (table, query) =>
+    readRestRows(page, identity.restBase, identity.headers, table, { organization_id: "eq." + org, ...query });
+  const owned = (table, select) => rows(table, { customer_name: "eq." + guest, select });
+  const [stations, sessions, bills] = await Promise.all([
+    rows("stations", { name: "eq." + station, select: "id,active,mode" }),
+    owned("sessions", "id"),
+    owned("bills", "id")
+  ]);
+  assert.equal(stations.length, 1);
+  assert.ok(stations[0].active);
+  assert.equal(stations[0].mode, "timed");
+  stationId = stations[0].id;
+  assert.deepEqual(sessions, []);
+  assert.deepEqual(bills, []);
+  await expect(stationCard(page, station)).toContainText("Available");
+  record("admitted", { stationId, run, screens, scenario });
+  if (preflight && process.env.F13_READ_BASELINE === "yes") {
+    const view = async (p_view, p_query, p_digest) => {
+      const started = performance.now();
+      const r = await page.request.post(identity.restBase + "/rpc/read_peer_view", {
+        headers: identity.headers,
+        data: { p_org: org, p_view, p_query, p_digest }
+      });
+      assert.equal(r.status(), 200);
+      const bytes = await r.body(),
+        value = JSON.parse(bytes.toString());
+      assert.match(value.digest, /^[a-f0-9]{64}$/);
+      return {
+        ms: Math.round(performance.now() - started),
+        digest: value.digest,
+        changed: value.projection !== null,
+        bytes: bytes.length
+      };
+    };
+    const probes = [
+      ["floor", { sessions: [], tabs: [] }],
+      ["register", { limit: 50 }]
+    ];
+    for (const [name, q] of probes) {
+      const seed = await view(name, q, null);
+      assert.ok(seed.changed);
+      for (const n of [2, 5, 6]) {
+        const result = await Promise.all(Array.from({ length: n }, () => view(name, q, seed.digest)));
+        record("read-only projection baseline", {
+          view: name,
+          requests: n,
+          initialBytes: seed.bytes,
+          returnedBytes: result.map((x) => x.bytes),
+          changed: result.map((x) => x.changed),
+          ms: result.map((x) => x.ms)
+        });
+      }
+    }
+  }
+  if (!preflight) {
+    assert(process.env.F13_DIST, "F13_DIST must contain the exact approved candidate");
+    const dist = path.resolve(process.env.F13_DIST);
+    for (const file of ["index.html", ...fs.readdirSync(path.join(dist, "assets")).map((f) => "assets/" + f)]) {
+      const result = await page.request.get(web + "/" + (file === "index.html" ? "" : file), { maxRedirects: 0 });
+      assert.equal(result.status(), 200);
+      assert.ok(fs.readFileSync(path.join(dist, file)).equals(await result.body()), file);
+    }
+    record("served candidate matches distribution");
+    const peers = await Promise.all(Array.from({ length: screens - 1 }, () => open(false)));
+    for (const peer of peers) {
+      if (scenario === "reject") continue;
+      await peer.page.getByRole("button", { name: "Bill Register", exact: true }).click();
+      await peer.page.getByPlaceholder("Search bill #, customer name or phone...").fill(guest);
+      await expect.poll(() => peer.counts.joins).toBeGreaterThan(0);
+      await expect.poll(() => peer.counts.billReads, { timeout: 12000 }).toBeGreaterThan(0);
+    }
+    armed = "start_session";
+    await startSession(page, station, guest);
+    const [s] = await owned("sessions", "id,status,started_at");
+    assert.equal(s.status, "active");
+    sessionId = s.id;
+    if (scenario === "reject") {
+      await Promise.all(
+        peers.map((p) => expect(stationCard(p.page, station)).toContainText(guest, { timeout: 10000 }))
+      );
+      sockets.drop = true;
+      armed = "commit_session_rejection";
+      const t = performance.now();
+      const ack = page.waitForResponse(
+        (r) => r.url().endsWith("/rpc/commit_session_rejection") && r.request().method() === "POST"
+      );
+      const acted = rejectSessionIfOpen(page, station, guest, run);
+      const response = await ack;
+      assert.equal(response.status(), 200);
+      const acknowledged = performance.now();
+      const times = await Promise.all(
+        peers.map(async (p) => {
+          await expect(stationCard(p.page, station)).toContainText("Available", { timeout: 10000 });
+          assert.ok(p.counts.drops > 0);
+          return Math.round(performance.now() - acknowledged);
+        })
+      );
+      assert.ok(await acted);
+      const [closed] = await owned("sessions", "id,status,close_disposition,closed_bill_id");
+      assert.equal(closed.id, sessionId);
+      assert.equal(closed.status, "closed");
+      assert.equal(closed.close_disposition, "rejected");
+      assert.equal(closed.closed_bill_id, null);
+      assert.deepEqual(await owned("bills", "id"), []);
+      assert.equal(commandCount, 2);
+      record("verified normalized rejection", {
+        sessionId,
+        commandCount,
+        ackMs: Math.round(acknowledged - t),
+        peerVisibleAfterAckMs: times,
+        suppressed: sockets.suppressed
+      });
+    } else {
+      const manage = await openManagedSession(page, station);
+      // Advance elapsed time without mutating station/session timestamps or venue settings.
+      const elapsed = Date.now() - Date.parse(s.started_at);
+      if (elapsed < 61000) await page.waitForTimeout(61000 - elapsed);
+      await manage.getByRole("button", { name: "Proceed to Checkout", exact: true }).click();
+      const checkout = page.getByRole("dialog", { name: "Close Session Bill", exact: true });
+      sockets.drop = true;
+      armed = "commit_checkout_bill_v2";
+      const t = performance.now();
+      const [ack] = await Promise.all([
+        page.waitForResponse(
+          (r) =>
+            r
+              .url()
+              .endsWith(
+                scenario === "lost-ack" ? "/rpc/get_financial_mutation_result" : "/rpc/commit_checkout_bill_v2"
+              ) && r.request().method() === "POST"
+        ),
+        checkout.getByRole("button", { name: "Issue Bill", exact: true }).click()
+      ]);
+      assert.equal(ack.status(), 200);
+      const acknowledged = performance.now();
+      const times = await Promise.all(
+        peers.map(async (peer) => {
+          await expect(peer.page.getByText(committed.bill_number, { exact: true }).first()).toBeVisible({
+            timeout: 10000
+          });
+          assert.ok(peer.counts.drops > 0, "the quiet connection must actually suppress a database change");
+          return Math.round(performance.now() - acknowledged);
+        })
+      );
+      await expect(checkout).toBeHidden({ timeout: 10000 });
+      if (scenario === "issue") assert.ok(faultedReads > 0, "writer post-commit read was not fault-injected");
+      failHydration = false;
+      assert.equal(commandCount, 2);
+      const [closed] = await owned("sessions", "id,status,closed_bill_id");
+      const bs = await owned("bills", "id,total,amount_paid,amount_due");
+      assert.equal(bs.length, 1);
+      assert.equal(closed.status, "closed");
+      assert.equal(closed.closed_bill_id, bs[0].id);
+      assert.equal(bs[0].id, committed.bill_id);
+      assert.equal(Number(bs[0].amount_due), 0);
+      const pays = await rows("payments", { bill_id: "eq." + committed.bill_id, select: "id,amount" });
+      assert.equal(pays.length, 1);
+      assert.equal(Number(pays[0].amount), Number(bs[0].total));
+      record("independent reconciled result", {
+        commandCount,
+        screens,
+        ackMs: Math.round(acknowledged - t),
+        peerVisibleAfterAckMs: times,
+        faultedReads,
+        suppressed: sockets.suppressed,
+        billId: bs[0].id,
+        payments: pays.length
+      });
+    }
+  }
+  console.log("PASS F13", preflight ? "preflight" : "hosted", dir);
+} catch (e) {
+  record("failed", {
+    error: String(e.message).slice(0, 2000),
+    sessionId,
+    committedBillId: committed?.bill_id,
+    commandCount
+  });
+  throw e;
+} finally {
+  await browser.close();
+  fs.closeSync(fd);
+}

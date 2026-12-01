@@ -1,3 +1,6 @@
+import { beginFinancialIntent, afterFinancialRows, financialIntents, finishFinancialIntent, isDefinitiveFinancialFailure, verifiedFinancialRows, requireFinancialRows, type FinancialIntent } from "./financialRecovery";
+import { FinancialCheckoutRpcError, lookupFinancialMutationResult } from "./dataGateway/financialRpcClient";
+import { getSupabaseClient } from "./backend";
 import { billPriceDisclosure } from "./billPriceDisclosure";
 import { FrameCheckoutReconciliation } from "./components/FrameCheckoutReconciliation";
 import { reconcileFrame } from "./dataGateway/frameReceipt";
@@ -7,6 +10,9 @@ import { reconcileSessionCombo } from "./dataGateway/sessionComboReceipt";
 import { applyLtpWinDiscounts, isLtpOutcome, requiresLtpResult, LTP_WIN_REASON } from "./ltp";
 import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { applyRecurringReportCheck, canBackfillReviewedStart, dismissBackfillOffer, offeredJanuary, readBackfillOffers, reconcileLegacyRecurringPatch, rememberBackfillOffer, replaceExpenseTemplate } from "./recurringTemplate";
+import { applySessionRejectionReceipt } from "./dataGateway/sessionRejectionReceipt";
+import { watchPeerView } from "./hooks/watchPeerView";
+import { isFloorSession, readPeerRegister } from "./dataGateway/peerView";
 import { watchVisibleRecurringReport } from "./hooks/watchVisibleRecurringReport";
 import { useClock } from "./hooks/useClock";
 import { useAppSync, type RemoteRestoreState } from "./hooks/useAppSync";
@@ -504,7 +510,10 @@ export default function App() {
     if (!id) displayedOrganizationRef.current = undefined;
     updateActiveUserId(id);
   }, []);
-  const operationalViewer = () => ({ userId: activeUserIdRef.current, organizationId: displayedOrganizationRef.current });
+  const operationalViewer = () => ({
+    userId: activeUserIdRef.current,
+    organizationId: displayedOrganizationRef.current ?? (BACKEND_FEATURE_FLAGS.normalizedBootstrap ? undefined : getCachedNormalizedOrganizationId())
+  });
   const [activeTab, setActiveTab] = useState<TabId>("dashboard");
   const [activityFilters, setActivityFilters] = useState<ActivityFeedFilters>({});
   const [online, setOnline] = useState<boolean>(navigator.onLine);
@@ -955,7 +964,7 @@ export default function App() {
     const sameVenue = snapshot.organizationId === displayedOrganizationRef.current;
     displayedOrganizationRef.current = snapshot.organizationId;
     const activePending = pendingOperationalMutationsRef.current.filter(
-      (mutation) => mutation.status !== "conflict" && (mutation.id !== snapshot.sourceMutationId || hasPinnedOperationalCommand(mutation))
+      (mutation) => mutation.status !== "conflict" && (mutation.id !== snapshot.sourceMutationId || hasPinnedOperationalCommand(mutation) || mutation.kind === "rejectSession")
     );
     const normalizedRemoteData = normalizeAppDataCustomers({
       ...snapshot.appData,
@@ -1296,6 +1305,83 @@ export default function App() {
   // normalized report rows to compute category revenue for affected periods.
   const normalizedReportReadsEnabled = backendConfigured &&
     (BACKEND_FEATURE_FLAGS.normalizedReportReads || BACKEND_FEATURE_FLAGS.analyticsSummaryReads);
+  const [peerViewWarning, setPeerViewWarning] = useState("");
+  const lastPeerCheck = useRef<number | undefined>(undefined);
+  const peerScope = BACKEND_FEATURE_FLAGS.normalizedPeerRecovery && backendConfigured && !!activeUserId &&
+    !!displayedVenue && canAccessTab(activeTab) ? activeTab : undefined;
+  const peerRole = activeUser?.role;
+  const markPeerStale = useCallback(() => setPeerViewWarning(lastPeerCheck.current
+    ? "Checking for recent changes. Last verified " + new Date(lastPeerCheck.current).toLocaleTimeString() + "."
+    : "Checking for recent changes."), []);
+  useEffect(() => {
+    lastPeerCheck.current = undefined;
+    setPeerViewWarning("");
+    if (peerScope !== "bills" && peerScope !== "dashboard" && peerScope !== "sale") return;
+    window.addEventListener("bp-peer-interrupted", markPeerStale);
+    window.addEventListener("offline", markPeerStale);
+    return () => {
+      window.removeEventListener("bp-peer-interrupted", markPeerStale);
+      window.removeEventListener("offline", markPeerStale);
+    };
+  }, [activeUserId, displayedVenue, peerRole, peerScope, markPeerStale]);
+  useEffect(() => {
+    if ((peerScope !== "dashboard" && peerScope !== "sale") || !displayedVenue || !activeUserId) return;
+    const gateway = defaultRemoteDataGateway;
+    let digest: string | null = null;
+    return watchPeerView(async signal => {
+      const before = appDataRef.current;
+      const check = await gateway.reconcilePeerFloor?.(displayedVenue, digest, signal);
+      if (!check || signal.aborted || displayedOrganizationRef.current !== displayedVenue || activeUserIdRef.current !== activeUserId) return;
+      if (before.sessions !== appDataRef.current.sessions || before.customerTabs !== appDataRef.current.customerTabs) {
+        digest = null;
+        return;
+      }
+      if (check.floor) {
+        const data = appDataRef.current;
+        // A local receipt may have closed a session while the gateway still held an older floor.
+        const normalized = mergeNormalizedAppDataOverlay({
+          ...data,
+          sessions: data.sessions.filter(s => !isFloorSession(s)),
+          customerTabs: data.customerTabs.filter(t => t.status === "closed"),
+          sessionPauseLogs: data.sessionPauseLogs.filter(log => data.sessions.some(s => s.id === log.sessionId && !isFloorSession(s)))
+        }, check.floor);
+        const rebased = rebasePendingMutations(normalized, pendingOperationalMutationsRef.current.filter(m => m.status !== "conflict"), {userId: activeUserId, organizationId: displayedVenue}).appData;
+        const next = { ...data, sessions: rebased.sessions, sessionPauseLogs: rebased.sessionPauseLogs, customerTabs: rebased.customerTabs };
+        skipRemotePersistRef.current = true;
+        appDataRef.current = next;
+        setAppData(next);
+      }
+      digest = check.digest;
+      lastPeerCheck.current = Date.now();
+      setPeerViewWarning("");
+    }, markPeerStale);
+  }, [peerScope, peerRole, activeUserId, displayedVenue, markPeerStale]);
+  // Historical views already read on open. Revalidate the visible query when a
+  // cashier returns to an existing tab, without polling the entire history.
+  useEffect(() => {
+    if (!BACKEND_FEATURE_FLAGS.normalizedPeerRecovery || !activeUserId || !displayedVenue) return;
+    if (!["reports", "inventory", "customers"].includes(activeTab)) return;
+    let timer: number | undefined;
+    const refreshVisibleHistory = () => {
+      if (document.hidden || !navigator.onLine || !canAccessTab(activeTab)) return;
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        if (activeUserIdRef.current !== activeUserId || displayedOrganizationRef.current !== displayedVenue) return;
+        if (activeTab === "reports") setNormalizedReportRefreshSignal(value => value + 1);
+        if (activeTab === "customers") setNormalizedCustomerHistoryRefreshSignal(value => value + 1);
+        if (activeTab === "inventory") setInventoryReportRefreshSignal(value => value + 1);
+      }, 100);
+    };
+    const events = ["focus", "online", "bp-peer-rejoined"];
+    for (const event of events) window.addEventListener(event, refreshVisibleHistory);
+    document.addEventListener("visibilitychange", refreshVisibleHistory);
+    return () => {
+      window.clearTimeout(timer);
+      for (const event of events) window.removeEventListener(event, refreshVisibleHistory);
+      document.removeEventListener("visibilitychange", refreshVisibleHistory);
+    };
+  }, [activeTab, activeUserId, displayedVenue, canAccessTab]);
+
   const watchRecurringReport = normalizedReportReadsEnabled && online && activeTab === "reports" && canAccessTab("reports");
   useEffect(() => {
     const gateway = defaultRemoteDataGateway;
@@ -1719,12 +1805,14 @@ export default function App() {
   }, [activeTab, activeUser, canAccessTab, visibleTabs]);
 
   const normalizedBillRegisterQueryKey = useMemo(
-    () => JSON.stringify(normalizedBillRegisterQuery),
-    [normalizedBillRegisterQuery]
+    () => JSON.stringify(BACKEND_FEATURE_FLAGS.normalizedPeerRecovery ? [activeUserId, displayedVenue, peerRole, normalizedBillRegisterQuery] : normalizedBillRegisterQuery),
+    [activeUserId, displayedVenue, peerRole, normalizedBillRegisterQuery]
   );
   const normalizedBillRegisterQueryKeyRef = useRef(normalizedBillRegisterQueryKey);
   const normalizedBillRegisterGenerationRef = useRef(0);
   normalizedBillRegisterQueryKeyRef.current = normalizedBillRegisterQueryKey;
+  const historicRegisterKey = useRef<string | undefined>(undefined);
+  const [peerRegisterDepth, setPeerRegisterDepth] = useState({ key: "", limit: BILL_REGISTER_PAGE_SIZE });
   const handleNormalizedBillRegisterQueryChange = useCallback((query: BillRegisterServerQuery) => {
     const nextKey = JSON.stringify(query);
     setNormalizedBillRegisterQuery((previous) => (JSON.stringify(previous) === nextKey ? previous : query));
@@ -2053,6 +2141,40 @@ export default function App() {
     if (!normalizedBillHistoryReadsEnabled || activeTab !== "bills" || !activeUserId || !canAccessTab("bills")) {
       return;
     }
+    if (BACKEND_FEATURE_FLAGS.normalizedPeerRecovery && displayedVenue) {
+      const key = normalizedBillRegisterQueryKey;
+      if (historicRegisterKey.current === key) return;
+      historicRegisterKey.current = undefined;
+      let digest: string | null = null;
+      const limit = peerRegisterDepth.key === key ? peerRegisterDepth.limit : BILL_REGISTER_PAGE_SIZE;
+      const generation = ++normalizedBillRegisterGenerationRef.current;
+      setNormalizedBillRegisterState(prev => prev.queryKey === key ? prev : {
+        bills: [], relatedBills: [], payments: [], hasMore: false, loading: true, loadingMore: false,
+        error: "", loaded: false, queryKey: key
+      });
+      return watchPeerView(async signal => {
+        if (historicRegisterKey.current === key) return;
+        const before = appDataRef.current;
+        const {digest: nextDigest, page} = await readPeerRegister(displayedVenue, normalizedBillRegisterQuery, limit, digest, signal);
+        if (signal.aborted || historicRegisterKey.current === key || key !== normalizedBillRegisterQueryKeyRef.current ||
+            normalizedBillRegisterGenerationRef.current !== generation || activeUserIdRef.current !== activeUserId ||
+            displayedOrganizationRef.current !== displayedVenue) return;
+        if (before.bills !== appDataRef.current.bills || before.payments !== appDataRef.current.payments) {
+          digest = null;
+          return;
+        }
+        if (page) {
+          hydrateNormalizedBillRegisterPage(page);
+          setNormalizedBillRegisterState({ ...page, loaded: true, loading: false, loadingMore: false, error: "", queryKey: key });
+        } else setNormalizedBillRegisterState(prev => prev.error ? { ...prev, error: "", loading: false } : prev);
+        digest = nextDigest;
+        lastPeerCheck.current = Date.now();
+        setPeerViewWarning("");
+      }, () => {
+        markPeerStale();
+        setNormalizedBillRegisterState(prev => ({...prev, loading: false, loadingMore: false, error: "Unable to verify the current bills. Checking again."}));
+      });
+    }
     let cancelled = false;
     const requestGeneration = ++normalizedBillRegisterGenerationRef.current;
     setNormalizedBillRegisterState((previous) => ({
@@ -2113,6 +2235,7 @@ export default function App() {
     canAccessTab,
     normalizedBillHistoryReadsEnabled,
     normalizedBillRegisterQuery,
+    displayedVenue, peerRole, peerRegisterDepth, markPeerStale,
     normalizedBillRegisterQueryKey,
     normalizedBillRegisterRefreshSignal,
     hydrateNormalizedBillRegisterPage
@@ -2127,6 +2250,14 @@ export default function App() {
     ) {
       return;
     }
+    if (BACKEND_FEATURE_FLAGS.normalizedPeerRecovery && normalizedBillRegisterState.bills.length + BILL_REGISTER_PAGE_SIZE <= 5000 &&
+        historicRegisterKey.current !== normalizedBillRegisterQueryKey) {
+      setNormalizedBillRegisterState(prev => ({ ...prev, loadingMore: true }));
+      setPeerRegisterDepth(prev => ({ key: normalizedBillRegisterQueryKey,
+        limit: (prev.key === normalizedBillRegisterQueryKey ? prev.limit : BILL_REGISTER_PAGE_SIZE) + BILL_REGISTER_PAGE_SIZE }));
+      return;
+    }
+    if (BACKEND_FEATURE_FLAGS.normalizedPeerRecovery) historicRegisterKey.current = normalizedBillRegisterQueryKey;
     const cursor = normalizedBillRegisterState.nextCursor;
     const requestedQueryKey = normalizedBillRegisterQueryKey;
     const requestedGeneration = normalizedBillRegisterGenerationRef.current;
@@ -2187,12 +2318,16 @@ export default function App() {
     normalizedBillRegisterQueryKey,
     normalizedBillRegisterState.loading,
     normalizedBillRegisterState.loadingMore,
-    normalizedBillRegisterState.nextCursor,
+    normalizedBillRegisterState.nextCursor, normalizedBillRegisterState.bills.length,
     hydrateNormalizedBillRegisterPage
   ]);
 
   const refreshNormalizedBillRegister = useCallback(() => {
     normalizedBillRegisterGenerationRef.current += 1;
+    if (historicRegisterKey.current) {
+      historicRegisterKey.current = undefined;
+      setPeerRegisterDepth({ key: "", limit: BILL_REGISTER_PAGE_SIZE });
+    }
     setNormalizedBillRegisterState((previous) => ({
       ...previous,
       queryKey: `${previous.queryKey}:refresh:${Date.now()}`
@@ -2292,47 +2427,128 @@ export default function App() {
     return hasPendingOperationalMutationForEntity(pendingOperationalMutations, "customer_tab", customerTabId, operationalViewer());
   }
 
-  async function hydrateNormalizedFinancialDelta(
-    patch: FinancialCheckoutPatch | FinancialAdjustmentPatch,
-    result?: FinancialCheckoutCommitResult | FinancialAdjustmentCommitResult
-  ) {
-    const checkoutPatch = "sessions" in patch ? patch : null;
-    const changedRows = result?.changedRows ?? {};
-    const changedIds = (key: string) =>
-      Array.isArray(changedRows[key])
-        ? (changedRows[key] as unknown[]).filter((value): value is string => typeof value === "string" && Boolean(value))
-        : [];
-    const delta = await loadNormalizedFinancialDelta({
-      billIds: Array.from(new Set([
-        ...patch.bills.map((bill) => bill.id),
-        ...changedIds("bills"),
-        ...(result && "billId" in result ? [result.billId] : [])
-      ])),
-      paymentIds: Array.from(new Set([...patch.payments.map((payment) => payment.id), ...changedIds("payments")])),
-      sessionIds: checkoutPatch?.sourceSessionIds ?? checkoutPatch?.sessions.map((session) => session.id),
-      customerTabIds:
-        checkoutPatch?.sourceCustomerTabIds ?? checkoutPatch?.customerTabs.map((tab) => tab.id),
-      inventoryItemIds: Array.from(new Set([...patch.inventoryItems.map((item) => item.id), ...changedIds("inventory_items")])),
-      customerIds: Array.from(new Set([...(checkoutPatch?.customers ?? []).map((customer) => customer.id), ...changedIds("customers")])),
-      stockMovementIds: Array.from(new Set([...patch.stockMovements.map((movement) => movement.id), ...changedIds("stock_movements")])),
-      auditLogIds: Array.from(new Set([...patch.auditLogs.map((audit) => audit.id), ...changedIds("audit_logs")]))
-    });
-    setAppData((previous) => ({
+  const financialInFlight = useRef(new Set<string>());
+  const [financialNotice, setFinancialNotice] = useState("");
+  useEffect(() => {
+    setFinancialNotice("");
+    if (!BACKEND_FEATURE_FLAGS.financialRpcV2 || !activeUserId || !displayedVenue) return;
+    let active = true;
+    let checking = false;
+    const nextChecks = new Map<string, { due: number; delay: number }>();
+    const sameViewer = () => active && activeUserIdRef.current === activeUserId && displayedOrganizationRef.current === displayedVenue;
+    async function reconcile() {
+      if (checking || !sameViewer() || !navigator.onLine) return;
+      checking = true;
+      try {
+        for (const intent of financialIntents(window.localStorage, displayedVenue!, activeUserId!)) {
+          if (financialInFlight.current.has(intent.id) || (nextChecks.get(intent.id)?.due ?? 0) > Date.now()) continue;
+          const delay = Math.min(60000, (nextChecks.get(intent.id)?.delay ?? 2500) * 2);
+          nextChecks.set(intent.id, { due: Date.now() + delay, delay });
+          const result = await lookupFinancialMutationResult({ client: getSupabaseClient(), organizationId: intent.venue,
+            mutationId: intent.id, mutationKind: intent.kind });
+          if (!sameViewer()) return;
+          if (!result) {
+            setFinancialNotice("Checking financial operation " + intent.id + ". Ask a manager to reconcile this reference on the originating till before issuing another bill.");
+            continue;
+          }
+          const query = verifiedFinancialRows(intent, result);
+          await hydrateNormalizedFinancialDelta(query, intent);
+          if (!sameViewer()) return;
+          setNormalizedBillRegisterRefreshSignal(value => value + 1);
+          setNormalizedReportRefreshSignal(value => value + 1);
+          finishFinancialIntent(window.localStorage, intent);
+          setFinancialNotice("Financial operation confirmed. Open the Bill Register for the receipt.");
+        }
+      } catch {
+        if (sameViewer()) setFinancialNotice("Financial status check unavailable. Recovery will resume automatically.");
+      } finally { checking = false; }
+    }
+    void reconcile();
+    const timer = window.setInterval(() => { if (!document.hidden) void reconcile(); }, 5000);
+    window.addEventListener("online", reconcile);
+    window.addEventListener("focus", reconcile);
+    return () => { active = false; window.clearInterval(timer); window.removeEventListener("online", reconcile); window.removeEventListener("focus", reconcile); };
+  }, [activeUserId, displayedVenue, applyRemoteSnapshotWithPending]);
+
+  async function registerFinancialIntent(patch: FinancialCheckoutPatch | FinancialAdjustmentPatch) {
+    if (!BACKEND_FEATURE_FLAGS.financialRpcV2) return;
+    const venue = displayedOrganizationRef.current;
+    if (!venue || venue !== getCachedNormalizedOrganizationId() || patch.userId !== activeUserIdRef.current)
+      throw new Error("Refresh this till before submitting a financial operation.");
+    const record = () => {
+      if (venue !== displayedOrganizationRef.current || patch.userId !== activeUserIdRef.current)
+        throw new Error("The active till session changed before submission.");
+      return beginFinancialIntent(window.localStorage, venue, patch);
+    };
+    try {
+      const intent = navigator.locks ? await navigator.locks.request("bp-financial-intent/" + venue, record) : record();
+      financialInFlight.current.add(intent.id);
+      return intent;
+    } catch (error) {
+      if (patch.userId === activeUserIdRef.current && venue === displayedOrganizationRef.current)
+        setFinancialNotice(error instanceof Error ? error.message : "This till could not record the financial operation.");
+      throw error;
+    }
+  }
+
+  function financialViewerMatches(intent: FinancialIntent) {
+    return intent.actor === activeUserIdRef.current && intent.venue === displayedOrganizationRef.current;
+  }
+
+  function handleFinancialFailure(intent: FinancialIntent | undefined, error: unknown) {
+    if (!intent) return;
+    if (error instanceof FinancialCheckoutRpcError && isDefinitiveFinancialFailure(error.code)) {
+      finishFinancialIntent(window.localStorage, intent);
+      if (financialViewerMatches(intent)) {
+        window.dispatchEvent(new Event("bp-peer-rejoined"));
+        setNormalizedBillRegisterRefreshSignal(value => value + 1);
+        setNormalizedReportRefreshSignal(value => value + 1);
+      }
+    } else if (financialViewerMatches(intent)) {
+      setFinancialNotice("Checking financial operation " + intent.id + ". Do not submit it again.");
+    }
+  }
+
+  async function hydrateNormalizedFinancialDelta(query: ReturnType<typeof verifiedFinancialRows>, intent: FinancialIntent) {
+    if (!financialViewerMatches(intent)) throw new Error("The active till session changed.");
+    const before = appDataRef.current;
+    const delta = await loadNormalizedFinancialDelta(query, getSupabaseClient(), intent.venue);
+    if (!financialViewerMatches(intent)) throw new Error("The active till session changed.");
+    requireFinancialRows(query.billIds, delta.bills);
+    requireFinancialRows(query.paymentIds, delta.payments);
+    requireFinancialRows(query.sessionIds, delta.sessions);
+    requireFinancialRows(query.customerTabIds, delta.customerTabs);
+    requireFinancialRows(query.inventoryItemIds, delta.inventoryItems);
+    requireFinancialRows(query.customerIds, delta.customers);
+    requireFinancialRows(query.auditLogIds, delta.auditLogs);
+    requireFinancialRows(query.stockMovementIds, delta.stockMovements);
+    // Preserve rows replaced by a newer peer publication while this read was pending.
+    function unchanged<T extends { id: string }>(rows: T[], initial: T[], current: T[]) {
+      if (initial === current) return rows;
+      const initialById = new Map(initial.map(row => [row.id, row]));
+      const currentById = new Map(current.map(row => [row.id, row]));
+      return rows.filter(row => currentById.get(row.id) === initialById.get(row.id));
+    }
+    if (unchanged(delta.bills, before.bills, appDataRef.current.bills).length !== delta.bills.length ||
+        unchanged(delta.payments, before.payments, appDataRef.current.payments).length !== delta.payments.length) {
+      throw new Error("A newer bill or payment arrived. Checking the confirmed records again.");
+    }
+    setAppData((previous) => !financialViewerMatches(intent) ? previous : ({
       ...previous,
-      bills: mergeBillsById(delta.bills, previous.bills),
-      payments: mergePaymentsById(delta.payments, previous.payments),
-      sessions: mergeRecordsById(delta.sessions, previous.sessions),
-      sessionPauseLogs: mergeRecordsById(delta.sessionPauseLogs, previous.sessionPauseLogs),
-      customerTabs: mergeRecordsById(delta.customerTabs, previous.customerTabs),
-      inventoryItems: mergeRecordsById(keepNewerInventoryRows(delta.inventoryItems, previous.inventoryItems), previous.inventoryItems),
-      customers: mergeRecordsById(delta.customers, previous.customers),
-      stockMovements: mergeRecordsById(delta.stockMovements, previous.stockMovements),
-      auditLogs: mergeRecordsById(delta.auditLogs, previous.auditLogs)
+      bills: mergeBillsById(unchanged(delta.bills, before.bills, previous.bills), previous.bills),
+      payments: mergePaymentsById(unchanged(delta.payments, before.payments, previous.payments), previous.payments),
+      sessions: mergeRecordsById(unchanged(delta.sessions, before.sessions, previous.sessions), previous.sessions),
+      sessionPauseLogs: mergeRecordsById(unchanged(delta.sessionPauseLogs, before.sessionPauseLogs, previous.sessionPauseLogs), previous.sessionPauseLogs),
+      customerTabs: mergeRecordsById(unchanged(delta.customerTabs, before.customerTabs, previous.customerTabs), previous.customerTabs),
+      inventoryItems: mergeRecordsById(keepNewerInventoryRows(unchanged(delta.inventoryItems, before.inventoryItems, previous.inventoryItems), previous.inventoryItems), previous.inventoryItems),
+      customers: mergeRecordsById(unchanged(delta.customers, before.customers, previous.customers), previous.customers),
+      stockMovements: mergeRecordsById(unchanged(delta.stockMovements, before.stockMovements, previous.stockMovements), previous.stockMovements),
+      auditLogs: mergeRecordsById(unchanged(delta.auditLogs, before.auditLogs, previous.auditLogs), previous.auditLogs)
     }));
     return delta;
   }
 
-  async function commitFinancialCheckoutPatch(patch: FinancialCheckoutPatch): Promise<(FinancialCheckoutCommitResult & { confirmedBills?: Bill[]; confirmedPayments?: Payment[] }) | null> {
+  async function commitFinancialCheckoutPatch(patch: FinancialCheckoutPatch): Promise<(FinancialCheckoutCommitResult & { confirmedRows?: Promise<Awaited<ReturnType<typeof hydrateNormalizedFinancialDelta>> | undefined> }) | null> {
     if (!activeUserId || !defaultRemoteDataGateway.commitFinancialCheckout) {
       return null;
     }
@@ -2340,9 +2556,11 @@ export default function App() {
       setRemoteError(remoteReadOnlyMessage);
       throw new Error(remoteReadOnlyMessage);
     }
+    const intent = await registerFinancialIntent(patch);
     setRemoteSaving(true);
     try {
-      const result = await defaultRemoteDataGateway.commitFinancialCheckout(patch);
+      const result = await defaultRemoteDataGateway.commitFinancialCheckout(patch, intent ? { organizationId: intent.venue, userId: intent.actor } : undefined);
+      if (intent && !financialViewerMatches(intent)) throw new Error("The active till session changed.");
       setNormalizedReportRefreshSignal(previous => previous + 1);
       if (patch.stockMovements.length) setInventoryReportRefreshSignal(previous => previous + 1);
       const nextVersion =
@@ -2355,19 +2573,23 @@ export default function App() {
       setRemoteError("");
       setPendingRetryData(null);
       if (BACKEND_FEATURE_FLAGS.financialRpcV2) {
-        const delta = await hydrateNormalizedFinancialDelta(patch, result);
-        return { ...result, confirmedBills: delta.bills, confirmedPayments: delta.payments };
+        const confirmedRows = hydrateNormalizedFinancialDelta(verifiedFinancialRows(intent!, result.raw), intent!).then(delta => {
+          if (intent) finishFinancialIntent(window.localStorage, intent);
+          return delta;
+        }).catch(() => {
+          if (intent?.actor === activeUserIdRef.current && intent?.venue === displayedOrganizationRef.current)
+            setFinancialNotice("Financial operation confirmed. Updating the Bill Register.");
+          return undefined;
+        }).finally(() => { if (intent) financialInFlight.current.delete(intent.id); });
+        return { ...result, confirmedRows };
       }
       return result;
     } catch (error) {
+      if (intent) financialInFlight.current.delete(intent.id);
+      handleFinancialFailure(intent, error);
+      if (intent && !financialViewerMatches(intent)) throw error;
       if (!BACKEND_FEATURE_FLAGS.financialRpcV2) {
         await refreshRemoteState({ keepUser: true });
-      } else {
-        try {
-          await hydrateNormalizedFinancialDelta(patch);
-        } catch (hydrationError) {
-          console.warn("Unable to hydrate the affected financial rows after checkout failure.", hydrationError);
-        }
       }
       setRemoteError(error instanceof Error ? error.message : "Could not issue the bill. Please check the latest data and try again.");
       setPendingRetryData(null);
@@ -2377,7 +2599,7 @@ export default function App() {
     }
   }
 
-  async function commitFinancialAdjustmentPatch(patch: FinancialAdjustmentPatch): Promise<(FinancialAdjustmentCommitResult & { confirmedBills?: Bill[]; confirmedPayments?: Payment[] }) | null> {
+  async function commitFinancialAdjustmentPatch(patch: FinancialAdjustmentPatch): Promise<(FinancialAdjustmentCommitResult & { confirmedRows?: Promise<Awaited<ReturnType<typeof hydrateNormalizedFinancialDelta>> | undefined> }) | null> {
     if (!activeUserId || !defaultRemoteDataGateway.commitFinancialAdjustment) {
       return null;
     }
@@ -2385,9 +2607,11 @@ export default function App() {
       setRemoteError(remoteReadOnlyMessage);
       throw new Error(remoteReadOnlyMessage);
     }
+    const intent = await registerFinancialIntent(patch);
     setRemoteSaving(true);
     try {
-      const result = await defaultRemoteDataGateway.commitFinancialAdjustment(patch);
+      const result = await defaultRemoteDataGateway.commitFinancialAdjustment(patch, intent ? { organizationId: intent.venue, userId: intent.actor } : undefined);
+      if (intent && !financialViewerMatches(intent)) throw new Error("The active till session changed.");
       setNormalizedReportRefreshSignal(previous => previous + 1);
       if (patch.stockMovements.length) setInventoryReportRefreshSignal(previous => previous + 1);
       const nextVersion =
@@ -2400,19 +2624,23 @@ export default function App() {
       setRemoteError("");
       setPendingRetryData(null);
       if (BACKEND_FEATURE_FLAGS.financialRpcV2) {
-        const delta = await hydrateNormalizedFinancialDelta(patch, result);
-        return { ...result, confirmedBills: delta.bills, confirmedPayments: delta.payments };
+        const confirmedRows = hydrateNormalizedFinancialDelta(verifiedFinancialRows(intent!, result.raw), intent!).then(delta => {
+          if (intent) finishFinancialIntent(window.localStorage, intent);
+          return delta;
+        }).catch(() => {
+          if (intent?.actor === activeUserIdRef.current && intent?.venue === displayedOrganizationRef.current)
+            setFinancialNotice("Financial operation confirmed. Updating the Bill Register.");
+          return undefined;
+        }).finally(() => { if (intent) financialInFlight.current.delete(intent.id); });
+        return { ...result, confirmedRows };
       }
       return result;
     } catch (error) {
+      if (intent) financialInFlight.current.delete(intent.id);
+      handleFinancialFailure(intent, error);
+      if (intent && !financialViewerMatches(intent)) throw error;
       if (!BACKEND_FEATURE_FLAGS.financialRpcV2) {
         await refreshRemoteState({ keepUser: true });
-      } else {
-        try {
-          await hydrateNormalizedFinancialDelta(patch);
-        } catch (hydrationError) {
-          console.warn("Unable to hydrate the affected rows after financial adjustment failure.", hydrationError);
-        }
       }
       setRemoteError(error instanceof Error ? error.message : "Could not save the financial update. Please check the latest data and try again.");
       setPendingRetryData(null);
@@ -2473,13 +2701,16 @@ export default function App() {
           refreshNormalizedBillRegister();
         }
         financialAdjustmentMutationIdsRef.current.delete(mutationKey);
-        if (onSuccess && result?.confirmedBills) {
-          const updatedIds = new Set(patch.bills.map(bill => bill.id));
-          onSuccess({
-            ...nextAppData,
-            bills: mergeBillsById(result.confirmedBills, nextAppData.bills.filter(b => !updatedIds.has(b.id))),
-            payments: mergePaymentsById(result.confirmedPayments ?? [], baseAppData.payments.filter(p => !updatedIds.has(p.billId)))
-          });
+        if (onSuccess && result?.confirmedRows) {
+          void result.confirmedRows.then(delta => {
+            if (!delta || patch.userId !== activeUserIdRef.current || result.organizationId !== displayedOrganizationRef.current) return;
+            const updatedIds = new Set(patch.bills.map(bill => bill.id));
+            onSuccess({
+              ...nextAppData,
+              bills: mergeBillsById(delta.bills, nextAppData.bills.filter(b => !updatedIds.has(b.id))),
+              payments: mergePaymentsById(delta.payments, baseAppData.payments.filter(p => !updatedIds.has(p.billId)))
+            });
+          }).catch(() => setFinancialNotice("Financial operation confirmed. Open the Bill Register to print."));
         } else {
           onSuccess?.(nextAppData);
         }
@@ -2542,6 +2773,10 @@ export default function App() {
       mutation => isOperationalMutationSyncable(mutation) && canViewPendingMutation(mutation, operationalViewer())
     );
     if (syncableMutations.length === 0) {
+      return;
+    }
+    if (syncableMutations.some(entry => entry.kind === "rejectSession" && entry.organizationId) && !defaultRemoteDataGateway.commitOperationalMutation) {
+      setRemoteError("Restore the operational RPC gateway to recover the saved rejection.");
       return;
     }
     if (syncableMutations.some(hasPinnedOperationalCommand) &&
@@ -2624,7 +2859,10 @@ export default function App() {
             if (result.tabComboCommit) {
               reconciledData = applyConfirmedTabCombo(reconciledData, result.tabComboCommit);
             }
-            if (result.frameCommit) {
+            if (result.confirmedRejection) {
+              reconciledData = applySessionRejectionReceipt(reconciledData, result.confirmedRejection);
+              window.dispatchEvent(new Event("bp-peer-invalidated"));
+            } else if (result.frameCommit) {
               reconciledData = reconcileFrame(reconciledData, result.frameCommit);
             } else if (result.sessionComboCommit) {
               reconciledData = reconcileSessionCombo(reconciledData, result.sessionComboCommit);
@@ -3006,7 +3244,7 @@ export default function App() {
         saveAppData(nextAppData);
       }
       if (backendConfigured) {
-        updatePendingOperationalMutations((previous) => appendPendingOperationalMutation(previous, mutation), mutation.kind === "applySessionConsumablesCombo" || mutation.kind === "frameSession" || isExpenseTemplateCommand(mutation.kind));
+        updatePendingOperationalMutations((previous) => appendPendingOperationalMutation(previous, mutation), mutation.kind === "rejectSession" || mutation.kind === "applySessionConsumablesCombo" || mutation.kind === "frameSession" || isExpenseTemplateCommand(mutation.kind));
         scheduleOperationalSync();
       }
       onSuccess?.(nextAppData);
@@ -3085,7 +3323,7 @@ export default function App() {
         return outcome;
       }
 
-      if (hasPinnedOperationalCommand(mutation)) return outcome;
+      if (hasPinnedOperationalCommand(mutation) || !canViewPendingMutation(mutation, operationalViewer())) return outcome;
       const confirmedData = applyOperationalMutation(appDataRef.current, mutation, { skipValidation: true });
       skipRemotePersistRef.current = true;
       appDataRef.current = confirmedData;
@@ -5210,13 +5448,22 @@ export default function App() {
     const retryMutation = pendingOperationalMutationsRef.current.find(
       (mutation) =>
         mutation.kind === "rejectSession" &&
+        canViewPendingMutation(mutation, operationalViewer()) &&
         mutation.entityId === sessionId &&
         mutation.retryPolicy === "manual" &&
         mutation.status === "failed"
     );
+    if (!retryMutation && backendConfigured && import.meta.env.VITE_SUSPEND_NEW_SESSION_REJECTIONS === "true") {
+      window.alert("New session rejections are temporarily suspended on this till. Contact the shift lead.");
+      return;
+    }
     if (hasPendingOperationalForSession(sessionId) && !retryMutation) {
       window.alert("This session has pending sync changes. Please wait for sync to finish before rejecting it.");
       scheduleOperationalSync(0);
+      return;
+    }
+    if (retryMutation && !retryMutation.organizationId) {
+      window.alert("Have a manager reconcile the original rejection on this till before submitting another action.");
       return;
     }
     if (retryMutation) {
@@ -5272,6 +5519,21 @@ export default function App() {
       },
       { retryPolicy: "manual", optimistic: false, acknowledgementRequired: true }
     );
+    if (mutation && backendConfigured && defaultRemoteDataGateway.commitOperationalMutation) {
+      let venue: string;
+      try {
+        venue = await resolveNormalizedOrganizationId();
+      } catch {
+        showLiveSyncAlert("Refresh the venue before rejecting this session.");
+        return;
+      }
+      if (!venue || activeUserIdRef.current !== mutation.userId ||
+          (BACKEND_FEATURE_FLAGS.normalizedBootstrap && displayedOrganizationRef.current !== venue)) {
+        showLiveSyncAlert("Refresh the venue before rejecting this session.");
+        return;
+      }
+      mutation.organizationId = venue;
+    }
     if (mutation && backendConfigured && BACKEND_FEATURE_FLAGS.normalizedSessionRejection) {
       if (!session.remoteRevision) {
         window.alert("Refresh the floor before rejecting this session.");
@@ -6444,6 +6706,7 @@ export default function App() {
       if (billStatus === "pending") {
         addAuditLog(draft, activeUser.id, "bill_pending", "bill", billId, `${billNumber} issued as pending (due Rs ${billAmountDue.toFixed(2)}).`);
       }
+    let receiptReady = true;
     let confirmedReceiptBill: Bill = issuedBill;
     let confirmedReceiptBills = nextAppData.bills;
     let confirmedReceiptPayments = nextAppData.payments;
@@ -6482,15 +6745,20 @@ export default function App() {
             throw new Error("The server confirmed checkout without returning the canonical bill. Receipt generation was stopped.");
           }
           if (BACKEND_FEATURE_FLAGS.financialRpcV2 && financialResult?.canonicalBill) {
+            // Linked previous-dues receipts also depend on the other affected bills.
+            const linked = financialPatch.bills.some(b => b.id !== issuedBill.id);
+            receiptReady = !linked;
             confirmedReceiptBill = financialResult.canonicalBill;
-            confirmedReceiptBills = mergeBillsById(
-              [financialResult.canonicalBill, ...(financialResult.confirmedBills ?? []).filter(b => b.id !== issuedBill.id)],
-              nextAppData.bills.filter((bill) => !financialPatch.bills.some(updated => updated.id === bill.id))
-            );
-            confirmedReceiptPayments = mergePaymentsById(
-              mergePaymentsById(financialResult.confirmedPayments ?? [], financialResult.canonicalPayments ?? []),
-              nextAppData.payments.filter(payment => !financialPatch.bills.some(updated => updated.id === payment.billId))
-            );
+            confirmedReceiptBills = mergeBillsById([confirmedReceiptBill], nextAppData.bills);
+            confirmedReceiptPayments = mergePaymentsById(financialResult.canonicalPayments ?? [],
+              nextAppData.payments.filter(payment => payment.billId !== confirmedReceiptBill.id));
+            if (linked) {
+              const receiptBill = confirmedReceiptBill;
+              afterFinancialRows(financialResult.confirmedRows,
+                () => financialPatch.userId === activeUserIdRef.current && financialResult.organizationId === displayedOrganizationRef.current,
+                delta => printCheckoutReceipts(receiptBill, mergeBillsById([receiptBill, ...delta.bills.filter(b => b.id !== receiptBill.id)], nextAppData.bills), delta.payments),
+                () => setFinancialNotice("Bill confirmed. Open the Bill Register to print."));
+            }
           }
           recordCheckoutTelemetrySample({
             stage: "financial_rpc",
@@ -6534,14 +6802,22 @@ export default function App() {
     setCustomerTabDraft({ customerId: undefined, customerName: "", customerPhone: "" });
     setReplacementItemForm({ sellableOptionId: "", quantity: 1 });
     setLastHoppedSessionId(null);
-    const previousBillIds = new Set(confirmedReceiptPayments
-      .filter(p => p.relatedCheckoutBillId === confirmedReceiptBill.id && p.billId !== confirmedReceiptBill.id)
-      .map(p => p.billId));
-    printer.submit([
-      ...receiptCopies(nextAppData.businessProfile, confirmedReceiptBill, confirmedReceiptBills, confirmedReceiptPayments),
-      ...confirmedReceiptBills.filter(b => previousBillIds.has(b.id)).flatMap(b =>
-        receiptCopies(nextAppData.businessProfile, b, confirmedReceiptBills, confirmedReceiptPayments, true))
-    ]);
+    function printCheckoutReceipts(bill: Bill, bills: Bill[], payments: Payment[]) {
+      const previousBillIds = new Set(payments.filter(payment => payment.relatedCheckoutBillId === bill.id && payment.billId !== bill.id)
+        .map(payment => payment.billId));
+      printer.submit([
+        ...receiptCopies(nextAppData.businessProfile, bill, bills, payments),
+        ...bills.filter(previous => previousBillIds.has(previous.id)).flatMap(previous =>
+          receiptCopies(nextAppData.businessProfile, previous, bills, payments, true))
+      ]);
+    }
+    if (receiptReady) {
+      try {
+        printCheckoutReceipts(confirmedReceiptBill, confirmedReceiptBills, confirmedReceiptPayments);
+      } catch {
+        setFinancialNotice("Bill confirmed. Open the Bill Register to print.");
+      }
+    }
     recordCheckoutTelemetrySample({
       stage: "checkout_total",
       mode: checkoutTelemetryMode,
@@ -6562,11 +6838,7 @@ export default function App() {
       );
     } catch (error) {
       const message = error instanceof Error ? error.message : "The server rejected this bill.";
-      setCheckoutSubmissionError(
-        checkoutState?.mode === "bill_replacement"
-          ? `Replacement was not issued. ${message}`
-          : `Bill was not issued. ${message}`
-      );
+      if (activeUserId === activeUserIdRef.current && displayedVenue === displayedOrganizationRef.current) setCheckoutSubmissionError(message);
     }
   }
 
@@ -8408,6 +8680,8 @@ export default function App() {
             <div>
               <strong>Live actions</strong>
               <span>{operationalStatusLabel}</span>
+              {visibleOperationalMutations.some(entry => entry.kind === "rejectSession" && !entry.organizationId && entry.status === "failed") &&
+                <span>Have a manager reconcile the saved rejection on this till. Its original venue was not recorded.</span>}
             </div>
             {(failedOperationalCount > 0 || conflictOperationalCount > 0) && (
               <div className="button-row" style={{ gap: "0.4rem", marginTop: "0.4rem" }}>
@@ -8424,6 +8698,9 @@ export default function App() {
               </div>
             )}
           </div>
+          {financialNotice && <div role="status">{financialNotice}</div>}
+          {activeTab === "bills" && historicRegisterKey.current === normalizedBillRegisterQueryKey && <div role="status">Viewing older bill history. Refresh to return to live bills.</div>}
+          {peerViewWarning && <div role="status" className="status-banner">{peerViewWarning}</div>}
           {remoteError && (
             <div className="remote-error-banner" role="alert">
               <span>{remoteError}</span>

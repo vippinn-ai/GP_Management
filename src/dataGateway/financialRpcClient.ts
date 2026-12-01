@@ -416,7 +416,7 @@ export function mapFinancialAdjustmentRpcResult(params: {
   };
 }
 
-async function lookupFinancialMutationResult(params: {
+export async function lookupFinancialMutationResult(params: {
   client: SupabaseClient;
   organizationId: string;
   mutationId: string;
@@ -439,12 +439,21 @@ async function lookupFinancialMutationResult(params: {
   return row.canonical_result ?? row.canonicalResult ?? result.data;
 }
 
+async function financialAccessToken(client: SupabaseClient, actor: string | undefined, rpcName: string, mutationId: string) {
+  if (!actor) return;
+  const { data, error } = await client.auth.getSession();
+  if (error || !data.session?.access_token || data.session.user.id !== actor)
+    throw new FinancialCheckoutRpcError({ code: "financial_not_sent", message: "The till operator changed before submission.", rpcName, mutationId });
+  return data.session.access_token;
+}
+
 export async function invokeFinancialCheckoutRpc(
   patch: FinancialCheckoutPatch,
   options: {
     organizationId?: string;
     client?: SupabaseClient;
     useV2?: boolean;
+    userId?: string;
   } = {}
 ): Promise<FinancialCheckoutCommitResult> {
   const client = options.client ?? getSupabaseClient();
@@ -454,10 +463,13 @@ export async function invokeFinancialCheckoutRpc(
     ? buildFinancialCheckoutV2RpcPayload(patch, organizationId)
     : buildFinancialCheckoutRpcPayload(patch, organizationId);
 
+  const token = await financialAccessToken(client, options.userId, rpcName, patch.mutationId);
   let result: RpcResult<unknown>;
   try {
+    const request = client.rpc(rpcName, { payload });
+    if (token) request.setHeader("Authorization", `Bearer ${token}`);
     result = await withFinancialRpcTimeout(
-      client.rpc(rpcName, { payload }) as unknown as PromiseLike<RpcResult<unknown>>,
+      request as unknown as PromiseLike<RpcResult<unknown>>,
       rpcName
     );
   } catch (error) {
@@ -516,6 +528,7 @@ export async function invokeFinancialAdjustmentRpc(
     organizationId?: string;
     client?: SupabaseClient;
     useV2?: boolean;
+    userId?: string;
   } = {}
 ): Promise<FinancialAdjustmentCommitResult> {
   const client = options.client ?? getSupabaseClient();
@@ -525,10 +538,13 @@ export async function invokeFinancialAdjustmentRpc(
     ? buildFinancialAdjustmentV2RpcPayload(patch, organizationId)
     : buildFinancialAdjustmentRpcPayload(patch, organizationId);
 
+  const token = await financialAccessToken(client, options.userId, rpcName, patch.mutationId);
   let result: RpcResult<unknown>;
   try {
+    const request = client.rpc(rpcName, { payload });
+    if (token) request.setHeader("Authorization", `Bearer ${token}`);
     result = await withFinancialRpcTimeout(
-      client.rpc(rpcName, { payload }) as unknown as PromiseLike<RpcResult<unknown>>,
+      request as unknown as PromiseLike<RpcResult<unknown>>,
       rpcName
     );
   } catch (error) {

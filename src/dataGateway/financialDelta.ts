@@ -36,9 +36,10 @@ export interface NormalizedFinancialDelta {
 
 export async function loadNormalizedFinancialDelta(
   query: NormalizedFinancialDeltaQuery,
-  client: SupabaseClient = getSupabaseClient()
+  client: SupabaseClient = getSupabaseClient(),
+  originVenue?: string
 ): Promise<NormalizedFinancialDelta> {
-  const organizationId = await resolveNormalizedOrganizationId(client);
+  const organizationId = originVenue ?? await resolveNormalizedOrganizationId(client);
   const [financial, live, inventoryItems, customers, stockMovements, auditLogs] = await Promise.all([
     loadNormalizedBillsByIds(
       { organizationId, billIds: query.billIds, paymentIds: query.paymentIds },

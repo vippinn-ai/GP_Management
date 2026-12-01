@@ -495,6 +495,7 @@ export function hasPinnedOperationalCommand(mutation: OperationalMutation): bool
 }
 
 export function canRetryFromSyncPanel(mutation: OperationalMutation): boolean {
+  if (mutation.kind === "rejectSession" && !mutation.organizationId) return false;
   return mutation.status === "failed" && (mutation.retryPolicy !== "manual" || hasPinnedOperationalCommand(mutation));
 }
 
@@ -1189,6 +1190,10 @@ export function applyOperationalMutation(
 type OperationalViewer = { userId?: string | null; organizationId?: string };
 
 export function canViewPendingMutation(mutation: OperationalMutation, viewer?: OperationalViewer) {
+  if (mutation.kind === "rejectSession" && viewer) {
+    return Boolean(viewer.userId && viewer.userId === mutation.userId &&
+      (!mutation.organizationId || viewer.organizationId === mutation.organizationId));
+  }
   if (mutation.kind !== "frameSession" && mutation.kind !== "applySessionConsumablesCombo" && !isExpenseTemplateCommand(mutation.kind) && !isExpenseCommand(mutation.kind) && !(mutation.kind === "applyCustomerTabCombo" && mutation.confirmTabCombo)) return true;
   return Boolean(viewer?.userId && viewer.organizationId &&
     mutation.userId === viewer.userId && mutation.organizationId === viewer.organizationId);
@@ -1202,7 +1207,7 @@ export function rebasePendingMutations(remoteData: AppData, mutations: Operation
   for (const mutation of mutations.filter((entry) => entry.status !== "conflict")) {
     // A closed row can be the result of our own interrupted command. Only the
     // server ledger can distinguish that outcome from another operator's action.
-    if (!canViewPendingMutation(mutation, viewer)) {
+    if (!canViewPendingMutation(mutation, viewer) || (mutation.kind === "rejectSession" && !mutation.organizationId && viewer)) {
       pendingMutations.push(mutation);
       continue;
     }
@@ -1277,7 +1282,11 @@ export function loadPendingOperationalMutations(): OperationalMutation[] {
     }
     const parsed = JSON.parse(storedValue) as OperationalMutation[];
     return Array.isArray(parsed)
-      ? parsed.filter((mutation) => mutation.id && mutation.kind && mutation.payload)
+      ? parsed.filter((mutation) => mutation.id && mutation.kind && mutation.payload).map(mutation =>
+          mutation.kind === "rejectSession" && !mutation.organizationId && mutation.status !== "conflict"
+            ? { ...mutation, status: "failed", retryPolicy: "manual",
+                failureReason: "This saved rejection has no verified venue. Have a manager reconcile the original action on this till." }
+            : mutation)
       : [];
   } catch {
     return [];
@@ -1291,7 +1300,7 @@ export function savePendingOperationalMutations(mutations: OperationalMutation[]
   try {
     window.localStorage.setItem(PENDING_OPERATION_STORAGE_KEY, JSON.stringify(mutations));
   } catch (error) {
-    if (durable) throw new Error("Browser storage is unavailable. Free space or allow site storage before submitting the template.");
+    if (durable) throw new Error("Browser storage is unavailable. Free space or allow site storage before submitting the action.");
     console.warn("Unable to cache pending operational mutations locally.", error);
   }
 }
