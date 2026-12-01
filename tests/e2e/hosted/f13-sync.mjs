@@ -386,6 +386,33 @@ async function open(isWriter, screen) {
   await waitForSynced(page);
   return { page, requests, counts, loadedFiles, rpcSamples };
 }
+async function monitorOpeningDom(page, observed, started) {
+  await page.exposeFunction("f13OpenRendered", (phase) => {
+    observed[phase] = Math.round(performance.now() - started());
+  });
+  await page.evaluate(() => {
+    let first = false;
+    const observer = new MutationObserver(() => {
+      const no = document.querySelector(".bill-register-list-scroll tbody tr td:first-child strong");
+      if (!no || !no.getBoundingClientRect().height) return;
+      if (!first) {
+        first = true;
+        void window.f13OpenRendered("rowMs");
+      }
+      const receipt = [...document.querySelectorAll("iframe[title]")].find(
+        (frame) =>
+          frame.title === "Receipt preview for " + no.innerText.trim() &&
+          frame.getBoundingClientRect().height &&
+          frame.getAttribute("srcdoc")
+      );
+      if (receipt) {
+        observer.disconnect();
+        void window.f13OpenRendered("receiptMs");
+      }
+    });
+    observer.observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true });
+  });
+}
 async function attestDistribution(w) {
   const { page } = w;
   assert(process.env.F13_DIST, "F13_DIST must contain the exact approved candidate");
@@ -614,6 +641,10 @@ try {
       .map((p) => bills.find((b) => b.id === p.bill_id));
     assert(older.every((b) => b && Number(b.amount_due) === 0 && b.status === "issued"));
     assert.equal(Number(target.amount_paid), Number(target.total));
+    const openingDom = {};
+    let openedAt;
+    await monitorOpeningDom(page, openingDom, () => openedAt);
+    openedAt = performance.now();
     await page.getByRole("button", { name: "Bill Register", exact: true }).click();
     const table = page
       .locator(".bill-register-list-scroll table")
@@ -623,6 +654,8 @@ try {
     const first = await visibleNumbers();
     const preview = (number) => page.getByTitle("Receipt preview for " + number, { exact: true });
     await expect(preview(first[0])).toBeVisible();
+    await expect.poll(() => openingDom.receiptMs).toBeDefined();
+    record("linked inspection initial DOM", { ...openingDom });
     await page.getByRole("button", { name: "Load More Bills", exact: true }).click();
     await expect.poll(async () => (await visibleNumbers()).length).toBeGreaterThan(50);
     const expanded = await visibleNumbers();
@@ -762,21 +795,31 @@ try {
           await expect.poll(() => peer.counts.joins).toBeGreaterThan(0);
           continue;
         }
-        const registerOpenedAt = performance.now();
+        let registerOpenedAt;
+        const openingDom = {};
         const openingRequests = [];
         const onOpeningResponse = (res) => {
           const u = new URL(res.url());
           if (u.origin === db && u.pathname.startsWith("/rest/v1/") && res.ok()) {
+            const receivedAfterOpenMs = Math.round(performance.now() - registerOpenedAt);
             openingRequests.push(
               res
                 .body()
-                .then((body) => ({ resource: u.pathname.replace("/rest/v1/", ""), decodedBytes: body.length }))
+                .then((body) => ({
+                  resource: u.pathname.replace("/rest/v1/", ""),
+                  decodedBytes: body.length,
+                  receivedAfterOpenMs
+                }))
                 .catch(() => ({ resource: u.pathname.replace("/rest/v1/", ""), decodedBytes: null }))
             );
           }
         };
         const sampleOpening = registerScope === "unfiltered" && peer === peers[0];
-        if (sampleOpening) peer.page.on("response", onOpeningResponse);
+        if (sampleOpening) {
+          await monitorOpeningDom(peer.page, openingDom, () => registerOpenedAt);
+          peer.page.on("response", onOpeningResponse);
+        }
+        registerOpenedAt = performance.now();
         await peer.page.getByRole("button", { name: "Bill Register", exact: true }).click();
         if (sampleOpening) {
           await expect(
@@ -806,6 +849,7 @@ try {
           record("first unfiltered register open", {
             visibleMs,
             receiptReadyMs,
+            actualDom: openingDom,
             resources: await Promise.all(openingRequests)
           });
         }
