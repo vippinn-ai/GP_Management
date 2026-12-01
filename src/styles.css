@@ -3399,3 +3399,9 @@ span.catalog-card-icon-large {
 .draft-tax-table { width: 100%; font-variant-numeric: tabular-nums; }
 .draft-tax-table :is(th,td) { text-align: right; }
 .draft-tax-table :is(th,td):first-child { text-align: left; }
+
+.frame-slip-preview { box-sizing: border-box; width: 72mm; max-width: 100%; margin: 12px auto; padding: 8px; background: white; color: black; font: 14px Arial, sans-serif; }
+.frame-slip-preview table { width: 100%; min-width: 0; border-collapse: collapse; table-layout: fixed; }
+.frame-slip-preview td { border: 0; padding: 5px 2px; overflow-wrap: anywhere; vertical-align: top; }
+.frame-slip-preview td:first-child { width: 42%; }
+.frame-slip-preview td:not(:first-child) { text-align: right; }

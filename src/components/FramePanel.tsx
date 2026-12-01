@@ -11,6 +11,7 @@ export function FramePanel({ session, enabled, printScope, submit }: { session: 
   const [players, setPlayers] = useState(false), [opening, setOpening] = useState(false);
   const [printMessage, setPrintMessage] = useState("");
   const busy = useRef(false), job = useRef<FramePrintJob | null>(null);
+  const [preview, setPreview] = useState<FramePrintJob | null>(null);
   const [printing, setPrinting] = useState(false);
   const printKey = "bp-frame-print/" + printScope + "/" + session.id;
   const [uncertain, setUncertain] = useState(() => !!localStorage.getItem(printKey));
@@ -41,6 +42,7 @@ export function FramePanel({ session, enabled, printScope, submit }: { session: 
       localStorage.setItem(key, job.current.id); setUncertain(true);
       const state = await printFrameJob(job.current);
       if (state !== "uncertain") { localStorage.removeItem(key); setUncertain(false); }
+      if (state === "unavailable" || state === "unsupported" || state === "unsent") setPreview(job.current);
       setPrintMessage(state === "accepted" ? "Sent to printer. Check the printed slip." : state === "unsupported" ? "Update this till's printer helper for frame slips." : state === "uncertain" ? "Printing is uncertain. Check the paper; this action will not be retried automatically." : "Printer unavailable or slip not sent. You may try again.");
     } catch { setPrintMessage("Unable to safely record the print job. Check the printer before trying again."); }
     finally { setPrinting(false); }
@@ -59,6 +61,11 @@ export function FramePanel({ session, enabled, printScope, submit }: { session: 
       {session.status === "paused" && <span><button type="button" disabled={waiting} onClick={() => edit(f)}>Edit frame</button>
         <button type="button" disabled={waiting} onClick={() => { if (window.confirm("Remove this frame from the player slip? The venue bill will not change.")) void run({ action: "remove", at: new Date().toISOString(), frameId: f.id }); }}>Remove frame</button></span>}</div>)}
     {session.status === "paused" && frames.length > 0 && <button type="button" disabled={waiting || printing || !!pending} onClick={() => void print()}>Print frames</button>}
+    {preview && <Modal title="Frame slip" onClose={() => setPreview(null)}>
+      <article aria-label="Player settlement slip" className="frame-slip-preview">
+        <table><tbody>{preview.rows.map((row, index) => <tr key={index}><td>{row.loser}</td><td>{Number(row.minutes.toFixed(6))} min</td><td>₹{row.amount.toFixed(2)}</td></tr>)}</tbody></table>
+      </article>
+    </Modal>}
     {printMessage && <p role="status">{printMessage}</p>}
     {uncertain && !printing && <button type="button" onClick={() => {
       if (window.confirm("Have you checked the paper and printer queue? Allowing another slip can print a duplicate. Nothing prints until you choose Print frames.")) {
