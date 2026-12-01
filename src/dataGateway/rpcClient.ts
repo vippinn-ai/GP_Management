@@ -1,3 +1,4 @@
+import { readFrameReceipt } from "./frameReceipt";
 import { readSessionComboReceipt } from "./sessionComboReceipt";
 import { inventoryTaxRpcArgs } from "../taxCatalog";
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -25,6 +26,7 @@ export const OPERATIONAL_RPC_FUNCTION_NAMES: Record<OperationalMutationKind, str
   setInventoryItemAvailability: "commit_inventory_item_availability",
   recordInventoryStockMovement: "commit_inventory_stock_movement",
   editInventoryItem: "commit_inventory_item_edit",
+  frameSession: "commit_session_frame",
   startSession: "start_session",
   pauseSession: "pause_session",
   resumeSession: "resume_session",
@@ -244,7 +246,7 @@ export async function invokeOperationalMutationRpc(
   const templateCommand = isExpenseTemplateCommand(mutation.kind);
   const expenseCommand = isExpenseCommand(mutation.kind) || templateCommand;
   const comboCommand = mutation.kind === "saveComboDefinition" || mutation.kind === "setComboAvailability";
-  if ((expenseCommand || comboCommand || mutation.kind === "createInventoryItem" || mutation.confirmTabCombo || mutation.kind === "applySessionConsumablesCombo") && (!mutation.organizationId || mutation.organizationId !== organizationId)) {
+  if ((expenseCommand || comboCommand || mutation.kind === "createInventoryItem" || mutation.confirmTabCombo || mutation.kind === "applySessionConsumablesCombo" || mutation.kind === "frameSession") && (!mutation.organizationId || mutation.organizationId !== organizationId)) {
     throw new Error("This command belongs to a different or unverified venue. Restore the original venue before retrying.");
   }
   const canonicalHop = mutation.kind === "hopSession" && Boolean(mutation.hopRevision);
@@ -313,6 +315,7 @@ export async function invokeOperationalMutationRpc(
       // Start already committed. A failed read leaves the normal refresh guard in place.
     }
   }
+  if (mutation.kind === "frameSession") mapped.frameCommit = readFrameReceipt(mutation, organizationId, toRecord(result.data), mapped.changedRows ?? {});
   if (mutation.kind === "applySessionConsumablesCombo") {
     mapped.sessionComboCommit = readSessionComboReceipt(mutation, organizationId, toRecord(result.data), mapped.changedRows ?? {});
   }

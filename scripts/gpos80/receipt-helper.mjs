@@ -1,3 +1,4 @@
+import { frameDispatcher } from "./frame-slip.mjs";
 // Local, enrolled printer for a BP Game till. No financial database or cloud credentials.
 import http from "node:http";
 import fs from "node:fs";
@@ -124,13 +125,16 @@ export function renderWith(browser) {
           : route.abort()
       );
       await page.goto(documentUrl, { waitUntil: "load", timeout: 5000 });
-      const sheet = page.locator("article.receipt-shell");
+      const isFrame = copy === "FRAME_SLIP";
+      const sheet = page.locator(isFrame ? "article.frame-slip" : "article.receipt-shell");
+      if (isFrame && (await sheet.locator("tr").count() === 0 || await sheet.locator("header,footer,img,svg,.meta").count() !== 0 ||
+          !await sheet.locator("tr").evaluateAll(rows => rows.every(row => row.children.length === 3 && [...row.children].every(cell => cell.tagName === "TD" && cell.children.length === 0))))) throw fail(422,"unsent");
       if (
         (await sheet.count()) !== 1 ||
-        (await sheet.getAttribute("data-copy")) !== copy ||
+        (!isFrame && ((await sheet.getAttribute("data-copy")) !== copy ||
         (await sheet.locator("header").count()) !== 1 ||
         (await sheet.locator("header").textContent()) !== copy + " COPY" ||
-        !(await sheet.locator(".meta div").allTextContents()).includes("Bill: " + billNumber)
+        !(await sheet.locator(".meta div").allTextContents()).includes("Bill: " + billNumber)))
       )
         throw fail(422, "unsent");
       const rect = await sheet.boundingBox();
@@ -242,7 +246,7 @@ export function monitoredStatus(probe) {
     }
   };
 }
-export function serverFor(origins, device, submit) {
+export function serverFor(origins, device, submit, submitFrame) {
   const secrets = new Map(origins.map((origin) => [origin, randomBytes(32).toString("base64url")]));
   return http.createServer(async (req, res) => {
     const reply = (status, json) => {
@@ -255,7 +259,7 @@ export function serverFor(origins, device, submit) {
     res.setHeader("Access-Control-Allow-Origin", origin);
     res.setHeader("Access-Control-Allow-Private-Network", "true");
     res.setHeader("Vary", "Origin");
-    if (!["/status", "/receipt", "/receipts"].includes(req.url)) return reply(404, {});
+    if (!["/status", "/receipt", "/receipts", "/frame-slip"].includes(req.url)) return reply(404, {});
     if (req.method === "OPTIONS") {
       res.setHeader("Access-Control-Allow-Headers", "Authorization, Content-Type");
       res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
@@ -263,12 +267,12 @@ export function serverFor(origins, device, submit) {
     }
     if (req.method === "GET" && req.url === "/status") {
       const ready = await device.ready();
-      return reply(200, { ready, printer: device.printer, ...(ready ? { token } : {}) });
+      return reply(200, { ready, ...(submitFrame ? { capabilities: ["frame-slip-v1"] } : {}), printer: device.printer, ...(ready ? { token } : {}) });
     }
     const auth = Buffer.from(req.headers.authorization || ""),
       expected = Buffer.from("Bearer " + token);
     if (
-      !["/receipt", "/receipts"].includes(req.url) ||
+      !["/receipt", "/receipts", "/frame-slip"].includes(req.url) ||
       req.method !== "POST" ||
       auth.length !== expected.length ||
       !timingSafeEqual(auth, expected) ||
@@ -290,6 +294,10 @@ export function serverFor(origins, device, submit) {
         throw fail(422, "unsent");
       }
       if (!body || typeof body !== "object") throw fail(422, "unsent");
+      if (req.url === "/frame-slip") {
+        if (!submitFrame) return reply(422, { accepted: false, state: "unsent" });
+        await submitFrame(origin, body); return reply(200, { accepted: true });
+      }
       const batch = req.url === "/receipts";
       if ((batch && !Array.isArray(body.copies)) || (!batch && Array.isArray(body))) throw fail(422, "unsent");
       const acceptedCount = await submit(origin, batch ? body.copies : body);
@@ -338,7 +346,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.ar
   const server = serverFor(
     config.origins,
     { ...device, ready: status.ready },
-    dispatcher({ db, ...device, render: renderWith(browser) })
+    dispatcher({ db, ...device, render: renderWith(browser) }),
+    frameDispatcher({ db, ...device, render: renderWith(browser) })
   );
   server.on("error", async (error) => {
     console.error(error.message);

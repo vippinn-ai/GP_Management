@@ -1,0 +1,37 @@
+# F02 frame breaks and player settlement slips
+
+Owner approved implementation on 1 December 2026 after discovery against main `5473468`: exact minutes at the locked hourly rate, cancel retains pending frame and pause, Group only. The reviewed implementation adds informational allocations; the normal venue bill remains authoritative. No production writes were requested or performed.
+
+## Contract
+
+- Enable **Snooker/pool frame breaks** explicitly on timed stations in Settings. Group is required; staff confirm two or more players before tapping Frame break. Names are labels, not customer accounts.
+- The tap captures the break time and immediately freezes the displayed timer while confirmation is pending. Server atomically saves the real pause and unfinished frame. Cancel closes the editor, leaving the pending frame persisted and the game paused. Finish pending frame reopens it after reload.
+- Enter losing name and duration in minutes, including fractional minutes. Amount is minutes × the session-start locked hourly rate / 60, rounded to paise. No whole-minute ceiling and no mid-session rate-band switch. This informational hourly-rate calculation does not allocate game-package value, discounts or taxes. Venue package and food calculations remain unchanged.
+- Save stays paused. Resume after a saved break begins the next frame at the real resume time. Ordinary Pause/Resume retains the current frame boundary and excludes its pause. Edited durations never establish real timing boundaries.
+- Correct/remove saved frames while paused and unbilled. Removal retains internal frame/audit evidence. Pending frame must be saved before Resume, checkout, hop or rejection. Frame-owned actual pause logs cannot be edited/deleted through old maintenance actions; change allocation duration instead.
+- Print frames while paused with no pending frame, before issuance. One row per recorded, nonremoved frame: loser, duration, amount only. No logos, bill number, COPY heading, totals, food, QR or venue payment request. The players settle among themselves.
+
+## Implementation boundaries
+
+`frames.ts` models local fixture transitions; `sessions.frame_state` is the authoritative normalized parent field. `commit_session_frame` validates actor/tenant, expected revision and Group/station eligibility, locks session, saves actual pause and pending frame atomically and binds stable intent identity to payload/actor. Audit and event records preserve revisions. The lifecycle trigger prevents pending resume/closure and stale resume targeting an old pause. The guarded installed `edit_pause_log` amendment plus pause trigger closes legacy edit/delete paths without replacing the deployed function wholesale.
+
+Frontend uses manual, nonoptimistic acknowledged commands and original-ID recovery in Live actions. Pending commands are scoped to original user/organization. `frameReceipt` checks receipt identity and changed IDs; coherent normalized reads and revision reconciliation preserve newer/closed/absent sessions. Frame values do not feed bills, receivables, payments, inventory or financial validators.
+
+The helper advertises `frame-slip-v1`, accepts structured three-field rows on `/frame-slip`, builds escaped plain HTML and renders to the existing 576-dot raster/cut pipeline. Separate durable frame job IDs do not consume bill/customer/venue copy identities. Uncertain dispatch is never retried automatically. Browser markers contain only job ID, scoped by organization/user/session. Staff must inspect paper/OS queue and explicitly resolve uncertainty before choosing another print. Helper acceptance means OS handoff, not proof of paper output.
+
+## Validation and independent review
+
+- Local Chrome acceptance at desktop and 420-pixel widths: pending cancellation/reload, changed frame duration, two losers, real resume boundary, plain print payload, food addition, final ordinary bill. Example allocation ₹20.50 + ₹21; venue gaming ₹141 plus food ₹45 = ₹186, one bill/payment.
+- F04 running/paused two-combo and extra-item checkout regressions passed. F01 ten previous-dues scenarios passed.
+- Local PostgreSQL 17.12 independent tests cover migration reentry, grants, actor/tenant/revision/payload identity, exact measured minutes excluding pauses, correction/removal financial invariance, actual checkout, replay after closure, concurrent breaks/save/checkout, pending closure rollback, protected pause edits/deletion, stale Resume and valid ordinary pauses.
+- Printer tests cover plain content/escaping/Unicode, real offline Chrome raster/cut, separate job replay, conflict/uncertain dispatch, unavailable device and existing receipt HTTP/security/batch behavior. No physical jobs sent.
+- Independent code reviewer found pinned-command, uncertain-print resolution and pause-edit/rebase issues; fixed and re-reviewed GO. Independent architecture reviewer found missing actor/tenant queue scope and absent-session resurrection; fixed and re-reviewed GO. Independent database tester reproduced initial resumed-time edit and stale Resume gaps; fixed, regression-tested and approved.
+- Full final unit/build totals and exact evidence are recorded in `test-artifacts/f02-local-acceptance/`. Source atlas is structural evidence only. Historical and intermediate failed attempts are retained in the task evidence rather than relabeled as passes.
+
+## Release gates and rollback
+
+This is local acceptance, not hosted acceptance. No staging deployment, hosted mutation or production write occurred. Before staging, inspect installed prerequisite signatures/grants and provider deployment configuration; use a unique, fail-closed campaign with zero automatic mutation retries and reconciled cleanup. Install SQL before the frontend because the new normalized reads select `frame_state`. Keep existing F04/F03 prerequisites intact. Refresh tills and upgrade their helper, including `frame-slip.mjs`, before enabling the station capability. Old helpers return a clear upgrade message for frame slips and continue normal receipts.
+
+Qualify a real GPOS80 slip on the intended Windows till separately. Preserve normal receipts and confirm cutter, text wrapping and readability. Do not infer physical success from spooling or a raster test.
+
+If rollout stops, disable new Frame break entry; retain the compatible UI/helper/SQL to finish pending frames and read existing allocations. Do not drop `frame_state`, delete audit data, or roll back to an old frontend that cannot resolve pending frames. Existing frame state must remain readable through checkout/hop closure. Production release always requires immediate explicit approval under deploymentrules.md.

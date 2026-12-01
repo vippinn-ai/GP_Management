@@ -22,6 +22,7 @@ import type {
 } from "../types";
 
 export interface OperationalRpcCommitResult {
+  frameCommit?: import("./frameReceipt").FrameReceipt;
   startedSessionRevision?: string;
   sessionComboCommit?: SessionComboReceipt;
   confirmedTemplate?: ExpenseTemplate;

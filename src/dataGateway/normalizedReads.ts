@@ -140,6 +140,7 @@ interface ComboChoiceOptionRow {
 }
 
 interface SessionRow {
+  frame_state?: import("../frames").FrameState;
   updated_at?: string;
   id: string;
   station_id: string | null;
@@ -505,6 +506,7 @@ export function mapNormalizedStation(row: StationRow): Station {
     mode: toStringValue(raw.mode, row.mode) as Station["mode"],
     active: toBooleanValue(raw.active, row.active),
     ltpEnabled: toBooleanValue(raw.ltpEnabled, row.ltp_enabled),
+    ...(typeof raw.frameBreakEnabled === "boolean" ? { frameBreakEnabled: raw.frameBreakEnabled } : {}),
     notes: toOptionalString(raw.notes) ?? toOptionalString(row.notes)
   };
 }
@@ -785,6 +787,7 @@ function mapNormalizedSession(
     id: row.id,
     stationId: toStringValue(raw.stationId, row.station_id ?? ""),
     remoteRevision: row.updated_at,
+    frameState: row.frame_state ?? undefined,
     stationNameSnapshot: toStringValue(raw.stationNameSnapshot, row.station_name_snapshot ?? ""),
     mode: toStationMode(raw.mode, toStationMode(row.mode)),
     // Financial validation compares these values with the typed normalized
@@ -1466,7 +1469,7 @@ export async function loadNormalizedLiveData(
       client
         .from("sessions")
         .select(
-          "id, station_id, station_name_snapshot, mode, started_at, ended_at, status, customer_id, customer_name, customer_phone, play_mode, ltp_eligible, ltp_outcome, ltp_discount_applied, pricing_snapshot, pause_log_ids, continued_from_session_ids, closed_bill_id, close_disposition, close_reason, raw_data, created_at, updated_at"
+          "id, station_id, station_name_snapshot, mode, started_at, ended_at, status, customer_id, customer_name, customer_phone, play_mode, ltp_eligible, ltp_outcome, ltp_discount_applied, pricing_snapshot, frame_state, pause_log_ids, continued_from_session_ids, closed_bill_id, close_disposition, close_reason, raw_data, created_at, updated_at"
         )
         .eq("organization_id", organizationId)
         .or("status.neq.closed,and(status.eq.closed,close_disposition.eq.hopped,closed_bill_id.is.null)")
@@ -1640,7 +1643,7 @@ export async function loadNormalizedLiveDataByIds(
           client
             .from("sessions")
             .select(
-              "id, station_id, station_name_snapshot, mode, started_at, ended_at, status, customer_id, customer_name, customer_phone, play_mode, ltp_eligible, ltp_outcome, ltp_discount_applied, pricing_snapshot, pause_log_ids, continued_from_session_ids, closed_bill_id, close_disposition, close_reason, raw_data, created_at, updated_at"
+              "id, station_id, station_name_snapshot, mode, started_at, ended_at, status, customer_id, customer_name, customer_phone, play_mode, ltp_eligible, ltp_outcome, ltp_discount_applied, pricing_snapshot, frame_state, pause_log_ids, continued_from_session_ids, closed_bill_id, close_disposition, close_reason, raw_data, created_at, updated_at"
             )
             .eq("organization_id", organizationId)
             .in("id", sessionIds),

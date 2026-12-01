@@ -43,6 +43,7 @@ export interface Station {
   mode: StationMode;
   active: boolean;
   ltpEnabled: boolean;
+  frameBreakEnabled?: boolean;
   notes?: string;
 }
 
@@ -135,6 +136,7 @@ export interface SessionComboApplication {
 }
 
 export interface Session {
+  frameState?: import("./frames").FrameState;
   remoteRevision?: string;
   id: string;
   stationId: string;
@@ -572,6 +574,7 @@ export interface StationEditDraft {
   mode: StationMode;
   active: boolean;
   ltpEnabled: boolean;
+  frameBreakEnabled?: boolean;
 }
 
 export interface UserEditDraft {

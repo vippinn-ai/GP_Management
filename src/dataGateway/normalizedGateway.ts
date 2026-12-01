@@ -1,3 +1,4 @@
+import { hasObservedFrame, reconcileFrame } from "./frameReceipt";
 import { hasObservedSessionCombo, overlaySessionCombo } from "./sessionComboReceipt";
 import { applyRecurringChanges, replaceExpenseTemplate } from "../recurringTemplate";
 import { overlayTabComboReceipt, hasObservedTabCombo, tabRevisionToken } from "./tabComboReceipt";
@@ -458,7 +459,7 @@ export function createNormalizedRemoteDataGateway(_flags: BackendFeatureFlags): 
     }
     const coherentSessions = new Set<string>();
     for (const [, receipt] of receipts) {
-      const commit = receipt.sessionComboCommit;
+      const commit = receipt.sessionComboCommit ?? receipt.frameCommit;
       if (!commit || receipt.organizationId !== snapshot.organizationId || coherentSessions.has(receipt.entityId)) continue;
       const current = direct.sessions.find(session => session.id === receipt.entityId);
       // Independent parent and child queries can straddle a concurrent purchase or checkout.
@@ -482,6 +483,11 @@ export function createNormalizedRemoteDataGateway(_flags: BackendFeatureFlags): 
     let data = direct;
     for (const [id, receipt] of receipts) {
       if (receipt.organizationId !== snapshot.organizationId) continue;
+      if (receipt.frameCommit) {
+        if (hasObservedFrame(direct, receipt.frameCommit)) unobservedDefinitions.delete(id);
+        else data = reconcileFrame(data, receipt.frameCommit);
+        continue;
+      }
       if (receipt.sessionComboCommit) {
         if (hasObservedSessionCombo(direct, receipt.sessionComboCommit)) unobservedDefinitions.delete(id);
         else data = overlaySessionCombo(data, receipt.sessionComboCommit);
@@ -726,6 +732,21 @@ export function createNormalizedRemoteDataGateway(_flags: BackendFeatureFlags): 
   if (_flags.rpcOperationalWrites) {
     gateway.commitOperationalMutation = async (mutation) => {
       const receipt = await invokeOperationalMutationRpc(mutation);
+      if ((mutation.kind === "pauseSession" || mutation.kind === "resumeSession") &&
+          lastSnapshot?.appData.sessions.some(s => s.id === mutation.entityId && s.frameState)) {
+        const canonical = await inSnapshotOrder(() => readCoherentComboSession(receipt.organizationId, receipt.entityId));
+        if (!canonical.session.remoteRevision) throw new Error("Refresh to confirm the session timer.");
+        receipt.frameCommit = { before: canonical.session.remoteRevision, after: canonical.session.remoteRevision, mutation, canonical };
+      }
+      if (receipt.frameCommit) {
+        const commit = receipt.frameCommit;
+        commit.canonical = await inSnapshotOrder(async () => {
+          const current = await readCoherentComboSession(receipt.organizationId, receipt.entityId);
+          if (!hasObservedFrame({ sessions: [current.session] }, commit)) throw new Error("Refresh to confirm the original frame action in Live actions.");
+          if (lastSnapshot?.organizationId === receipt.organizationId) lastSnapshot = { ...lastSnapshot, appData: reconcileFrame(lastSnapshot.appData, { ...commit, canonical: current }) };
+          return current;
+        });
+      }
       if (receipt.sessionComboCommit) {
         const commit = receipt.sessionComboCommit;
         const canonical = await inSnapshotOrder(async () => {
@@ -743,7 +764,7 @@ export function createNormalizedRemoteDataGateway(_flags: BackendFeatureFlags): 
         commit.canonical = canonical;
       }
       if (receipt.confirmedTemplate) receipt.currentTemplate = await gateway.refreshExpenseTemplate!(receipt.organizationId, mutation.entityId);
-      if ((mutation.kind === "createInventoryItem" && receipt.editedCatalogItem) || receipt.savedCombo || receipt.tabComboCommit || receipt.sessionComboCommit) {
+      if ((mutation.kind === "createInventoryItem" && receipt.editedCatalogItem) || receipt.savedCombo || receipt.tabComboCommit || receipt.sessionComboCommit || receipt.frameCommit) {
         unobservedDefinitions.set(mutation.id, receipt);
         receiptGeneration++;
       }

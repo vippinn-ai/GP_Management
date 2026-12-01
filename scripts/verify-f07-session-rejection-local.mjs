@@ -280,6 +280,9 @@ try {
     await admin.query("alter table public.unavailable_legacy_document rename to app_state");
     const { verifyOneOffExpenses } = await import("./verify-f07-one-off-expenses-local.mjs");
     await verifyOneOffExpenses({admin, operator, observer, actor, secondActor, mustFail, waitForBlock});
+  } else if (process.argv.includes("--f02")) {
+    const { verifyF02 } = await import("./verify-f02-frames-local.mjs");
+    await verifyF02({admin, operator, observer, actor, secondActor, mustFail, checkoutCommand, waitForBlock});
   } else if (process.argv.includes("--f04")) {
     await admin.query("alter table public.unavailable_legacy_document rename to app_state");
     const { verifyF04 } = await import("./verify-f04-session-combo-local.mjs");

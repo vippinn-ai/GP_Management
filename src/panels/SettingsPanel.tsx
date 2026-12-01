@@ -110,6 +110,7 @@ export function SettingsPanel(props: {
                 <input type="checkbox" checked={stationForm.active} onChange={(event) => props.onStationFormChange({ ...stationForm, active: event.target.checked })} />
                 <span>Active station</span>
               </label>
+              <label><input type="checkbox" checked={stationForm.frameBreakEnabled ?? false} disabled={stationForm.mode !== "timed"} onChange={event => props.onStationFormChange({ ...stationForm, frameBreakEnabled: event.target.checked })} /> Snooker/pool frame breaks</label>
               <label className="checkbox-field">
                 <input type="checkbox" checked={stationForm.ltpEnabled} onChange={(event) => props.onStationFormChange({ ...stationForm, ltpEnabled: event.target.checked })} />
                 <span>LTP enabled</span>
@@ -240,6 +241,7 @@ export function SettingsPanel(props: {
               />
               <span>Active station</span>
             </label>
+            <label><input type="checkbox" checked={editStationDraft.frameBreakEnabled ?? false} disabled={editStationDraft.mode !== "timed"} onChange={event => props.onEditStationDraftChange({ ...editStationDraft, frameBreakEnabled: event.target.checked })} /> Snooker/pool frame breaks</label>
             <label className="checkbox-field">
               <input
                 type="checkbox"

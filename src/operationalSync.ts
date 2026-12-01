@@ -1,3 +1,4 @@
+import { applyFrameCommand, resumeFrame, type FrameCommand } from "./frames";
 import type { InventoryTaxAssignment } from "./taxCatalog";
 import type {
   AppData,
@@ -29,6 +30,7 @@ import {
 export const PENDING_OPERATION_STORAGE_KEY = "game-parlour-management-system/pending-operations/v1";
 
 export type OperationalMutationKind =
+  | "frameSession"
   | "createExpenseTemplate"
   | "editExpenseTemplate"
   | "backfillExpenseTemplate"
@@ -350,6 +352,7 @@ export function getOperationalConflictRefresh(conflicts: OperationalMutation[]) 
 }
 
 export type OperationalMutationPayload =
+  | FrameCommand
   | TemplatePayload
   | ExpenseCreatePayload
   | ExpenseDeletePayload
@@ -487,7 +490,7 @@ export function findPendingInventoryCreation(
 }
 
 export function hasPinnedOperationalCommand(mutation: OperationalMutation): boolean {
-  return mutation.kind === "applySessionConsumablesCombo" || isExpenseTemplateCommand(mutation.kind) || isExpenseCommand(mutation.kind) || (mutation.kind === "applyCustomerTabCombo" && mutation.confirmTabCombo === true) || mutation.kind === "setComboAvailability" || mutation.kind === "saveComboDefinition" || mutation.kind === "createInventoryItem" || mutation.kind === "setInventoryItemAvailability" || mutation.kind === "recordInventoryStockMovement" || mutation.kind === "editInventoryItem" || (mutation.kind === "hopSession" && Boolean(mutation.hopRevision)) ||
+  return mutation.kind === "frameSession" || mutation.kind === "applySessionConsumablesCombo" || isExpenseTemplateCommand(mutation.kind) || isExpenseCommand(mutation.kind) || (mutation.kind === "applyCustomerTabCombo" && mutation.confirmTabCombo === true) || mutation.kind === "setComboAvailability" || mutation.kind === "saveComboDefinition" || mutation.kind === "createInventoryItem" || mutation.kind === "setInventoryItemAvailability" || mutation.kind === "recordInventoryStockMovement" || mutation.kind === "editInventoryItem" || (mutation.kind === "hopSession" && Boolean(mutation.hopRevision)) ||
     ((mutation.kind === "rejectSession" || mutation.kind === "rejectCustomerTab") && Boolean(mutation.rejectionRevision));
 }
 
@@ -682,6 +685,10 @@ function getSessionPayload(mutation: OperationalMutation): StartSessionPayload {
 
 export function validateOperationalMutation(appData: AppData, mutation: OperationalMutation): OperationalValidationResult {
   switch (mutation.kind) {
+    case "frameSession": {
+      try { applyFrameCommand(cloneValue(appData), mutation.payload as FrameCommand); return { ok: true }; }
+      catch (error) { return { ok: false, reason: error instanceof Error ? error.message : "Invalid frame." }; }
+    }
     case "setComboAvailability":
     case "createExpenseTemplate":
     case "editExpenseTemplate":
@@ -727,18 +734,21 @@ export function validateOperationalMutation(appData: AppData, mutation: Operatio
       if (!session || session.status === "closed") {
         return { ok: false, reason: "The session is no longer open." };
       }
+      if (session.frameState?.pending) return { ok: false, reason: "Save the pending frame before resuming." };
       return session.status === "paused" || session.status === "active"
         ? { ok: true }
         : { ok: false, reason: "The session cannot be resumed." };
     }
     case "editPauseLog": {
       const payload = mutation.payload as EditPauseLogPayload;
+      if (payload.pauseLog.id.startsWith("frame-pause-")) return { ok: false, reason: "Frame pause boundaries cannot be edited." };
       const session = appData.sessions.find((entry) => entry.id === payload.sessionId && entry.status !== "closed");
       const pauseLog = appData.sessionPauseLogs.find((entry) => entry.id === payload.pauseLog.id && entry.sessionId === payload.sessionId);
       return session && pauseLog ? { ok: true } : { ok: false, reason: "The pause log is no longer editable." };
     }
     case "deletePauseLog": {
       const payload = mutation.payload as DeletePauseLogPayload;
+      if (payload.pauseLogId.startsWith("frame-pause-")) return { ok: false, reason: "Frame pauses cannot be deleted." };
       const session = appData.sessions.find((entry) => entry.id === payload.sessionId && entry.status !== "closed");
       return session ? { ok: true } : { ok: false, reason: "The pause log is no longer editable." };
     }
@@ -892,6 +902,7 @@ export function applyOperationalMutation(
   }
 
   switch (mutation.kind) {
+    case "frameSession": { applyFrameCommand(appData, mutation.payload as FrameCommand); break; }
     case "startSession": {
       const payload = mutation.payload as StartSessionPayload;
       if (!appData.sessions.some((session) => session.id === payload.session.id)) {
@@ -930,6 +941,7 @@ export function applyOperationalMutation(
         openPause.resumedAt = payload.resumedAt;
       }
       if (session) {
+        resumeFrame(session, payload.resumedAt);
         session.status = "active";
       }
       insertFirstUnique(appData.auditLogs, payload.auditLog);
@@ -937,6 +949,7 @@ export function applyOperationalMutation(
     }
     case "editPauseLog": {
       const payload = mutation.payload as EditPauseLogPayload;
+      if (payload.pauseLog.id.startsWith("frame-pause-")) throw new Error("Frame pause boundaries cannot be edited.");
       const pauseLog = appData.sessionPauseLogs.find((entry) => entry.id === payload.pauseLog.id);
       if (pauseLog) {
         pauseLog.pausedAt = payload.pauseLog.pausedAt;
@@ -947,6 +960,7 @@ export function applyOperationalMutation(
     }
     case "deletePauseLog": {
       const payload = mutation.payload as DeletePauseLogPayload;
+      if (payload.pauseLogId.startsWith("frame-pause-")) throw new Error("Frame pauses cannot be deleted.");
       const pauseLog = appData.sessionPauseLogs.find((entry) => entry.id === payload.pauseLogId);
       appData.sessionPauseLogs = appData.sessionPauseLogs.filter((entry) => entry.id !== payload.pauseLogId);
       const session = appData.sessions.find((entry) => entry.id === payload.sessionId);
@@ -1175,7 +1189,7 @@ export function applyOperationalMutation(
 type OperationalViewer = { userId?: string | null; organizationId?: string };
 
 export function canViewPendingMutation(mutation: OperationalMutation, viewer?: OperationalViewer) {
-  if (mutation.kind !== "applySessionConsumablesCombo" && !isExpenseTemplateCommand(mutation.kind) && !isExpenseCommand(mutation.kind) && !(mutation.kind === "applyCustomerTabCombo" && mutation.confirmTabCombo)) return true;
+  if (mutation.kind !== "frameSession" && mutation.kind !== "applySessionConsumablesCombo" && !isExpenseTemplateCommand(mutation.kind) && !isExpenseCommand(mutation.kind) && !(mutation.kind === "applyCustomerTabCombo" && mutation.confirmTabCombo)) return true;
   return Boolean(viewer?.userId && viewer.organizationId &&
     mutation.userId === viewer.userId && mutation.organizationId === viewer.organizationId);
 }

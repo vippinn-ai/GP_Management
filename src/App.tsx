@@ -1,3 +1,6 @@
+import { reconcileFrame } from "./dataGateway/frameReceipt";
+import { frameEligible, type FrameCommand } from "./frames";
+import { FramePanel } from "./components/FramePanel";
 import { reconcileSessionCombo } from "./dataGateway/sessionComboReceipt";
 import { applyLtpWinDiscounts, isLtpOutcome, requiresLtpResult, LTP_WIN_REASON } from "./ltp";
 import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -669,6 +672,7 @@ export default function App() {
     quantity: 1,
     reason: ""
   });
+  const [frameTap, setFrameTap] = useState<Record<string,string>>({});
   const [stationForm, setStationForm] = useState<Station>({
     id: "",
     name: "",
@@ -2618,7 +2622,9 @@ export default function App() {
             if (result.tabComboCommit) {
               reconciledData = applyConfirmedTabCombo(reconciledData, result.tabComboCommit);
             }
-            if (result.sessionComboCommit) {
+            if (result.frameCommit) {
+              reconciledData = reconcileFrame(reconciledData, result.frameCommit);
+            } else if (result.sessionComboCommit) {
               reconciledData = reconcileSessionCombo(reconciledData, result.sessionComboCommit);
             } else if (result.canonicalChange) {
               reconciledData = mergeNormalizedAppDataOverlay(reconciledData, result.canonicalChange, result.editedCatalogItem, result.savedCombo);
@@ -2998,7 +3004,7 @@ export default function App() {
         saveAppData(nextAppData);
       }
       if (backendConfigured) {
-        updatePendingOperationalMutations((previous) => appendPendingOperationalMutation(previous, mutation), mutation.kind === "applySessionConsumablesCombo" || isExpenseTemplateCommand(mutation.kind));
+        updatePendingOperationalMutations((previous) => appendPendingOperationalMutation(previous, mutation), mutation.kind === "applySessionConsumablesCombo" || mutation.kind === "frameSession" || isExpenseTemplateCommand(mutation.kind));
         scheduleOperationalSync();
       }
       onSuccess?.(nextAppData);
@@ -3145,7 +3151,7 @@ export default function App() {
   }
 
   function getSessionChargeSummary(session: Session, effectiveEndAt = now) {
-    return calculateSessionCharge(session, appData.sessionPauseLogs, effectiveEndAt);
+    return calculateSessionCharge(session, appData.sessionPauseLogs, frameTap[session.id] ?? effectiveEndAt);
   }
 
   function getSessionItemsSubtotal(session: Session) {
@@ -4065,6 +4071,22 @@ export default function App() {
     await doStartSessionDirect(resolvedDraft);
   }
 
+  async function submitFrame(session: Session, command: Omit<FrameCommand, "sessionId" | "expectedRevision">) {
+    if (!activeUser) return "Sign in again.";
+    if (hasPendingOperationalMutationForEntity(pendingOperationalMutationsRef.current, "session", session.id, operationalViewer())) return "Recover the previous action in Live actions first.";
+    const organizationId = getCachedNormalizedOrganizationId();
+    if (backendConfigured && (!organizationId || organizationId !== displayedOrganizationRef.current || !session.remoteRevision || !defaultRemoteDataGateway.commitOperationalMutation)) return "Refresh this session before recording a frame.";
+    const mutation = createOperationalMutation("frameSession", "Recording frame", "session", session.id,
+      { ...command, sessionId: session.id, expectedRevision: session.remoteRevision },
+      { optimistic: false, retryPolicy: "manual", acknowledgementRequired: true });
+    if (!mutation) return "Unable to prepare frame.";
+    mutation.organizationId = organizationId;
+    if (command.action === "begin") setFrameTap(old => ({ ...old, [session.id]: command.at }));
+    const outcome = await commitCriticalOperationalChange(mutation, "frame/" + session.id);
+    setFrameTap(old => { const next = { ...old }; delete next[session.id]; return next; });
+    return outcome.status === "synced" ? undefined : outcome.failureReason || "Recover the original action in Live actions.";
+  }
+
   function toggleSessionPause(sessionId: string, shouldPause: boolean) {
     if (!activeUser) {
       return;
@@ -4073,6 +4095,8 @@ export default function App() {
     if (!session) {
       return;
     }
+    if (!shouldPause && session.frameState?.pending) { window.alert("Save the pending frame before resuming."); return; }
+    if (hasPendingOperationalMutationForEntity(pendingOperationalMutationsRef.current, "session", session.id, operationalViewer())) { window.alert("Recover the previous action in Live actions first."); return; }
     const changedAt = new Date().toISOString();
     const auditLog = {
       id: createId("audit"),
@@ -4110,6 +4134,7 @@ export default function App() {
 
   function editPauseLogEntry(logId: string, patch: Partial<Pick<SessionPauseLog, "pausedAt" | "resumedAt">>) {
     if (!activeUser) return;
+    if (logId.startsWith("frame-pause-")) { window.alert("Frame pauses are fixed. Edit the frame duration instead."); return; }
     const log = appData.sessionPauseLogs.find((entry) => entry.id === logId);
     if (!log) return;
     const session = appData.sessions.find((entry) => entry.id === log.sessionId);
@@ -4161,6 +4186,7 @@ export default function App() {
 
   function deletePauseLogEntry(logId: string) {
     if (!activeUser) return;
+    if (logId.startsWith("frame-pause-")) { window.alert("Frame pauses are fixed. Edit the frame duration instead."); return; }
     const log = appData.sessionPauseLogs.find((entry) => entry.id === logId);
     if (!log) return;
     const session = appData.sessions.find((entry) => entry.id === log.sessionId);
@@ -4474,6 +4500,7 @@ export default function App() {
   }
 
   function openSessionCheckout(sessionId: string) {
+    if (getSessionById(sessionId)?.frameState?.pending) { window.alert("Save the pending frame before checkout."); return; }
     const session = getSessionById(sessionId);
     if (!session) {
       return;
@@ -5164,6 +5191,7 @@ export default function App() {
   }
 
   async function rejectSession(sessionId: string) {
+    if (getSessionById(sessionId)?.frameState?.pending) { window.alert("Save the pending frame before closing."); return; }
     if (!activeUser) {
       return;
     }
@@ -5969,6 +5997,7 @@ export default function App() {
       checkoutState.mode === "session" && checkoutState.sessionId
         ? baseAppData.sessions.find((entry) => entry.id === checkoutState.sessionId)
         : undefined;
+    if (session?.frameState?.pending) { window.alert("Save the pending frame before checkout."); return; }
     const previewSession =
       checkoutState.mode === "session" && session
         ? getCheckoutSessionPreview(session, checkoutState)
@@ -7116,6 +7145,7 @@ export default function App() {
       name: station.name,
       mode: station.mode,
       active: station.active,
+      frameBreakEnabled: station.frameBreakEnabled,
       ltpEnabled: station.ltpEnabled
     });
   }
@@ -9252,6 +9282,10 @@ export default function App() {
               </>
             )}
           </div>
+          {(frameEligible(managedSession, appData.stations.find(s => s.id === managedSession.stationId)) || managedSession.frameState) && (
+            <FramePanel key={managedSession.id} printScope={(displayedOrganizationRef.current ?? "local") + "/" + activeUser.id} session={managedSession} enabled={frameEligible(managedSession, appData.stations.find(s => s.id === managedSession.stationId))}
+              submit={command => submitFrame(managedSession, command)} />
+          )}
           {managedSessionPreviousHops.length > 0 && (
             <>
               <div className="panel-header compact-header">
@@ -9533,7 +9567,7 @@ export default function App() {
                             <button
                               className="ghost-button"
                               type="button"
-                              onClick={() => {
+                              disabled={logId.startsWith("frame-pause-")} onClick={() => {
                                 setEditingPauseLogId(logId);
                                 setPauseLogEditDraft({
                                   pausedAt: formatDateTimeInputValue(log.pausedAt),
@@ -9543,7 +9577,7 @@ export default function App() {
                             >
                               Edit
                             </button>
-                            <button className="ghost-button danger" type="button" onClick={() => setPauseLogDeleteConfirmId(logId)}>Delete</button>
+                            <button className="ghost-button danger" type="button" disabled={logId.startsWith("frame-pause-")} onClick={() => setPauseLogDeleteConfirmId(logId)}>Delete</button>
                           </div>
                         </>
                       )}
