@@ -24,13 +24,15 @@ import {
   waitForSynced
 } from "../staging/support/app.ts";
 const preflight = process.argv[2] === "--preflight";
-assert(preflight || process.argv[2] === "--execute");
+const postflight = process.argv[2] === "--postflight";
+const finishSettlement = process.argv[2] === "--finish-settlement";
+assert(preflight || postflight || finishSettlement || process.argv[2] === "--execute");
 const run = process.env.F13_RUN_ID || "f13-" + crypto.randomUUID();
 assert.match(run, /^f13-[a-z0-9-]{6,48}$/);
 const screens = Number(process.env.F13_TEST_SCREENS || 2);
 assert.ok([2, 5, 6].includes(screens));
 const scenario = process.env.F13_SCENARIO || "issue";
-assert.ok(["issue", "reject", "lost-ack", "settle"].includes(scenario));
+assert.ok(["issue", "reject", "lost-ack", "settle", "rollback", "healthy"].includes(scenario));
 const guest = "QA " + run,
   org = "org-primary",
   station = "8 Ball Pool";
@@ -42,7 +44,12 @@ assertStagingSupabaseEnvironment(stage, true);
 const localCandidate = process.env.F13_LOCAL_CANDIDATE === "yes";
 let web = new URL(STAGING_APP_URL).origin,
   localServer,
-  candidateHash;
+  candidateHash,
+  switchRollback,
+  rollbackEntry,
+  rollbackHash,
+  rollbackStarted = false;
+if (scenario === "rollback") assert(localCandidate);
 if (localCandidate) {
   assert(process.env.F13_DIST && process.env.F13_MANIFEST, "Exact staging candidate manifest and dist required");
   const dist = path.resolve(process.env.F13_DIST);
@@ -58,11 +65,36 @@ if (localCandidate) {
     "/favicon.png",
     ...fs.readdirSync(dist + "/assets").map((f) => "/assets/" + f)
   ]);
-  const servedFiles = new Map([...whitelist].map((file) => [file, fs.readFileSync(dist + file)]));
+  let servedFiles = new Map([...whitelist].map((file) => [file, fs.readFileSync(dist + file)]));
+  if (scenario === "rollback") {
+    const rollback = JSON.parse(fs.readFileSync(process.env.F13_ROLLBACK_MANIFEST, "utf8"));
+    assert.equal(rollback.commit, manifest.commit);
+    assert.notEqual(rollback.sha, manifest.sha);
+    const rpath = path.resolve(process.env.F13_ROLLBACK_DIST);
+    const snapshot = new Map(
+      ["/index.html", "/favicon.png", ...fs.readdirSync(rpath + "/assets").map((f) => "/assets/" + f)].map((f) => [
+        f,
+        fs.readFileSync(rpath + f)
+      ])
+    );
+    rollbackEntry = snapshot
+      .get("/index.html")
+      .toString()
+      .match(/src="(\/assets\/index-[\w-]+\.js)"/)?.[1];
+    assert.equal(rollbackEntry, rollback.entry);
+    const bytes = snapshot.get(rollbackEntry);
+    rollbackHash = crypto.createHash("sha256").update(bytes).digest("hex");
+    assert.equal(rollbackHash, rollback.sha);
+    assert(bytes.includes(STAGING_PROJECT_REF) && !bytes.includes("rrdwbxvuwrbxefarxnse"));
+    switchRollback = () => {
+      servedFiles = snapshot;
+      rollbackStarted = true;
+    };
+  }
   localServer = http.createServer((request, response) => {
     const requested = new URL(request.url, "http://localhost").pathname,
       file = requested === "/" ? "/index.html" : requested;
-    if (request.method !== "GET" || !whitelist.has(file)) {
+    if (request.method !== "GET" || !servedFiles.has(file)) {
       response.writeHead(404).end();
       return;
     }
@@ -82,7 +114,19 @@ if (localCandidate) {
 const db = "https://" + STAGING_PROJECT_REF + ".supabase.co";
 const dir = path.join("test-artifacts", run);
 fs.mkdirSync(dir, { recursive: true });
-const fd = fs.openSync(path.join(dir, preflight ? "preflight.jsonl" : "execute.jsonl"), "wx");
+const fd = fs.openSync(
+  path.join(
+    dir,
+    preflight
+      ? "preflight.jsonl"
+      : postflight
+        ? "postflight.jsonl"
+        : finishSettlement
+          ? "first-settlement.jsonl"
+          : "execute.jsonl"
+  ),
+  "wx"
+);
 const record = (step, data = {}) =>
   fs.writeSync(fd, JSON.stringify({ step, at: new Date().toISOString(), ...data }) + "\n");
 const browser = await chromium.launch({ channel: "chrome" });
@@ -93,7 +137,8 @@ let armed,
   committed,
   failHydration = false,
   faultedReads = 0,
-  commandCount = 0;
+  commandCount = 0,
+  observedCanonicalAt;
 const seen = new Set();
 async function open(isWriter) {
   const ctx = await browser.newContext({
@@ -102,7 +147,7 @@ async function open(isWriter) {
     locale: "en-IN",
     timezoneId: "Asia/Calcutta"
   });
-  const counts = { billReads: 0, joins: 0, drops: 0 };
+  const counts = { billReads: 0, joins: 0, drops: 0, eventAt: undefined, renderedAt: undefined };
   if (!isWriter)
     await ctx.routeWebSocket(/\/realtime\/v1\/websocket/, (socket) => {
       assert.equal(new URL(socket.url()).hostname, STAGING_PROJECT_REF + ".supabase.co");
@@ -110,6 +155,8 @@ async function open(isWriter) {
       remote.onMessage((message) => {
         const raw = typeof message === "string" ? message : message.toString();
         if (raw.includes("phx_reply") && raw.includes("postgres_changes")) counts.joins++;
+        if (raw.includes("financial_checkout_committed_v2") && [...seen].some((id) => raw.includes(id)))
+          counts.eventAt = performance.now();
         if (sockets.drop && raw.includes("postgres_changes") && !raw.includes("phx_reply")) {
           counts.drops++;
           sockets.suppressed++;
@@ -141,9 +188,21 @@ async function open(isWriter) {
     const name = u.pathname.split("/").pop();
     if (method === "POST" && u.pathname.startsWith("/rest/v1/rpc/") && /^(read_|get_|current_user_)/.test(name)) {
       if (name === "read_peer_view" && req.postDataJSON()?.p_view === "register") counts.billReads++;
+      if (name === "get_financial_mutation_result" && isWriter && scenario === "rollback") {
+        assert.equal(req.postDataJSON().payload.mutation_id, committed.mutation_id);
+        if (!rollbackStarted)
+          return route.fulfill({ status: 503, json: { message: "Synthetic status outage until rollback" } });
+      }
       return route.continue();
     }
-    if (!isWriter || preflight || armed !== name || !u.pathname.startsWith("/rest/v1/rpc/") || method !== "POST")
+    if (
+      !isWriter ||
+      preflight ||
+      postflight ||
+      armed !== name ||
+      !u.pathname.startsWith("/rest/v1/rpc/") ||
+      method !== "POST"
+    )
       return route.abort();
     armed = undefined;
     try {
@@ -185,12 +244,13 @@ async function open(isWriter) {
       commandCount++;
       const res = await route.fetch({ maxRetries: 0, maxRedirects: 0 });
       if (name === "commit_checkout_bill_v2" && res.ok()) {
+        observedCanonicalAt = performance.now();
         committed = await res.json();
         failHydration = scenario === "issue";
         assert.ok(committed.bill_id && committed.bill_number);
         record("upstream canonical checkout", { billId: committed.bill_id });
       }
-      if (name === "commit_checkout_bill_v2" && res.ok() && scenario === "lost-ack")
+      if (name === "commit_checkout_bill_v2" && res.ok() && ["lost-ack", "rollback"].includes(scenario))
         return route.abort("connectionreset");
       return route.fulfill({ response: res });
     } catch (e) {
@@ -210,6 +270,38 @@ async function open(isWriter) {
   await waitForSynced(page);
   return { page, requests, counts };
 }
+async function settleFixture(page, peers) {
+  const rowFor = (page) =>
+    page.locator(".bill-register-list-scroll tbody tr").filter({ hasText: committed.bill_number });
+  await Promise.all(peers.map((peer) => expect(rowFor(peer.page)).toContainText("Pending")));
+  const notice = page.getByRole("dialog", { name: "Saved bill " + committed.bill_number, exact: true });
+  if (await notice.isVisible()) await notice.getByRole("button", { name: "Close", exact: true }).click();
+  await page.getByRole("button", { name: "Bill Register", exact: true }).click();
+  await page.getByPlaceholder("Search bill #, customer name or phone...").fill(committed.bill_number);
+  await rowFor(page).getByRole("button", { name: "Settle", exact: true }).click();
+  const modal = page.getByRole("dialog", { name: "Settle Bill - " + committed.bill_number, exact: true });
+  await modal.getByRole("button", { name: /^Pay Full Amount/ }).click();
+  sockets.drop = true;
+  armed = "commit_financial_adjustment_v2";
+  const [response] = await Promise.all([
+    page.waitForResponse(
+      (r) => r.url().endsWith("/rpc/commit_financial_adjustment_v2") && r.request().method() === "POST"
+    ),
+    modal.getByRole("button", { name: "Confirm Settlement", exact: true }).click()
+  ]);
+  assert.equal(response.status(), 200);
+  const ackAt = performance.now();
+  await expect(modal).toBeHidden({ timeout: 10000 });
+  const settleMs = await Promise.all(
+    peers.map(async (peer) => {
+      await expect(rowFor(peer.page)).toContainText("Issued", { timeout: 10000 });
+      const elapsed = Math.round(performance.now() - ackAt);
+      await expect.poll(() => peer.counts.drops, { timeout: 10000 }).toBeGreaterThan(0);
+      return elapsed;
+    })
+  );
+  record("quiet final settlement", { peerVisibleAfterAckMs: settleMs });
+}
 try {
   const w = await open(true),
     page = w.page;
@@ -218,210 +310,330 @@ try {
   const rows = (table, query) =>
     readRestRows(page, identity.restBase, identity.headers, table, { organization_id: "eq." + org, ...query });
   const owned = (table, select) => rows(table, { customer_name: "eq." + guest, select });
-  const [stations, sessions, bills] = await Promise.all([
-    rows("stations", { name: "eq." + station, select: "id,active,mode" }),
-    owned("sessions", "id"),
-    owned("bills", "id")
-  ]);
-  assert.equal(stations.length, 1);
-  assert.ok(stations[0].active);
-  assert.equal(stations[0].mode, "timed");
-  stationId = stations[0].id;
-  assert.deepEqual(sessions, []);
-  assert.deepEqual(bills, []);
-  await expect(stationCard(page, station)).toContainText("Available");
-  record("admitted", {
-    stationId,
-    run,
-    screens,
-    scenario,
-    candidateHash,
-    origin: localCandidate ? "loopback candidate" : "hosted worker"
-  });
-  if (preflight && process.env.F13_READ_BASELINE === "yes") {
-    const view = async (p_view, p_query, p_digest) => {
-      const started = performance.now();
-      const r = await page.request.post(identity.restBase + "/rpc/read_peer_view", {
-        headers: identity.headers,
-        data: { p_org: org, p_view, p_query, p_digest }
-      });
-      assert.equal(r.status(), 200);
-      const bytes = await r.body(),
-        value = JSON.parse(bytes.toString());
-      assert.match(value.digest, /^[a-f0-9]{64}$/);
-      return {
-        ms: Math.round(performance.now() - started),
-        digest: value.digest,
-        changed: value.projection !== null,
-        bytes: bytes.length
-      };
+  if (finishSettlement) {
+    assert(scenario === "settle" && localCandidate);
+    const previous = fs
+      .readFileSync(path.join(dir, "execute.jsonl"), "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    assert(previous.some((row) => row.step === "failed"));
+    assert(
+      previous.some(
+        (row) => row.step === "admitted" && row.scenario === "settle" && row.candidateHash === candidateHash
+      )
+    );
+    assert.deepEqual(
+      previous.filter((r) => r.step === "admitted isolated fixture command").map((r) => r.name),
+      ["start_session", "commit_checkout_bill_v2"]
+    );
+    const [closed] = await owned("sessions", "id,closed_bill_id,status");
+    const bs = await owned("bills", "id,bill_number,amount_due,total,amount_paid,status");
+    assert.equal(bs.length, 1);
+    assert.equal(closed.status, "closed");
+    assert.equal(closed.closed_bill_id, bs[0].id);
+    assert(previous.some((row) => row.step === "upstream canonical checkout" && row.billId === bs[0].id));
+    assert.equal(bs[0].status, "pending");
+    assert(Number(bs[0].amount_due) > 0);
+    assert.equal(Number(bs[0].amount_due), Number(bs[0].total));
+    assert.deepEqual(await rows("payments", { bill_id: "eq." + bs[0].id, select: "id" }), []);
+    committed = {
+      bill_number: bs[0].bill_number,
+      bill_id: bs[0].id,
+      canonical_bill: { amountDue: Number(bs[0].amount_due) }
     };
-    const probes = [
-      ["floor", { sessions: [], tabs: [] }],
-      ["register", { limit: 50 }]
-    ];
-    for (const [name, q] of probes) {
-      const seed = await view(name, q, null);
-      assert.ok(seed.changed);
-      for (const n of [2, 5, 6]) {
-        const result = await Promise.all(Array.from({ length: n }, () => view(name, q, seed.digest)));
-        record("read-only projection baseline", {
-          view: name,
-          requests: n,
-          initialBytes: seed.bytes,
-          returnedBytes: result.map((x) => x.bytes),
-          changed: result.map((x) => x.changed),
-          ms: result.map((x) => x.ms)
+    const peers = await Promise.all(Array.from({ length: screens - 1 }, () => open(false)));
+    await Promise.all(
+      peers.map(async (peer) => {
+        await peer.page.getByRole("button", { name: "Bill Register", exact: true }).click();
+        await peer.page.getByPlaceholder("Search bill #, customer name or phone...").fill(guest);
+        await expect.poll(() => peer.counts.joins).toBeGreaterThan(0);
+      })
+    );
+    await settleFixture(page, peers);
+    assert.equal(commandCount, 1);
+    const paid = await owned("bills", "id,status,amount_paid,total,amount_due");
+    assert.equal(paid.length, 1);
+    assert.equal(paid[0].status, "issued");
+    assert.equal(Number(paid[0].amount_due), 0);
+    const payments = await rows("payments", { bill_id: "eq." + committed.bill_id, select: "id,amount" });
+    assert.equal(payments.length, 1);
+    assert.equal(Number(payments[0].amount), Number(bs[0].total));
+    record("first settlement postflight confirmed", { billId: committed.bill_id, payments: 1, candidateHash });
+  } else if (postflight) {
+    const sessions = await owned("sessions", "id,closed_bill_id,status"),
+      bills = await owned("bills", "id,total,amount_due,amount_paid,status");
+    assert.equal(sessions.length, 1);
+    assert.equal(sessions[0].status, "closed");
+    assert.equal(bills.length, 1);
+    const [bill] = bills;
+    assert.equal(sessions[0].closed_bill_id, bill.id);
+    assert.equal(Number(bill.amount_due), 0);
+    const pay = await rows("payments", { bill_id: "eq." + bill.id, select: "id,amount" });
+    assert.equal(pay.length, 1);
+    assert.equal(Number(pay[0].amount), Number(bill.total));
+    record("postflight confirmed", { billId: bill.id, sessionId: sessions[0].id, payments: 1 });
+  } else {
+    const [stations, sessions, bills] = await Promise.all([
+      rows("stations", { name: "eq." + station, select: "id,active,mode" }),
+      owned("sessions", "id"),
+      owned("bills", "id")
+    ]);
+    assert.equal(stations.length, 1);
+    assert.ok(stations[0].active);
+    assert.equal(stations[0].mode, "timed");
+    stationId = stations[0].id;
+    assert.deepEqual(sessions, []);
+    assert.deepEqual(bills, []);
+    await expect(stationCard(page, station)).toContainText("Available");
+    record("admitted", {
+      stationId,
+      run,
+      screens,
+      scenario,
+      candidateHash,
+      origin: localCandidate ? "loopback candidate" : "hosted worker"
+    });
+    if (preflight && process.env.F13_READ_BASELINE === "yes") {
+      const view = async (p_view, p_query, p_digest) => {
+        const started = performance.now();
+        const r = await page.request.post(identity.restBase + "/rpc/read_peer_view", {
+          headers: identity.headers,
+          data: { p_org: org, p_view, p_query, p_digest }
         });
+        assert.equal(r.status(), 200);
+        const bytes = await r.body(),
+          value = JSON.parse(bytes.toString());
+        assert.match(value.digest, /^[a-f0-9]{64}$/);
+        return {
+          ms: Math.round(performance.now() - started),
+          digest: value.digest,
+          changed: value.projection !== null,
+          bytes: bytes.length
+        };
+      };
+      const probes = [
+        ["floor", { sessions: [], tabs: [] }],
+        ["register", { limit: 50 }]
+      ];
+      for (const [name, q] of probes) {
+        const seed = await view(name, q, null);
+        assert.ok(seed.changed);
+        for (const n of [2, 5, 6]) {
+          const result = await Promise.all(Array.from({ length: n }, () => view(name, q, seed.digest)));
+          record("read-only projection baseline", {
+            view: name,
+            requests: n,
+            initialBytes: seed.bytes,
+            returnedBytes: result.map((x) => x.bytes),
+            changed: result.map((x) => x.changed),
+            ms: result.map((x) => x.ms)
+          });
+        }
       }
     }
-  }
-  if (!preflight) {
-    assert(process.env.F13_DIST, "F13_DIST must contain the exact approved candidate");
-    const dist = path.resolve(process.env.F13_DIST);
-    for (const file of ["index.html", ...fs.readdirSync(path.join(dist, "assets")).map((f) => "assets/" + f)]) {
-      const result = await page.request.get(web + "/" + (file === "index.html" ? "" : file), { maxRedirects: 0 });
-      assert.equal(result.status(), 200);
-      assert.ok(fs.readFileSync(path.join(dist, file)).equals(await result.body()), file);
-    }
-    record("served candidate matches distribution");
-    const peers = await Promise.all(Array.from({ length: screens - 1 }, () => open(false)));
-    for (const peer of peers) {
-      if (scenario === "reject") continue;
-      await peer.page.getByRole("button", { name: "Bill Register", exact: true }).click();
-      await peer.page.getByPlaceholder("Search bill #, customer name or phone...").fill(guest);
-      await expect.poll(() => peer.counts.joins).toBeGreaterThan(0);
-      await expect.poll(() => peer.counts.billReads, { timeout: 12000 }).toBeGreaterThan(0);
-    }
-    armed = "start_session";
-    await startSession(page, station, guest);
-    const [s] = await owned("sessions", "id,status,started_at");
-    assert.equal(s.status, "active");
-    sessionId = s.id;
-    if (scenario === "reject") {
-      await Promise.all(
-        peers.map((p) => expect(stationCard(p.page, station)).toContainText(guest, { timeout: 10000 }))
-      );
-      sockets.drop = true;
-      armed = "commit_session_rejection";
-      const t = performance.now();
-      const ack = page.waitForResponse(
-        (r) => r.url().endsWith("/rpc/commit_session_rejection") && r.request().method() === "POST"
-      );
-      const acted = rejectSessionIfOpen(page, station, guest, run);
-      const response = await ack;
-      assert.equal(response.status(), 200);
-      const acknowledged = performance.now();
-      const times = await Promise.all(
-        peers.map(async (p) => {
-          await expect(stationCard(p.page, station)).toContainText("Available", { timeout: 10000 });
-          assert.ok(p.counts.drops > 0);
-          return Math.round(performance.now() - acknowledged);
-        })
-      );
-      assert.ok(await acted);
-      const [closed] = await owned("sessions", "id,status,close_disposition,closed_bill_id");
-      assert.equal(closed.id, sessionId);
-      assert.equal(closed.status, "closed");
-      assert.equal(closed.close_disposition, "rejected");
-      assert.equal(closed.closed_bill_id, null);
-      assert.deepEqual(await owned("bills", "id"), []);
-      assert.equal(commandCount, 2);
-      record("verified normalized rejection", {
-        sessionId,
-        commandCount,
-        ackMs: Math.round(acknowledged - t),
-        peerVisibleAfterAckMs: times,
-        suppressed: sockets.suppressed
-      });
-    } else {
-      const manage = await openManagedSession(page, station);
-      // Advance elapsed time without mutating station/session timestamps or venue settings.
-      const elapsed = Date.now() - Date.parse(s.started_at);
-      if (elapsed < 61000) await page.waitForTimeout(61000 - elapsed);
-      await manage.getByRole("button", { name: "Proceed to Checkout", exact: true }).click();
-      const checkout = page.getByRole("dialog", { name: "Close Session Bill", exact: true });
-      if (scenario === "settle")
-        await checkout.locator("label").filter({ hasText: "Payment Mode" }).locator("select").selectOption("deferred");
-      sockets.drop = scenario !== "settle";
-      armed = "commit_checkout_bill_v2";
-      const t = performance.now();
-      const [ack] = await Promise.all([
-        page.waitForResponse(
-          (r) =>
-            r
-              .url()
-              .endsWith(
-                scenario === "lost-ack" ? "/rpc/get_financial_mutation_result" : "/rpc/commit_checkout_bill_v2"
-              ) && r.request().method() === "POST"
-        ),
-        checkout.getByRole("button", { name: "Issue Bill", exact: true }).click()
-      ]);
-      assert.equal(ack.status(), 200);
-      const acknowledged = performance.now();
-      const times = await Promise.all(
-        peers.map(async (peer) => {
-          await expect(peer.page.getByText(committed.bill_number, { exact: true }).first()).toBeVisible({
-            timeout: 10000
-          });
-          if (scenario !== "settle")
-            assert.ok(peer.counts.drops > 0, "the quiet connection must actually suppress a database change");
-          return Math.round(performance.now() - acknowledged);
-        })
-      );
-      await expect(checkout).toBeHidden({ timeout: 10000 });
-      if (scenario === "issue") assert.ok(faultedReads > 0, "writer post-commit read was not fault-injected");
-      failHydration = false;
-      if (scenario === "settle") {
-        const rowFor = (page) =>
-          page.locator(".bill-register-list-scroll tbody tr").filter({ hasText: committed.bill_number });
-        await Promise.all(peers.map((peer) => expect(rowFor(peer.page)).toContainText("Pending")));
-        await page.getByRole("button", { name: "Bill Register", exact: true }).click();
-        await page.getByPlaceholder("Search bill #, customer name or phone...").fill(committed.bill_number);
-        await rowFor(page).getByRole("button", { name: "Settle", exact: true }).click();
-        const modal = page.getByRole("dialog", { name: "Settle Bill - " + committed.bill_number, exact: true });
-        await modal.getByRole("button", { name: /^Pay Full Amount/ }).click();
+    if (!preflight) {
+      assert(process.env.F13_DIST, "F13_DIST must contain the exact approved candidate");
+      const dist = path.resolve(process.env.F13_DIST);
+      for (const file of ["index.html", ...fs.readdirSync(path.join(dist, "assets")).map((f) => "assets/" + f)]) {
+        const result = await page.request.get(web + "/" + (file === "index.html" ? "" : file), { maxRedirects: 0 });
+        assert.equal(result.status(), 200);
+        assert.ok(fs.readFileSync(path.join(dist, file)).equals(await result.body()), file);
+      }
+      record("served candidate matches distribution");
+      const peers = await Promise.all(Array.from({ length: screens - 1 }, () => open(false)));
+      for (const peer of peers) {
+        if (scenario === "reject") continue;
+        await peer.page.getByRole("button", { name: "Bill Register", exact: true }).click();
+        await peer.page.getByPlaceholder("Search bill #, customer name or phone...").fill(guest);
+        await expect.poll(() => peer.counts.joins).toBeGreaterThan(0);
+        await expect.poll(() => peer.counts.billReads, { timeout: 12000 }).toBeGreaterThan(0);
+      }
+      armed = "start_session";
+      await startSession(page, station, guest);
+      const [s] = await owned("sessions", "id,status,started_at");
+      assert.equal(s.status, "active");
+      sessionId = s.id;
+      if (scenario === "reject") {
+        await Promise.all(
+          peers.map((p) => expect(stationCard(p.page, station)).toContainText(guest, { timeout: 10000 }))
+        );
         sockets.drop = true;
-        armed = "commit_financial_adjustment_v2";
-        const [response] = await Promise.all([
-          page.waitForResponse(
-            (r) => r.url().endsWith("/rpc/commit_financial_adjustment_v2") && r.request().method() === "POST"
-          ),
-          modal.getByRole("button", { name: "Confirm Settlement", exact: true }).click()
-        ]);
+        armed = "commit_session_rejection";
+        const t = performance.now();
+        const ack = page.waitForResponse(
+          (r) => r.url().endsWith("/rpc/commit_session_rejection") && r.request().method() === "POST"
+        );
+        const acted = rejectSessionIfOpen(page, station, guest, run);
+        const response = await ack;
         assert.equal(response.status(), 200);
-        const ackAt = performance.now();
-        await expect(modal).toBeHidden({ timeout: 10000 });
-        const settleMs = await Promise.all(
-          peers.map(async (peer) => {
-            await expect(rowFor(peer.page)).toContainText("Issued", { timeout: 10000 });
-            assert.ok(peer.counts.drops > 0);
-            return Math.round(performance.now() - ackAt);
+        const acknowledged = performance.now();
+        const times = await Promise.all(
+          peers.map(async (p) => {
+            await expect(stationCard(p.page, station)).toContainText("Available", { timeout: 10000 });
+            assert.ok(p.counts.drops > 0);
+            return Math.round(performance.now() - acknowledged);
           })
         );
-        record("quiet final settlement", { peerVisibleAfterAckMs: settleMs });
+        assert.ok(await acted);
+        const [closed] = await owned("sessions", "id,status,close_disposition,closed_bill_id");
+        assert.equal(closed.id, sessionId);
+        assert.equal(closed.status, "closed");
+        assert.equal(closed.close_disposition, "rejected");
+        assert.equal(closed.closed_bill_id, null);
+        assert.deepEqual(await owned("bills", "id"), []);
+        assert.equal(commandCount, 2);
+        record("verified normalized rejection", {
+          sessionId,
+          commandCount,
+          ackMs: Math.round(acknowledged - t),
+          peerVisibleAfterAckMs: times,
+          suppressed: sockets.suppressed
+        });
+      } else {
+        const manage = await openManagedSession(page, station);
+        // Advance elapsed time without mutating station/session timestamps or venue settings.
+        const elapsed = Date.now() - Date.parse(s.started_at);
+        if (elapsed < 61000) await page.waitForTimeout(61000 - elapsed);
+        await manage.getByRole("button", { name: "Proceed to Checkout", exact: true }).click();
+        const checkout = page.getByRole("dialog", { name: "Close Session Bill", exact: true });
+        if (scenario === "settle")
+          await checkout
+            .locator("label")
+            .filter({ hasText: "Payment Mode" })
+            .locator("select")
+            .selectOption("deferred");
+        await Promise.all(
+          peers.map(async (peer, index) => {
+            await peer.page.exposeFunction("f13Rendered", () => {
+              peer.counts.renderedAt ??= performance.now();
+              record("peer rendered checkout", {
+                screen: index + 2,
+                notificationSuppressed: sockets.drop,
+                elapsedSinceCanonicalResponseMs: observedCanonicalAt
+                  ? Math.round(peer.counts.renderedAt - observedCanonicalAt)
+                  : null,
+                eventToDomMs: peer.counts.eventAt ? Math.round(peer.counts.renderedAt - peer.counts.eventAt) : null
+              });
+            });
+            await peer.page.evaluate((guest) => {
+              const monitor = new MutationObserver(() => {
+                for (const row of document.querySelectorAll(".bill-register-list-scroll tbody tr")) {
+                  if (row.getBoundingClientRect().height > 0 && row.innerText.includes(guest)) {
+                    monitor.disconnect();
+                    void window.f13Rendered();
+                    break;
+                  }
+                }
+              });
+              monitor.observe(document.body, { childList: true, subtree: true, characterData: true });
+            }, guest);
+          })
+        );
+        sockets.drop = scenario === "issue";
+        armed = "commit_checkout_bill_v2";
+        const t = performance.now();
+        const [ack] = await Promise.all([
+          page.waitForResponse(
+            (r) =>
+              r
+                .url()
+                .endsWith(
+                  ["lost-ack", "rollback"].includes(scenario)
+                    ? "/rpc/get_financial_mutation_result"
+                    : "/rpc/commit_checkout_bill_v2"
+                ) && r.request().method() === "POST"
+          ),
+          checkout.getByRole("button", { name: "Issue Bill", exact: true }).click()
+        ]);
+        if (scenario === "rollback") {
+          assert.equal(ack.status(), 503);
+          const pending = () =>
+            page.evaluate(() =>
+              Object.keys(localStorage)
+                .filter((k) => k.startsWith("gp/financial-recovery/v1/"))
+                .map((k) => JSON.parse(localStorage.getItem(k)).id)
+            );
+          assert.deepEqual(await pending(), [committed.mutation_id]);
+          const outbox = () =>
+            page.evaluate(() =>
+              Object.keys(localStorage)
+                .filter((k) => k.startsWith("bp-receipt-outbox-v1:"))
+                .sort()
+            );
+          const printedBefore = await outbox();
+          switchRollback();
+          const [status] = await Promise.all([
+            page.waitForResponse((r) => r.url().endsWith("/rpc/get_financial_mutation_result") && r.status() === 200, {
+              timeout: 45000
+            }),
+            page.reload({ waitUntil: "domcontentloaded" })
+          ]);
+          assert.equal(status.status(), 200);
+          const scripts = await page
+            .locator("script[src]")
+            .evaluateAll((els) => els.map((el) => new URL(el.src).pathname));
+          assert(scripts.includes(rollbackEntry));
+          await expect.poll(pending, { timeout: 45000 }).toEqual([]);
+          assert.deepEqual(await outbox(), printedBefore);
+          assert.equal(commandCount, 2);
+          record("original operation recovered on same-origin rollback", {
+            mutationId: committed.mutation_id,
+            originalSha: candidateHash,
+            rollbackSha: rollbackHash,
+            extraPrintJobs: 0
+          });
+        } else assert.equal(ack.status(), 200);
+        const acknowledged = performance.now();
+        const times = await Promise.all(
+          peers.map(async (peer) => {
+            await expect(peer.page.getByText(committed.bill_number, { exact: true }).first()).toBeVisible({
+              timeout: 10000
+            });
+            if (scenario === "issue") {
+              const elapsed = Math.round(performance.now() - acknowledged);
+              await expect.poll(() => peer.counts.drops, { timeout: 10000 }).toBeGreaterThan(0);
+              return elapsed;
+            }
+            return Math.round(performance.now() - acknowledged);
+          })
+        );
+        await expect(checkout).toBeHidden({ timeout: 10000 });
+        if (scenario === "issue") assert.ok(faultedReads > 0, "writer post-commit read was not fault-injected");
+        failHydration = false;
+        record("issue peer observation", {
+          screens,
+          ackMs: Math.round(acknowledged - t),
+          peerVisibleAfterAckMs: times
+        });
+        if (scenario === "settle") {
+          await settleFixture(page, peers);
+        }
+        assert.equal(commandCount, scenario === "settle" ? 3 : 2);
+        const [closed] = await owned("sessions", "id,status,closed_bill_id");
+        const bs = await owned("bills", "id,total,amount_paid,amount_due");
+        assert.equal(bs.length, 1);
+        assert.equal(closed.status, "closed");
+        assert.equal(closed.closed_bill_id, bs[0].id);
+        assert.equal(bs[0].id, committed.bill_id);
+        assert.equal(Number(bs[0].amount_due), 0);
+        const pays = await rows("payments", { bill_id: "eq." + committed.bill_id, select: "id,amount" });
+        assert.equal(pays.length, 1);
+        assert.equal(Number(pays[0].amount), Number(bs[0].total));
+        record("independent reconciled result", {
+          commandCount,
+          screens,
+          ackMs: Math.round(acknowledged - t),
+          peerVisibleAfterAckMs: times,
+          eventToRenderedMs: peers.map((p) =>
+            p.counts.renderedAt && p.counts.eventAt ? Math.round(p.counts.renderedAt - p.counts.eventAt) : null
+          ),
+          faultedReads,
+          suppressed: sockets.suppressed,
+          billId: bs[0].id,
+          payments: pays.length
+        });
       }
-      assert.equal(commandCount, scenario === "settle" ? 3 : 2);
-      const [closed] = await owned("sessions", "id,status,closed_bill_id");
-      const bs = await owned("bills", "id,total,amount_paid,amount_due");
-      assert.equal(bs.length, 1);
-      assert.equal(closed.status, "closed");
-      assert.equal(closed.closed_bill_id, bs[0].id);
-      assert.equal(bs[0].id, committed.bill_id);
-      assert.equal(Number(bs[0].amount_due), 0);
-      const pays = await rows("payments", { bill_id: "eq." + committed.bill_id, select: "id,amount" });
-      assert.equal(pays.length, 1);
-      assert.equal(Number(pays[0].amount), Number(bs[0].total));
-      record("independent reconciled result", {
-        commandCount,
-        screens,
-        ackMs: Math.round(acknowledged - t),
-        peerVisibleAfterAckMs: times,
-        faultedReads,
-        suppressed: sockets.suppressed,
-        billId: bs[0].id,
-        payments: pays.length
-      });
     }
   }
   console.log("PASS F13", preflight ? "preflight" : localCandidate ? "local candidate + staging DB" : "hosted", dir);

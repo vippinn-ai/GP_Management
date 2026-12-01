@@ -2,6 +2,10 @@
 
 Status: implementation plan prepared 1 December 2026. Option 2 is the delivery target. Stop after it passes qualification. A durable venue feed (option 1) remains a separately scoped design decision. This document authorizes no production writes. Track actual completion by linking evidence beside each unchecked step.
 
+## Execution record · 1 December
+
+Steps 1–3 are implemented on the local F13 branch. Step 0 verified the public release, backend contracts and flag baseline; actual physical till inventory remains a rollout task. Step 4 includes local mixed-engine checks, 120 independent PostgreSQL checkouts, guarded staging-database cashier scenarios and one same-origin rollback. The hosted staging Worker, representative stock/linked-dues timing sample and physical till acceptance remain open. Step 5 requires the repository and production gates. See the [candidate and qualification evidence](qualification.md).
+
 ## Evidence and scope
 
 The [investigation](../../../wiki/syntheses/f13-sync-review.md) records the queries, time window, application revision, code paths, limits and prior test run. Production on 1 December through 20:18 IST recorded six legacy session rejection timeouts out of six calls (median 9.485 s), including JSON processing and shared app_state updates. One reconciled normalized rejection completed in 234 ms. Eight checkout RPCs succeeded in at most 1.324 s and eight checkout events were stored. Eight start commands succeeded, maximum 2.140 s. None of 55 recorded events carried entity_version. We lack end-to-end production render timing. The prior 31 unit tests and single normalized production example provide starting evidence only.
@@ -13,9 +17,9 @@ Cover start, reject, bill issue/close, settlement and adjustments, floor occupan
 | Step | Deliverable and exit evidence | Owner role |
 |---|---|---|
 | [ ] 0. Establish baseline | Isolated checkout from current main; identify actual served assets, effective flags, database definitions and supported till/browser versions. Record commit, release, migration fingerprints and environment. Inspect journey/impact from UI through SQL, receipt and reports. Produce per-action baseline and repeatable staging fixtures. | Release engineer + QA |
-| [ ] 1. Protect command outcomes | Stable operation identity, explicit outcome states, canonical acknowledgement and reload recovery. Demonstrate exactly one effect after delayed/lost responses and hydration failure. | Application + database |
-| [ ] 2. Switch session rejection independently | Decouple flag and dependencies, qualify normalized route with parity, concurrency, old queue replay and rollback builds. Release candidate must boot on the exact production flags. | Application + database |
-| [ ] 3. Repair peer screens | Shared refresh lifecycle independent of game hop, authoritative visible-view reconciliation, register refresh and operator status. Demonstrate recovery of a quiet, connected till after silently losing the last event. | Application |
+| [x] 1. Protect command outcomes | Stable operation identity, explicit outcome states, canonical acknowledgement and reload recovery. Demonstrate exactly one effect after delayed/lost responses and hydration failure. | Application + database |
+| [x] 2. Switch session rejection independently | Decouple flag and dependencies, qualify normalized route with parity, concurrency, old queue replay and rollback builds. Release candidate must boot on the exact production flags. | Application + database |
+| [x] 3. Repair peer screens | Shared refresh lifecycle independent of game hop, authoritative visible-view reconciliation, register refresh and operator status. Demonstrate recovery of a quiet, connected till after silently losing the last event. | Application |
 | [ ] 4. Qualify combined release | Production-like history, supported roles and engines, 2/5/6 independent profiles, fault matrix, metrics and reconciled postflight. Independent code and infrastructure reviewers sign off against evidence. | QA + reviewers |
 | [ ] 5. Release and observe | Prepare guarded runbook and rollback artifacts, obtain explicit production approval immediately before writes, verify build and outcome on tills, compare first live trading period to baseline. | Release engineer + owner |
 
