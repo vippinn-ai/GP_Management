@@ -1,5 +1,7 @@
 import { createClient } from "@supabase/supabase-js";
-import { describe, expect, it } from "vitest";
+import { DEFAULT_BACKEND_FEATURE_FLAGS } from "./featureFlags";
+import { loadNormalizedRealtimeOverlay } from "./normalizedRealtime";
+import { describe, expect, it, vi } from "vitest";
 import {
   buildNormalizedCatalogData,
   buildNormalizedComboData,
@@ -751,5 +753,42 @@ describe("complete targeted customer tab recovery", () => {
     expect(tab?.comboApplications).toHaveLength(1);
     racing = true;
     expect(await readCoherentCustomerTab("venue", "tab", client)).toBeUndefined();
+  });
+});
+
+describe("terminal rejection parent read", () => {
+  it.each(["reject_session_v2", "session_updated"])("hydrates %s once and limits early publication to canonical rejection", async (eventType) => {
+    let finish!: () => void;
+    const gate = new Promise<void>(resolve => { finish = resolve; });
+    const reads: string[] = [], publish = vi.fn();
+    const stamp = "2026-12-01T12:01:00Z";
+    const client = createClient("https://fixture.example.test", "test-key", {
+      global: { fetch: async (input) => {
+        const url = new URL(String(input)), table = url.pathname.split("/").pop()!;
+        expect(url.searchParams.get("organization_id")).toBe("eq.org-primary");
+        reads.push(table);
+        if (table === "sessions") {
+          expect(url.searchParams.get("id")).toContain("source");
+          return Response.json([{id:"source", station_id:"station", status:"closed", close_disposition:"rejected",
+            ended_at: stamp, close_reason:"reason", closed_bill_id:null, updated_at:stamp,
+            raw_data:{status:"active",closeDisposition:"hopped",closedBillId:"stale",continuedFromSessionIds:["stale"]}}]);
+        }
+        await gate;
+        return Response.json([]);
+      }}
+    });
+    const hydration = loadNormalizedRealtimeOverlay({
+      id:"evt", entity_id:"source", entity_type:"session", organization_id:"org-primary", created_at:stamp, event_type:eventType,
+      metadata:{mutation_kind:"rejectSession",changed_rows:{sessions:["source"],audit_logs:["audit"]}}
+    },{...DEFAULT_BACKEND_FEATURE_FLAGS,normalizedLiveReads:true,normalizedPeerRecovery:true},client,undefined,publish);
+    await vi.waitFor(() => expect(reads).toContain("session_items"));
+    if (eventType === "reject_session_v2") expect(publish).toHaveBeenCalledExactlyOnceWith({
+      sessionId:"source",stationId:"station",endedAt:stamp,revision:stamp,reason:"reason"
+    });
+    else expect(publish).not.toHaveBeenCalled();
+    finish();
+    const {appData} = await hydration;
+    expect(appData.sessions?.[0]).toMatchObject({status:"closed",closeDisposition:"rejected",closedBillId:undefined,continuedFromSessionIds:undefined});
+    expect(reads.sort()).toEqual(["audit_logs","session_combo_applications","session_items","session_pause_logs","sessions"]);
   });
 });

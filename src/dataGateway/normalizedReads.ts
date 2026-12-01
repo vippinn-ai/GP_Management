@@ -780,6 +780,7 @@ function mapNormalizedSession(
   } = {}
 ): Session {
   const raw = toRecord(row.raw_data);
+  const rejected = row.status === "closed" && row.close_disposition === "rejected" && row.closed_bill_id === null;
   const rawPauseLogIds = toStringArray(raw.pauseLogIds);
   const rowPauseLogIds = toStringArray(row.pause_log_ids);
   const groupedPauseLogIds = (params.pauseLogs ?? []).map((log) => log.id);
@@ -795,7 +796,7 @@ function mapNormalizedSession(
     // a carried-session checkout. A legacy NULL start may still use raw data.
     startedAt: toStringValue(row.started_at, toStringValue(raw.startedAt, row.created_at)),
     endedAt: row.ended_at === undefined ? toOptionalString(raw.endedAt) : toOptionalString(row.ended_at),
-    status: toSessionStatus(raw.status, toSessionStatus(row.status)),
+    status: rejected ? "closed" : toSessionStatus(raw.status, toSessionStatus(row.status)),
     customerId: toOptionalString(raw.customerId) ?? toOptionalString(row.customer_id),
     customerName: toOptionalString(raw.customerName) ?? toOptionalString(row.customer_name),
     customerPhone: toOptionalString(raw.customerPhone) ?? toOptionalString(row.customer_phone),
@@ -820,14 +821,14 @@ function mapNormalizedSession(
     comboApplications: (params.comboApplications ?? []).map(row => mapNormalizedComboApplication(row, "game")),
     pauseLogIds:
       rawPauseLogIds.length > 0 ? rawPauseLogIds : rowPauseLogIds.length > 0 ? rowPauseLogIds : groupedPauseLogIds,
-    continuedFromSessionIds: toStringArray(raw.continuedFromSessionIds).length
+    continuedFromSessionIds: rejected ? undefined : toStringArray(raw.continuedFromSessionIds).length
       ? toStringArray(raw.continuedFromSessionIds)
       : toStringArray(row.continued_from_session_ids).length
         ? toStringArray(row.continued_from_session_ids)
         : undefined,
-    closedBillId: toOptionalString(raw.closedBillId) ?? toOptionalString(row.closed_bill_id),
-    closeDisposition: toSessionCloseDisposition(raw.closeDisposition) ?? toSessionCloseDisposition(row.close_disposition),
-    closeReason: toOptionalString(raw.closeReason) ?? toOptionalString(row.close_reason)
+    closedBillId: rejected ? undefined : toOptionalString(raw.closedBillId) ?? toOptionalString(row.closed_bill_id),
+    closeDisposition: rejected ? "rejected" : toSessionCloseDisposition(raw.closeDisposition) ?? toSessionCloseDisposition(row.close_disposition),
+    closeReason: rejected ? toOptionalString(row.close_reason) : toOptionalString(raw.closeReason) ?? toOptionalString(row.close_reason)
   };
 }
 
@@ -1629,10 +1630,15 @@ export async function readCoherentCustomerTab(org: string, id: string, client: S
   }
 }
 
+// The parent query is already needed for full hydration. Publish only its typed
+// terminal fields before fetching the historical child rows.
+export type RejectedSessionRow = { sessionId: string; stationId: string; endedAt: string; reason: string; revision: string };
+
 export async function loadNormalizedLiveDataByIds(
   organizationId: string,
   ids: { sessionIds?: string[]; customerTabIds?: string[] },
-  client: SupabaseClient = getSupabaseClient()
+  client: SupabaseClient = getSupabaseClient(),
+  onRejectedSession?: (row: RejectedSessionRow) => void
 ): Promise<NormalizedLiveData> {
   const sessionIds = Array.from(new Set((ids.sessionIds ?? []).filter(Boolean)));
   const customerTabIds = Array.from(new Set((ids.customerTabIds ?? []).filter(Boolean)));
@@ -1664,6 +1670,13 @@ export async function loadNormalizedLiveDataByIds(
       : Promise.resolve([])
   ]);
 
+  if (onRejectedSession && sessions.length === 1) {
+    const [row] = sessions;
+    if (row.status === "closed" && row.close_disposition === "rejected" && row.closed_bill_id === null &&
+        row.station_id && row.ended_at && row.close_reason && row.updated_at) {
+      onRejectedSession({ sessionId: row.id, stationId: row.station_id, endedAt: row.ended_at, reason: row.close_reason, revision: row.updated_at });
+    }
+  }
   const loadedSessionIds = sessions.map((session) => session.id);
   const loadedCustomerTabIds = customerTabs.map((tab) => tab.id);
 

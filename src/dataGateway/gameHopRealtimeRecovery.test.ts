@@ -86,6 +86,64 @@ describe("normalized game floor recovery", () => {
     reads.overlay.mockResolvedValue({ appData: {}, refreshedSlices: [], requiresFullRefresh: false });
   });
 
+  it("ignores a delayed rejection parent after the operator subscription is disposed", async () => {
+    reads.bootstrap.mockResolvedValue({organizationId:"org-primary",appData:{sessions:[{id:"s",stationId:"pool",status:"active"}]}});
+    const gateway=createNormalizedRemoteDataGateway({...flags,normalizedPeerRecovery:true});
+    await gateway.loadAppDataSnapshot();
+    const changed=vi.fn(), dispose=gateway.subscribeToAppData(changed);
+    let finish!: () => void;
+    reads.overlay.mockImplementationOnce(async (_event,_flags,_client,_version,publish) => {
+      await new Promise<void>(resolve=>{finish=resolve;});
+      publish({sessionId:"s",stationId:"pool",endedAt:"today",reason:"QA",revision:"rev"});
+      return {appData:{},refreshedSlices:[]};
+    });
+    const pending=transport().receive({...event,id:"evt-ended",entity_type:"session",entity_id:"s",event_type:"reject_session_v2"});
+    await vi.waitFor(()=>expect(finish).toBeDefined());
+    dispose(); finish(); await pending;
+    expect(changed).not.toHaveBeenCalled();
+  });
+
+  it.each([true, false])("publishes only the verified source while rejection hydration is pending (success=%s)", async (succeeds) => {
+    const original = { id: "old", stationId: "pool", status: "paused", items: [{ id: "line" }] };
+    const occupant = { id: "new", stationId: "pool", status: "active" };
+    reads.bootstrap.mockResolvedValue({organizationId: "org-primary", appData: {sessions: [original, occupant]}});
+    const gateway = createNormalizedRemoteDataGateway({...flags, normalizedPeerRecovery: true});
+    await gateway.loadAppDataSnapshot();
+    const changed = vi.fn<(s: RemoteAppDataSnapshot) => void>(), failed = vi.fn();
+    const dispose = gateway.subscribeToAppData(changed, failed);
+    const rejection = {...event, id:"evt-reject", entity_type:"session", entity_id:"old", event_type:"reject_session_v2"};
+    const terminal = {sessionId:"old", stationId:"pool", endedAt:"2026-12-01T12:01:00Z", reason:"QA", revision:"2026-12-01T12:01:00Z"};
+    let finish!: () => void;
+    reads.overlay.mockImplementationOnce(async (_event, _flags, _client, _version, publish) => {
+      publish({...terminal, sessionId:"different"});
+      publish({...terminal, stationId:"different"});
+      expect(changed).not.toHaveBeenCalled();
+      publish(terminal);
+      await new Promise<void>(resolve => { finish = resolve; });
+      if (!succeeds) throw new Error("audit read timed out");
+      return {appData:{auditLogs:[]},refreshedSlices:["changed_live_rows","audit_logs"]};
+    });
+    await transport().receive({...rejection, organization_id:"other"});
+    expect(reads.overlay).not.toHaveBeenCalled();
+    const first = transport().receive(rejection);
+    await vi.waitFor(() => expect(changed).toHaveBeenCalledTimes(1));
+    const closed = {...original, status:"closed", closeDisposition:"rejected", closeReason:"QA", remoteRevision:terminal.revision};
+    expect(changed.mock.lastCall?.[0]).toMatchObject({appData:{sessions:[closed,occupant]},sourceMutationId:undefined,sourceEventId:undefined});
+    finish(); await first;
+    if (succeeds) {
+      await transport().receive(rejection);
+      expect(reads.overlay).toHaveBeenCalledTimes(1);
+      expect(changed.mock.lastCall?.[0].sourceEventId).toBe(rejection.id);
+    } else {
+      expect(failed).toHaveBeenCalledOnce();
+      // A late non-terminal overlay cannot reopen the terminal source.
+      reads.overlay.mockResolvedValueOnce({appData:{sessions:[original]},refreshedSlices:["changed_live_rows"]});
+      await transport().receive({...event, id:"older"});
+    }
+    expect(changed.mock.lastCall?.[0].appData.sessions).toEqual(expect.arrayContaining([expect.objectContaining(closed),expect.objectContaining(occupant)]));
+    dispose();
+  });
+
   it("wakes only the venue's bill observer before a blocked gateway read and deduplicates the financial event", async () => {
     const gateway = createNormalizedRemoteDataGateway({...flags,normalizedPeerRecovery:true});
     await gateway.loadAppDataSnapshot();

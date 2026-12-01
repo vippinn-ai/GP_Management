@@ -13,6 +13,7 @@ import {
   loadNormalizedAppDataOverlay,
   loadNormalizedAuditLogsByIds,
   loadNormalizedLiveDataByIds,
+  type RejectedSessionRow,
   loadNormalizedStockMovementsByIds
 } from "./normalizedReads";
 import type { AppData } from "../types";
@@ -202,7 +203,8 @@ export async function loadNormalizedRealtimeOverlay(
   event: OperationalEventRow,
   _flags: BackendFeatureFlags,
   client: SupabaseClient,
-  previousVersion?: number
+  previousVersion?: number,
+  onRejectedSession?: (row: RejectedSessionRow) => void
 ): Promise<NormalizedRealtimeOverlay> {
   const metadata = getOperationalEventMetadata(event);
   const plan = getNormalizedRealtimeRefreshPlan(event);
@@ -324,7 +326,10 @@ export async function loadNormalizedRealtimeOverlay(
         sessionIds: plan.changedSessionIds,
         customerTabIds: plan.changedCustomerTabIds
       },
-      client
+      client,
+      event.event_type === "reject_session_v2" && event.entity_type === "session" &&
+        metadata.mutation_kind === "rejectSession" && plan.changedSessionIds.length === 1 &&
+        plan.changedSessionIds[0] === event.entity_id && !plan.changedCustomerTabIds.length ? onRejectedSession : undefined
     );
     appData.sessions = mergeById(appData.sessions, livePatch.sessions);
     appData.sessionPauseLogs = mergeById(appData.sessionPauseLogs, livePatch.sessionPauseLogs);

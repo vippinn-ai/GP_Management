@@ -621,6 +621,7 @@ export function createNormalizedRemoteDataGateway(_flags: BackendFeatureFlags): 
               }
             });
         }
+        const completedRejections = new Set<string>();
         const applyEvent = async (event: OperationalEventRow, registerWoken: boolean) => {
           const startedAt = Date.now();
           try {
@@ -631,7 +632,24 @@ export function createNormalizedRemoteDataGateway(_flags: BackendFeatureFlags): 
             // Apply changes only to the organization selected by this snapshot.
             if ((_flags.normalizedCatalogEdit || event.entity_type === "expense" || event.entity_type === "expense_template") && event.organization_id !== await resolveNormalizedOrganizationId(client)) return;
             if (_flags.normalizedBootstrap && lastSnapshot.organizationId !== event.organization_id) return;
-            const overlay = await loadNormalizedRealtimeOverlay(event, _flags, client, needsFullRecovery ? undefined : lastSnapshot.version);
+            const rejectionKey = _flags.normalizedPeerRecovery && event.event_type === "reject_session_v2" && event.id
+              ? JSON.stringify([event.organization_id, event.id]) : undefined;
+            if (rejectionKey && completedRejections.has(rejectionKey) && !needsFullRecovery) return;
+            const overlay = await loadNormalizedRealtimeOverlay(event, _flags, client, needsFullRecovery ? undefined : lastSnapshot.version,
+              rejectionKey && !needsFullRecovery ? (row) => {
+                if (!active || !lastSnapshot || lastSnapshot.organizationId !== event.organization_id ||
+                    row.sessionId !== event.entity_id || unobservedDefinitions.size) return;
+                const current = protectInFlightSnapshot(lastSnapshot);
+                const source = current.appData.sessions.find(s => s.id === row.sessionId);
+                if (!source || source.stationId !== row.stationId || source.status === "closed" || source.closedBillId) return;
+                // Preserve the operation queue, the occupant of any newer session, and
+                // all child data until the normal ordered overlay finishes.
+                lastSnapshot = { ...current, sourceEventId: undefined, sourceMutationId: undefined,
+                  refreshedSlices: ["changed_live_rows"], appData: { ...current.appData, sessions: current.appData.sessions.map(s =>
+                    s.id === source.id ? { ...s, status: "closed", closeDisposition: "rejected", closeReason: row.reason,
+                      endedAt: row.endedAt, remoteRevision: row.revision, continuedFromSessionIds: [] } : s) } };
+                onChange(lastSnapshot);
+              } : undefined);
             if (!active) return;
             if (overlay.requiresFullRefresh) {
               lastSnapshot = {
@@ -670,6 +688,10 @@ export function createNormalizedRemoteDataGateway(_flags: BackendFeatureFlags): 
             if (active) {
               const next = protectInFlightSnapshot(published);
               onChange(registerWoken ? { ...next, registerWokenForEvent: true } : next);
+              if (rejectionKey) {
+                completedRejections.add(rejectionKey);
+                if (completedRejections.size > 64) completedRejections.delete(completedRejections.values().next().value!);
+              }
             }
           } catch (error) {
             recordCompactRealtimeTelemetry({
