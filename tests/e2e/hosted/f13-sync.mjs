@@ -26,7 +26,8 @@ import {
 const preflight = process.argv[2] === "--preflight";
 const inspectRegister = process.argv[2] === "--inspect-register";
 const inspectLinked = process.argv[2] === "--inspect-linked";
-const postflight = process.argv[2] === "--postflight" || inspectRegister || inspectLinked;
+const inspectSettleIntent = process.argv[2] === "--inspect-settle-intent";
+const postflight = process.argv[2] === "--postflight" || inspectRegister || inspectLinked || inspectSettleIntent;
 const closeUnbilled = process.argv[2] === "--close-unbilled";
 const finishSettlement = process.argv[2] === "--finish-settlement";
 assert(preflight || postflight || closeUnbilled || finishSettlement || process.argv[2] === "--execute");
@@ -126,6 +127,16 @@ if (localCandidate) {
 const db = "https://" + STAGING_PROJECT_REF + ".supabase.co";
 const dir = path.join("test-artifacts", run);
 fs.mkdirSync(dir, { recursive: true });
+const priorUnsubmitted = finishSettlement && fs.existsSync(path.join(dir, "first-settlement.jsonl"));
+if (priorUnsubmitted) {
+  const previousAttempt = fs
+    .readFileSync(path.join(dir, "first-settlement.jsonl"), "utf8")
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line));
+  assert(previousAttempt.at(-1)?.step === "failed" && previousAttempt.at(-1)?.commandCount === 0);
+  assert(!previousAttempt.some((row) => row.step === "admitted isolated fixture command"));
+}
 const fd = fs.openSync(
   path.join(
     dir,
@@ -138,7 +149,9 @@ const fd = fs.openSync(
             ? "register-inspection.jsonl"
             : "postflight.jsonl"
           : finishSettlement
-            ? "first-settlement.jsonl"
+            ? priorUnsubmitted
+              ? "first-settlement-after-login-failure.jsonl"
+              : "first-settlement.jsonl"
             : "execute.jsonl"
   ),
   "wx"
@@ -156,6 +169,7 @@ let armed,
   commandCount = 0,
   observedCanonicalAt,
   observedTransitionAt;
+let holdNextTargetDetail;
 const seen = new Set();
 async function open(isWriter, screen) {
   const ctx = await browser.newContext({
@@ -230,6 +244,16 @@ async function open(isWriter, screen) {
       return route.continue();
     const name = u.pathname.split("/").pop();
     if (method === "POST" && u.pathname.startsWith("/rest/v1/rpc/") && /^(read_|get_|current_user_)/.test(name)) {
+      if (
+        inspectSettleIntent &&
+        name === "read_peer_bill_detail" &&
+        holdNextTargetDetail &&
+        req.postDataJSON()?.p_bill_id === holdNextTargetDetail
+      ) {
+        holdNextTargetDetail = undefined;
+        record("delayed read-only detail request", { delayMs: 500 });
+        await new Promise((resolve) => setTimeout(resolve, 500));
+      }
       if (
         name === "read_peer_register_list" ||
         (name === "read_peer_view" && req.postDataJSON()?.p_view === "register")
@@ -610,22 +634,50 @@ try {
       .split("\n")
       .map((line) => JSON.parse(line));
     assert(previous.some((row) => row.step === "failed"));
-    assert(
-      previous.some(
-        (row) => row.step === "admitted" && row.scenario === "settle" && row.candidateHash === candidateHash
-      )
-    );
+    if (process.env.F13_PREVIOUS_MANIFEST) {
+      assert(process.env.F13_RUN_ID && process.env.F13_EXPECT_PENDING_BILL);
+      const previousManifest = JSON.parse(fs.readFileSync(process.env.F13_PREVIOUS_MANIFEST, "utf8"));
+      assert(/^[a-f0-9]{64}$/.test(previousManifest.sha));
+      assert(
+        previous.some(
+          (r) => r.step === "admitted" && r.run === run && r.scenario === "settle" && r.origin === "hosted worker"
+        )
+      );
+      assert(
+        previous.some(
+          (r) => r.step === "served candidate matches distribution" && r.candidateHash === previousManifest.sha
+        )
+      );
+      assert(
+        previous.some(
+          (r) =>
+            r.step === "failed" && r.committedBillId === process.env.F13_EXPECT_PENDING_BILL && r.commandCount === 2
+        )
+      );
+      await attestDistribution(w);
+      record("first settlement builds verified", { previousSha: previousManifest.sha, currentSha: candidateHash });
+    } else {
+      assert(
+        previous.some(
+          (row) => row.step === "admitted" && row.scenario === "settle" && row.candidateHash === candidateHash
+        )
+      );
+    }
     assert.deepEqual(
       previous.filter((r) => r.step === "admitted isolated fixture command").map((r) => r.name),
       ["start_session", "commit_checkout_bill_v2"]
     );
-    const [closed] = await owned("sessions", "id,closed_bill_id,status");
+    const sources = await owned("sessions", "id,closed_bill_id,status");
+    assert.equal(sources.length, 1);
+    const [closed] = sources;
     const bs = await owned("bills", "id,bill_number,amount_due,total,amount_paid,status");
     assert.equal(bs.length, 1);
     assert.equal(closed.status, "closed");
     assert.equal(closed.closed_bill_id, bs[0].id);
     assert(previous.some((row) => row.step === "upstream canonical checkout" && row.billId === bs[0].id));
     assert.equal(bs[0].status, "pending");
+    if (process.env.F13_EXPECT_PENDING_BILL) assert.equal(bs[0].id, process.env.F13_EXPECT_PENDING_BILL);
+    assert.equal(Number(bs[0].amount_paid), 0);
     assert(Number(bs[0].amount_due) > 0);
     assert.equal(Number(bs[0].amount_due), Number(bs[0].total));
     assert.deepEqual(await rows("payments", { bill_id: "eq." + bs[0].id, select: "id" }), []);
@@ -634,7 +686,8 @@ try {
       bill_id: bs[0].id,
       canonical_bill: { amountDue: Number(bs[0].amount_due) }
     };
-    const peers = await Promise.all(Array.from({ length: screens - 1 }, (_, index) => open(false, index + 2)));
+    const peers = [];
+    for (let i = 1; i < screens; i++) peers.push(await open(false, i + 1));
     await Promise.all(
       peers.map(async (peer) => {
         await peer.page.getByRole("button", { name: "Bill Register", exact: true }).click();
@@ -654,6 +707,73 @@ try {
     assert.equal(payments.length, 1);
     assert.equal(Number(payments[0].amount), Number(bs[0].total));
     record("first settlement postflight confirmed", { billId: committed.bill_id, payments: 1, candidateHash });
+  } else if (inspectSettleIntent) {
+    await attestDistribution(w);
+    const fixture = process.env.F13_PENDING_FIXTURE;
+    assert.match(fixture, /^f13-[a-z0-9-]{6,48}$/);
+    const original = fs
+      .readFileSync(path.join("test-artifacts", fixture, "execute.jsonl"), "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    assert.deepEqual(
+      original.filter((e) => e.step === "admitted isolated fixture command").map((e) => e.name),
+      ["start_session", "commit_checkout_bill_v2"]
+    );
+    const list = await rows("bills", {
+      customer_name: "eq.QA " + fixture,
+      select: "id,bill_number,status,amount_due,total,amount_paid"
+    });
+    assert.equal(list.length, 1);
+    const [b] = list;
+    assert(original.some((e) => e.step === "upstream canonical checkout" && e.billId === b.id));
+    assert.equal(b.status, "pending");
+    assert.equal(Number(b.amount_paid), 0);
+    assert.equal(Number(b.amount_due), Number(b.total));
+    assert.deepEqual(await rows("payments", { bill_id: "eq." + b.id, select: "id" }), []);
+    const start = performance.now();
+    page.on("request", (r) => {
+      const endpoint = new URL(r.url()).pathname.split("/").at(-1);
+      if (!["read_peer_register_list", "read_peer_bill_detail"].includes(endpoint)) return;
+      const q = r.postDataJSON();
+      record("scoped read while opening settlement", {
+        endpoint,
+        filtered: q.p_query?.pattern === "%" + b.bill_number + "%",
+        selected: q.p_bill_id === b.id,
+        ms: Math.round(performance.now() - start)
+      });
+    });
+    const row = page.locator(".bill-register-list-scroll tbody tr").filter({ hasText: b.bill_number });
+    const modal = page.getByRole("dialog", { name: "Settle Bill - " + b.bill_number, exact: true });
+    await page.getByRole("button", { name: "Bill Register", exact: true }).click();
+    await expect(row).toBeVisible();
+    const search = page.getByPlaceholder("Search bill #, customer name or phone...");
+    if (process.env.F13_DELAY_READONLY_DETAIL === "yes") {
+      await expect(page.getByTitle("Receipt preview for " + b.bill_number, { exact: true })).toBeVisible();
+      holdNextTargetDetail = b.id;
+    }
+    await search.fill(b.bill_number);
+    await row.getByRole("button", { name: "Settle", exact: true }).click();
+    const clickedAt = performance.now();
+    record("immediate row settle click", { ms: Math.round(clickedAt - start) });
+    let opened = true;
+    try {
+      await expect(modal).toBeVisible({ timeout: 2500 });
+    } catch {
+      opened = false;
+    }
+    record("immediate action observed", { opened, waitMs: Math.round(performance.now() - clickedAt) });
+    if (!opened) {
+      await expect(row).toHaveCount(1);
+      await row.getByRole("button", { name: "Settle", exact: true }).click();
+      await expect(modal).toBeVisible();
+      record("stable-query control opened settlement");
+    }
+    await expect(modal.getByRole("button", { name: /^Pay Full Amount/ })).toBeVisible();
+    await modal.getByRole("button", { name: "Close", exact: true }).click();
+    assert.deepEqual(await rows("payments", { bill_id: "eq." + b.id, select: "id" }), []);
+    assert.equal(commandCount, 0);
+    record("settle intent inspected without submission", { openedOnFirstClick: opened, financialCommands: 0 });
   } else if (inspectLinked) {
     await attestDistribution(w);
     const fixture = process.env.F13_LINKED_FIXTURE;
