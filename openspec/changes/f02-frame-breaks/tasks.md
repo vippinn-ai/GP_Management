@@ -7,6 +7,6 @@
 - [x] Separate plain thermal document and durable print identities.
 - [x] Unit/build, local browser, local PostgreSQL and printer simulation.
 - [x] Independent code, architecture and database review; findings fixed and rechecked.
-- [ ] Guarded hosted staging qualification.
+- [x] Hosted staging frame lifecycle, no-printer slip and checkout qualification. Settings save timed out during setup and remains an open issue.
 - [ ] Physical GPOS80 slip acceptance on intended till.
 - [ ] Explicitly approved production release and closeout.

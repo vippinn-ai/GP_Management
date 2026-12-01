@@ -39,3 +39,9 @@ If rollout stops, disable new Frame break entry; retain the compatible UI/helper
 ## Staging preview update
 
 On 1 December the owner requested a popup when a printer is unavailable and authorized hosted staging qualification. Print frames now opens the saved player slip in a dialog when the helper reports unavailable, unsupported or unsent. The dialog displays one row per saved frame. Closing the preview returns staff to the paused session. An uncertain dispatch still follows the existing paper-check recovery flow.
+
+## Hosted staging acceptance on 1 December 2026
+
+Staging Worker `727f1512-e655-42b7-a7b1-0cd2494075e3` served the reviewed build. Campaign `f02-20261201-hosted-02` opened an 8 Ball Pool Group session through the dashboard. Cancellation and reload preserved the pending frame and pause. Staff saved Player B at 10.25 minutes, resumed, then saved Player C at 7.5 minutes. With the printer endpoint unavailable, Print frames opened the popup before checkout. Its two rows showed ₹34.17 and ₹25.00. The screenshot and raw assertions are in the campaign evidence folder.
+
+Checkout issued `BILL-20261201-003` with a ₹2.67 game line based on actual play and one ₹3 payment after ordinary bill rounding. The closed session retained both frames. The first campaign stopped during station setup when the generic Settings command timed out. Subsequent reconciliation confirmed zero committed edits. A guarded staging-only station flag enabled the fixture. Station setup through the Settings UI and physical GPOS80 output remain unqualified.
