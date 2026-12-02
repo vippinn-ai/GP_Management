@@ -11,8 +11,8 @@ const subscriptions = new WeakMap<SupabaseClient, Map<string, Subscription>>();
 
 // Broadcast carries only a durable event ID. The observer always reads its authorized list or receipt.
 export function subscribeToRegisterWake(client: SupabaseClient, org: string, wake: Wake) {
-  let venues = subscriptions.get(client);
-  if (!venues) subscriptions.set(client, venues = new Map());
+  const venues = subscriptions.get(client) ?? new Map<string, Subscription>();
+  subscriptions.set(client, venues);
   let existing = venues.get(org);
   if (!existing) venues.set(org, existing = { listeners: new Set() });
   const entry = existing;
