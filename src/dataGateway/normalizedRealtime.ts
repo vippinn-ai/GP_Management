@@ -36,6 +36,7 @@ export interface NormalizedRealtimeOverlay {
   recurringChanges?: Awaited<ReturnType<typeof loadRecurringChangesByIds>>;
   templateChange?: { id: string; current: AppData["expenseTemplates"][number] | null };
   expenseChange?: { id: string; current: AppData["expenses"][number] | null };
+  changedCheckoutItems?: AppData["inventoryItems"];
   editedCatalogItem?: AppData["inventoryItems"][number];
   refreshedSlices: string[];
   appStateVersion?: number;
@@ -305,16 +306,32 @@ export async function loadNormalizedRealtimeOverlay(
     };
   }
 
-  if (plan.normalizedConfigReads || plan.normalizedCatalogReads || plan.normalizedComboReads || plan.normalizedLiveReads) {
+  // Checkout v2 persists the exact stock IDs. Fetch their authoritative definitions and
+  // stock in one scoped query; unusual or incomplete receipts retain the catalog reload.
+  const stockIds = changedRows.inventory_items;
+  let changedCheckoutItems: AppData["inventoryItems"] | undefined;
+  if (_flags.normalizedPeerRecovery && event.event_type === "financial_checkout_committed_v2" &&
+      !("sale_variants" in changedRows) && Array.isArray(stockIds) && stockIds.length > 0 && stockIds.length <= 40 &&
+      stockIds.every(id => typeof id === "string" && /^[a-zA-Z0-9_-]{1,100}$/.test(id))) {
+    const ids = [...new Set<string>(stockIds)];
+    const items = await loadNormalizedInventoryItemsByIds(event.organization_id, ids, client);
+    const returned = new Set(items.map(item => item.id));
+    if (ids.every(id => returned.has(id))) {
+      changedCheckoutItems = items;
+      refreshedSlices.push("catalog");
+    }
+  }
+  const reloadCatalog = plan.normalizedCatalogReads && !changedCheckoutItems;
+  if (plan.normalizedConfigReads || reloadCatalog || plan.normalizedComboReads || plan.normalizedLiveReads) {
     const overlay = await loadNormalizedAppDataOverlay({
       normalizedConfigReads: plan.normalizedConfigReads,
-      normalizedCatalogReads: plan.normalizedCatalogReads,
+      normalizedCatalogReads: reloadCatalog,
       normalizedComboReads: plan.normalizedComboReads,
       normalizedLiveReads: plan.normalizedLiveReads,
       client
     });
     Object.assign(appData, overlay.appData);
-    if (plan.normalizedCatalogReads) refreshedSlices.push("catalog");
+    if (reloadCatalog) refreshedSlices.push("catalog");
     if (plan.normalizedComboReads) refreshedSlices.push("combos");
     if (plan.normalizedLiveReads) refreshedSlices.push("live");
   }
@@ -374,7 +391,8 @@ export async function loadNormalizedRealtimeOverlay(
     refreshedSlices,
     appStateVersion,
     sourceMutationId,
-    requiresFullRefresh: false
+    requiresFullRefresh: false,
+    changedCheckoutItems
   };
 }
 

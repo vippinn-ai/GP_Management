@@ -108,6 +108,10 @@ describe("normalized overlay collection merging", () => {
     base.inventoryCategories = ["Snacks"];
     const older = { ...current, stockQty: 6, catalogRowVersion: 2 };
     expect(mergeNormalizedAppDataOverlay(base, {}, older).inventoryItems).toEqual([current, other]);
+    const newerOther = { ...other, stockQty: 2, catalogRowVersion: 4 };
+    const third = { ...current, id: "three" };
+    const grouped = mergeNormalizedAppDataOverlay({ ...base, inventoryItems: [current, other, third] }, {}, [older, newerOther]);
+    expect(grouped.inventoryItems).toEqual([current, newerOther, third]);
     const next = { ...current, category: "Drinks", catalogRevision: 3 };
     const result = mergeNormalizedAppDataOverlay(base, {}, next);
     expect(result.inventoryItems).toEqual([next, other]);

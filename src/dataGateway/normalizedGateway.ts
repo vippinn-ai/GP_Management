@@ -133,7 +133,7 @@ function appendUniqueRecordsById<T extends { id: string }>(baseRecords: T[], nex
   return [...baseRecords, ...nextRecords.filter((record) => !existingIds.has(record.id))];
 }
 
-export function mergeNormalizedAppDataOverlay(baseAppData: AppData, overlayAppData: Partial<AppData>, editedCatalogItem?: AppData["inventoryItems"][number], savedCombo?: AppData["combos"][number]): AppData {
+export function mergeNormalizedAppDataOverlay(baseAppData: AppData, overlayAppData: Partial<AppData>, changedCatalog?: AppData["inventoryItems"][number] | AppData["inventoryItems"], savedCombo?: AppData["combos"][number]): AppData {
   const merged = {
     ...baseAppData,
     ...overlayAppData
@@ -144,12 +144,14 @@ export function mergeNormalizedAppDataOverlay(baseAppData: AppData, overlayAppDa
       merged.combos = mergeRecordsById(merged.combos, [savedCombo]);
     }
   }
-  if (editedCatalogItem) {
-    const current = merged.inventoryItems.find(item => item.id === editedCatalogItem.id);
-    if ((editedCatalogItem.catalogRowVersion ?? 0) >= (current?.catalogRowVersion ?? 0)) {
-      merged.inventoryItems = mergeRecordsById(merged.inventoryItems, [editedCatalogItem]);
-      if (!merged.inventoryCategories.includes(editedCatalogItem.category)) {
-        merged.inventoryCategories = [...merged.inventoryCategories, editedCatalogItem.category];
+  if (changedCatalog) {
+    const rows = Array.isArray(changedCatalog) ? changedCatalog : [changedCatalog];
+    const versions = new Map(merged.inventoryItems.map(item => [item.id, item.catalogRowVersion ?? 0]));
+    const currentRows = rows.filter(item => (item.catalogRowVersion ?? 0) >= (versions.get(item.id) ?? 0));
+    merged.inventoryItems = mergeRecordsById(merged.inventoryItems, currentRows);
+    for (const item of currentRows) {
+      if (!merged.inventoryCategories.includes(item.category)) {
+        merged.inventoryCategories = [...merged.inventoryCategories, item.category];
       }
     }
   }
@@ -657,7 +659,7 @@ export function createNormalizedRemoteDataGateway(_flags: BackendFeatureFlags): 
                 refreshedSlices: overlay.refreshedSlices
               };
             } else {
-              let appData = mergeNormalizedAppDataOverlay(lastSnapshot.appData, overlay.appData, overlay.editedCatalogItem, overlay.savedCombo);
+              let appData = mergeNormalizedAppDataOverlay(lastSnapshot.appData, overlay.appData, overlay.changedCheckoutItems ?? overlay.editedCatalogItem, overlay.savedCombo);
               if (overlay.recurringChanges) appData = applyRecurringChanges(appData, overlay.recurringChanges);
               if (overlay.templateChange) appData = replaceExpenseTemplate(appData, overlay.templateChange.id, overlay.templateChange.current);
               if (overlay.expenseChange) {
