@@ -1,4 +1,5 @@
 import { applySessionRejectionReceipt } from "./sessionRejectionReceipt";
+import { subscribeToRegisterWake } from "./registerWake";
 import { isFloorSession, readPeerFloor } from "./peerView";
 import { hasObservedFrame, reconcileFrame } from "./frameReceipt";
 import { hasObservedSessionCombo, overlaySessionCombo } from "./sessionComboReceipt";
@@ -434,6 +435,7 @@ async function loadNormalizedBootstrapSnapshot(): Promise<RemoteAppDataSnapshot>
 
 export function createNormalizedRemoteDataGateway(_flags: BackendFeatureFlags): RemoteDataGateway {
   let lastSnapshot: RemoteAppDataSnapshot | null = null;
+  let onPrivateRegisterWake: ((org: string, id: string) => void) | undefined;
   let needsFullRecovery = false;
   let ordered = Promise.resolve();
   type ConfirmedRows = Parameters<NonNullable<RemoteDataGateway["retainConfirmedFinancialRows"]>>[1];
@@ -712,17 +714,20 @@ export function createNormalizedRemoteDataGateway(_flags: BackendFeatureFlags): 
           }
         };
         const recentRegisterHints = new Set<string>();
+        function wakeRegister(org: string, id: string) {
+          if (!active || !id || org !== lastSnapshot?.organizationId || recentRegisterHints.has(id)) return;
+          recentRegisterHints.add(id);
+          if (recentRegisterHints.size > 64) recentRegisterHints.delete(recentRegisterHints.values().next().value!);
+          window.dispatchEvent(new CustomEvent("bp-peer-bills", { detail: org }));
+        }
+        if (_flags.normalizedPeerRecovery) onPrivateRegisterWake = wakeRegister;
         const unsubscribe = subscribeToOperationalEvents(client,
           (event) => {
             const registerWoken = _flags.normalizedPeerRecovery && active && !!event.id &&
               !!lastSnapshot?.organizationId && event.organization_id === lastSnapshot.organizationId &&
               (event.event_type === "financial_checkout_committed_v2" || event.event_type === "financial_adjustment_committed_v2") &&
               typeof window !== "undefined";
-            if (registerWoken && !recentRegisterHints.has(event.id)) {
-              recentRegisterHints.add(event.id);
-              if (recentRegisterHints.size > 64) recentRegisterHints.delete(recentRegisterHints.values().next().value!);
-              window.dispatchEvent(new CustomEvent("bp-peer-bills", { detail: event.organization_id }));
-            }
+            if (registerWoken) wakeRegister(event.organization_id, event.id);
             return enqueue(() => applyEvent(event, registerWoken));
           },
           (_flags.normalizedGameHop || _flags.normalizedPeerRecovery) ? () => {
@@ -780,12 +785,18 @@ export function createNormalizedRemoteDataGateway(_flags: BackendFeatureFlags): 
             if (active && typeof window !== "undefined") window.dispatchEvent(new Event("bp-peer-interrupted"));
           } : undefined
         );
-        return () => { active = false; unsubscribe(); };
+        return () => {
+          active = false;
+          if (onPrivateRegisterWake === wakeRegister) onPrivateRegisterWake = undefined;
+          unsubscribe();
+        };
       }
       return appStateRemoteDataGateway.subscribeToAppData(onChange);
     }
   };
   if (_flags.normalizedPeerRecovery) {
+    gateway.subscribeToRegisterWake = (org) =>
+      subscribeToRegisterWake(getSupabaseClient(), org, (id) => onPrivateRegisterWake?.(org, id));
     let verifiedSnapshot: RemoteAppDataSnapshot | undefined;
     gateway.reconcilePeerFloor = (org, digest, signal) => inSnapshotOrder(async () => {
       const before = lastSnapshot;

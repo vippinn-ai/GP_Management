@@ -8255,6 +8255,10 @@ export default function App() {
     BACKEND_FEATURE_FLAGS.normalizedPeerRecovery &&
     !!displayedVenue &&
     activeTab === "bills";
+  useEffect(() => {
+    if (compactRegister && canViewBillRegister && displayedVenue && activeUserId)
+      return defaultRemoteDataGateway.subscribeToRegisterWake?.(displayedVenue);
+  }, [compactRegister, canViewBillRegister, displayedVenue, activeUserId, peerRole]);
   const scopedSummaries =
     compactRegister && normalizedBillRegisterState.queryKey === normalizedBillRegisterQueryKey
       ? normalizedBillRegisterState.summaries

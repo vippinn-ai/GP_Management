@@ -16,10 +16,12 @@ const reads = vi.hoisted(() => ({
   reportMatches: vi.fn(),
   templateById: vi.fn(),
   overlay: vi.fn(),
+  registerWake: vi.fn(),
   subscribe: vi.fn()
 }));
 
 vi.mock("./peerView", () => ({readPeerFloor: reads.peer, isFloorSession: (s: {status: string}) => s.status !== "closed"}));
+vi.mock("./registerWake", () => ({subscribeToRegisterWake: reads.registerWake}));
 vi.mock("./rpcClient", () => ({ invokeOperationalMutationRpc: reads.commit }));
 vi.mock("../backend", () => ({
   getSupabaseClient: () => ({}),
@@ -142,6 +144,30 @@ describe("normalized game floor recovery", () => {
     }
     expect(changed.mock.lastCall?.[0].appData.sessions).toEqual(expect.arrayContaining([expect.objectContaining(closed),expect.objectContaining(occupant)]));
     dispose();
+  });
+
+  it.each(["broadcast", "wal"])("deduplicates %s-first delivery while still applying the financial event", async (first) => {
+    const gateway = createNormalizedRemoteDataGateway({...flags, normalizedPeerRecovery: true});
+    await gateway.loadAppDataSnapshot();
+    const change = vi.fn(), wake = vi.fn();
+    window.addEventListener("bp-peer-bills", wake);
+    const dispose = gateway.subscribeToAppData(change);
+    try {
+      gateway.subscribeToRegisterWake!("other");
+      reads.registerWake.mock.lastCall![2]("same-id");
+      expect(wake).not.toHaveBeenCalled();
+      gateway.subscribeToRegisterWake!("org-primary");
+      const hint = reads.registerWake.mock.lastCall![2];
+      const financial = {...event, id: "same-id", event_type: "financial_checkout_committed_v2"};
+      if (first === "broadcast") hint(financial.id);
+      await transport().receive(financial);
+      hint(financial.id);
+      expect(wake).toHaveBeenCalledTimes(1);
+      expect(change.mock.lastCall?.[0].sourceEventId).toBe("same-id");
+      dispose();
+      hint("after-unmount");
+      expect(wake).toHaveBeenCalledTimes(1);
+    } finally { dispose(); window.removeEventListener("bp-peer-bills", wake); }
   });
 
   it("wakes only the venue's bill observer before a blocked gateway read and deduplicates the financial event", async () => {
