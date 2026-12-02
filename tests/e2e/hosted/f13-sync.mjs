@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import http from "node:http";
+import { RealtimeClient } from "@supabase/realtime-js";
 import { chromium, expect } from "@playwright/test";
 import {
   assertLiveCredentials,
@@ -160,6 +161,21 @@ const record = (step, data = {}) =>
   fs.writeSync(fd, JSON.stringify({ step, at: new Date().toISOString(), ...data }) + "\n");
 const browser = await chromium.launch({ channel: "chrome" });
 const sockets = { drop: false, suppressed: 0 };
+const expectPrivateWake = process.env.F13_EXPECT_PRIVATE_WAKE === "yes";
+let commandWake;
+let dropMutation;
+function newCommandWake(mutationId) {
+  let resolve;
+  const eventId = new Promise(done => { resolve = done; });
+  return { mutationId, eventId, resolve };
+}
+async function verifyPrivateWake(peers) {
+  if (!expectPrivateWake) return;
+  const eventId = await commandWake.eventId;
+  assert.equal(typeof eventId, "string");
+  await Promise.all(peers.map(peer => expect.poll(() => peer.counts.privateWakes.get(eventId), { timeout: 10000 })
+    .toBe(sockets.drop ? "suppressed" : "delivered")));
+}
 let armed,
   sessionId,
   stationId,
@@ -180,31 +196,45 @@ async function open(isWriter, screen) {
   });
   const registerRequests = new Map();
   const rpcSamples = [];
-  const counts = { registerRequests, billReads: 0, joins: 0, drops: 0, eventAt: undefined, renderedAt: undefined };
+  const counts = { privateWakes: new Map(), registerRequests, billReads: 0, joins: 0, drops: 0, eventAt: undefined, renderedAt: undefined };
   if (!isWriter)
     await ctx.routeWebSocket(/\/realtime\/v1\/websocket/, (socket) => {
       assert.equal(new URL(socket.url()).hostname, STAGING_PROJECT_REF + ".supabase.co");
       const remote = socket.connectToServer();
-      remote.onMessage((message) => {
+      const decoder = new RealtimeClient("wss://decoder.invalid", { vsn: "2.0.0", params: { apikey: "decoder-only" } });
+      remote.onMessage(async (message) => {
         const raw = typeof message === "string" ? message : message.toString();
-        if (raw.includes("postgres_changes") && [...seen].some((id) => raw.includes(id))) {
-          try {
-            const frame = JSON.parse(raw);
-            const payload = Array.isArray(frame) ? frame[4] : frame.payload;
-            const change = payload?.data;
-            const mutationId = change?.record?.metadata?.mutation_id;
-            if (seen.has(mutationId))
-              record("own WAL event received", {
-                screen,
-                mutationId,
-                eventType: change.record.event_type,
-                commitTimestamp: change.commit_timestamp ?? null,
-                socketReceivedUtc: new Date().toISOString(),
-                suppressed: sockets.drop
-              });
-          } catch {
-            /* Binary/control frames carry no parseable operational row. */
-          }
+        let frame;
+        if (typeof message === "string") {
+          const parsed = JSON.parse(message);
+          frame = Array.isArray(parsed) ? { topic: parsed[2], event: parsed[3], payload: parsed[4] } : parsed;
+        } else {
+          decoder.decode(message.buffer.slice(message.byteOffset, message.byteOffset + message.byteLength), value => { frame = value; });
+        }
+        const change = frame?.event === "postgres_changes" && frame.payload?.data;
+        const mutationId = change?.record?.metadata?.mutation_id;
+        const dropWal = sockets.drop && mutationId && mutationId === dropMutation;
+        if (seen.has(mutationId)) {
+          record("own WAL event received", {
+            screen, mutationId, eventType: change.record.event_type, commitTimestamp: change.commit_timestamp ?? null,
+            socketReceivedUtc: new Date().toISOString(), suppressed: Boolean(dropWal)
+          });
+          if (commandWake?.mutationId === mutationId) commandWake.resolve(change.record.id);
+        }
+        if (frame?.topic === "realtime:f13-register:" + org && frame.event === "broadcast" &&
+            frame.payload?.event === "register_dirty" && commandWake) {
+          const wake = commandWake;
+          const id = frame.payload.payload?.event_id;
+          const observedUtc = new Date().toISOString();
+          const mayDrop = sockets.drop && wake.mutationId === dropMutation;
+          if (!mayDrop) socket.send(message);
+          // The hint can beat the command response. Only the matching durable event may be suppressed.
+          const ownId = await wake.eventId;
+          if (typeof id === "string" && id === ownId) {
+            counts.privateWakes.set(id, mayDrop ? "suppressed" : "delivered");
+            record("own private register wake", { screen, eventId: id, observedUtc, suppressed: mayDrop });
+          } else if (mayDrop) socket.send(message);
+          return;
         }
         if (raw.includes("phx_reply") && raw.includes("postgres_changes")) counts.joins++;
         if (raw.includes("financial_checkout_committed_v2") && [...seen].some((id) => raw.includes(id)))
@@ -214,7 +244,7 @@ async function open(isWriter, screen) {
           [...seen].some((id) => raw.includes(id))
         )
           counts.transitionEventAt = performance.now();
-        if (sockets.drop && raw.includes("postgres_changes") && !raw.includes("phx_reply")) {
+        if (dropWal) {
           counts.drops++;
           sockets.suppressed++;
           return;
@@ -313,6 +343,10 @@ async function open(isWriter, screen) {
       } else assert.fail("unapproved command");
       record("admitted isolated fixture command", { name, mutationId: p.mutation_id });
       commandCount++;
+      if (sockets.drop) dropMutation = p.mutation_id;
+      if (name === "commit_checkout_bill_v2" || name === "commit_financial_adjustment_v2") {
+        commandWake = newCommandWake(p.mutation_id);
+      }
       const dispatchedAt = performance.now();
       const dispatchedUtc = new Date().toISOString();
       const res = await route.fetch({ maxRetries: 0, maxRedirects: 0 });
@@ -334,10 +368,15 @@ async function open(isWriter, screen) {
         assert.ok(committed.bill_id && committed.bill_number);
         record("upstream canonical checkout", { billId: committed.bill_id });
       }
+      if (commandWake?.mutationId === p.mutation_id) {
+        const receipt = name === "commit_checkout_bill_v2" ? committed : res.ok() ? await res.json() : null;
+        commandWake.resolve(receipt?.event_id ?? null);
+      }
       if (name === "commit_checkout_bill_v2" && res.ok() && ["lost-ack", "rollback"].includes(scenario))
         return route.abort("connectionreset");
       return route.fulfill({ response: res });
     } catch (e) {
+      commandWake?.resolve(null);
       record("guard or transport failure", { name, error: String(e.message).split("\n")[0] });
       return route.abort();
     }
@@ -582,6 +621,7 @@ async function settleFixture(page, peers) {
       return elapsed;
     })
   );
+  await verifyPrivateWake(peers);
   record(healthyTransition ? "healthy settlement" : "quiet final settlement", {
     ackMs: Math.round(ackAt - submittedAt),
     peerVisibleAfterAckMs: settleMs
@@ -1173,6 +1213,7 @@ try {
             return Math.round(performance.now() - acknowledged);
           })
         );
+        await verifyPrivateWake(peers);
         await expect(checkout).toBeHidden({ timeout: 10000 });
         if (scenario === "issue") assert.ok(faultedReads > 0, "writer post-commit read was not fault-injected");
         failHydration = false;
