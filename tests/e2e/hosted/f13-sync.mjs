@@ -644,10 +644,24 @@ try {
       .split("\n")
       .map((line) => JSON.parse(line));
     assert(trace.some((r) => r.step === "admitted" && r.run === run));
-    assert.deepEqual(
-      trace.filter((r) => r.step === "admitted isolated fixture command").map((r) => r.name),
-      ["start_session"]
-    );
+    const commands = trace.filter(row => row.step === "admitted isolated fixture command");
+    const failedMutation = process.env.F13_FAILED_CHECKOUT;
+    assert.deepEqual(commands.map(row => row.name), failedMutation ? ["start_session", "commit_checkout_bill_v2"] : ["start_session"]);
+    if (failedMutation) {
+      assert.match(failedMutation, /^financial-[a-f0-9-]{36}$/);
+      assert.equal(commands[1].mutationId, failedMutation);
+      assert(trace.some(row => row.step === "failed" && row.sessionId === process.env.F13_UNBILLED_SESSION));
+      assert(trace.some(row => row.step === "upstream command window" && row.mutationId === failedMutation && row.status === 500));
+      const check = await page.request.post(identity.restBase + "/rpc/get_financial_mutation_result", {
+        headers: identity.headers, data: { payload: { organization_id: org, mutation_id: failedMutation } },
+        maxRetries: 0, maxRedirects: 0
+      });
+      assert([200, 204].includes(check.status()));
+      const result = await check.text();
+      assert(result === "" || result === "null");
+      assert.deepEqual(await rows("operational_events", { "metadata->>mutation_id": "eq." + failedMutation, select: "id" }), []);
+      record("verified failed checkout has no canonical result or operational event", { mutationId: failedMutation });
+    }
     const entries = await owned("sessions", "id,status,station_id,closed_bill_id");
     assert.equal(entries.length, 1);
     const [source] = entries;
