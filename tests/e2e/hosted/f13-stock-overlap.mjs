@@ -23,6 +23,30 @@ import {
   waitForSynced,
   readRestRows
 } from "../staging/support/app.ts";
+// Browser and assertion errors may contain request headers or a compared payload.
+// Keep only recognized operation/category information from the first line.
+function safeError(error) {
+  const first = String(error?.message ?? "")
+    .split(/[\r\n]/, 1)[0]
+    .slice(0, 240);
+  const operation = first.match(/^(page|locator|browserType|browserContext|apiRequestContext)\.([A-Za-z]+):/)?.[0];
+  const timeout = first.match(/\bTimeout (\d{1,8})ms exceeded/i)?.[1];
+  const category = timeout
+    ? "timeout " + timeout + "ms"
+    : error?.code === "ERR_ASSERTION"
+      ? "assertion failed"
+      : error?.code === "EEXIST"
+        ? "evidence already exists"
+        : error?.code === "ENOENT"
+          ? "required file missing"
+          : "operation failed";
+  return [operation, category].filter(Boolean).join(" ").slice(0, 100);
+}
+process.umask(0o077);
+process.on("uncaughtException", (error) => {
+  console.error("Stock qualification stopped:", safeError(error));
+  process.exit(1);
+});
 const org = "org-primary",
   run = process.env.F13_STOCK_RUN_ID,
   dir = "test-artifacts/" + run,
@@ -31,7 +55,7 @@ assert.match(run ?? "", /^f13-stock-diag-[a-z0-9][a-z0-9-]{6,50}$/);
 assert(["--prepare", "--execute"].includes(mode));
 const arm = process.env.F13_STOCK_REGISTER_STATE;
 assert(["cold", "warm"].includes(arm));
-if (mode === "--prepare") fs.mkdirSync(dir);
+if (mode === "--prepare") fs.mkdirSync(dir, { mode: 0o700 });
 else {
   const prior = fs
     .readFileSync(dir + "/prepare-role.jsonl", "utf8")
@@ -79,9 +103,10 @@ for (const asset of manifest) {
   assert.equal(createHash("sha256").update(body).digest("hex"), asset.sha256);
 }
 const marker = { release, commit, sha, arm, run, org, project: STAGING_PROJECT_REF };
-if (mode === "--prepare") fs.writeFileSync(dir + "/release.json", JSON.stringify(marker) + "\n", { flag: "wx" });
+if (mode === "--prepare")
+  fs.writeFileSync(dir + "/release.json", JSON.stringify(marker) + "\n", { flag: "wx", mode: 0o600 });
 else assert.deepEqual(JSON.parse(fs.readFileSync(dir + "/release.json")), marker);
-const fd = fs.openSync(dir + "/" + mode.slice(2) + "-role.jsonl", "wx");
+const fd = fs.openSync(dir + "/" + mode.slice(2) + "-role.jsonl", "wx", 0o600);
 const note = (step, detail = {}) =>
   fs.writeSync(fd, JSON.stringify({ at: new Date().toISOString(), step, ...detail }) + "\n");
 const click = (area, name) => area.getByRole("button", { name, exact: true }).click();
@@ -309,7 +334,7 @@ async function profile(index) {
           note("admitted", { index, name, id: c.mutation_id, entity: c.entity_id });
           return route.continue();
         } catch (e) {
-          note("guard blocked", { index, name, error: String(e.message).slice(0, 240) });
+          note("guard blocked", { index, name, error: safeError(e) });
         }
       }
     }
@@ -482,7 +507,10 @@ try {
     );
     assert(
       results.every((x) => x.status === "fulfilled"),
-      results.map((x) => String(x.reason ?? "")).join(" ")
+      results
+        .filter((x) => x.status === "rejected")
+        .map((x) => safeError(x.reason))
+        .join(" ")
     );
     await expect.poll(() => visible.flat().filter(Boolean).length, { timeout: 15000 }).toBe(8);
     await opening;
@@ -576,12 +604,15 @@ try {
     for (const purpose of ["seed", "postflight", "retire"]) {
       const template = fs.readFileSync(new URL("./f13-stock-fixture/" + purpose + ".sql", import.meta.url), "utf8");
       assert(template.includes("F13_FIXTURE_TAG"));
-      fs.writeFileSync(dir + "/" + purpose + ".sql", template.replaceAll("F13_FIXTURE_TAG", run), { flag: "wx" });
+      fs.writeFileSync(dir + "/" + purpose + ".sql", template.replaceAll("F13_FIXTURE_TAG", run), {
+        flag: "wx",
+        mode: 0o600
+      });
     }
   }
   note("complete");
 } catch (e) {
-  note("stop", { reason: String(e.message).slice(0, 900) });
+  note("stop", { reason: safeError(e) });
   throw e;
 } finally {
   await browser.close();
