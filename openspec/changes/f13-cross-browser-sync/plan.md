@@ -2,6 +2,12 @@
 
 Status: implementation plan prepared 1 December 2026. Option 2 is the delivery target. Stop after it passes qualification. A durable venue feed (option 1) remains a separately scoped design decision. This document authorizes no production writes. Track actual completion by linking evidence beside each unchecked step.
 
+## Concurrent checkout qualification · 2 December
+
+Staging Worker `241b3c92-0580-4bc1-99d8-e91bca29b82d` serves reviewed candidate `a5185ac` with all 13 distribution files verified. The release scopes stock hydration and adds an authorized, receive-only private notification for committed financial events. The original durable event and regular recovery checks remain active. Compare cold and warm simultaneous stock checkout using real visible rows on four observers, two signed-in cashiers, matched notification IDs, bill and payment records, stock, receipts, and action-to-display timings.
+
+**Staging decision.** The two matched overlapping pairs converged in 377 / 510 ms cold and 196 / 399 ms warm after acknowledgement, and stock/financial outcomes reconciled. A separate healthy checkout returned HTTP 500 after 10.9 seconds. Its transaction rolled back with no bill or payment. The database timeout expired during the Activity insert; the underlying stall did not recur during a separately instrumented successful checkout. Stop the sustained cohort and hold production. See the [concurrent trials and timeout investigation](qualification.md#two-simultaneous-cashier-checkouts--2-december).
+
 ## Compact register qualification · 1 December
 
 Final staging Worker `a0ea943b-9a0b-4bc9-98d6-11be9a704dd4` serves `16edadd`, with 13 verified public files. The settlement correction keeps financial actions disabled until the active filter is verified. A staging-backed six-screen run settled the original deferred bill exactly once. Three final unfiltered cash checkouts reached all peers in 715 / 768 / 978 ms after the canonical response. A separate deferred issue took 1,223 ms. The earlier comparison had two additional misses. Peak-load percentiles and physical tills remain unqualified.

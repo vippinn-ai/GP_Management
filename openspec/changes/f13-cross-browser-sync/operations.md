@@ -32,3 +32,9 @@ Install the additive migration `20261201171558_f13_compact_register_reads.sql` b
 Measure three separate outcomes when qualifying the register. Record when the visible row appears, when the selected receipt contains its full lines and linked payments, and when the cashier receives confirmation. Record the decoded bytes for the list and any automatically requested receipt together. A 95-byte unchanged digest response measures an idle check. It cannot establish checkout response size or latency.
 
 A row can appear while its receipt is loading. Open a financial action only after the selected bill or group is verified for the current actor and venue. If verification fails, keep the displayed error and reconcile the bill by its original identifier before acting.
+
+## Private register wake and rollback
+
+For candidate `a5185ac`, apply `20261202050255_f13_private_register_wake.sql` before the client rollout. Verify an actual authorized private channel join and matching committed event ID. The only payload used by the register is the durable event ID. Both the ordinary event subscription and the private hint cause an authorized read. Test with both transports withheld to qualify missed-event recovery.
+
+Reverting the client stops its private channel joins. The database trigger continues to run until the database rollback is applied. To remove the incremental publisher, run `supabase/f13-rollback-private-register-wake.sql` against the verified target under the deployment rules. Verify removal of the trigger, helper and policy, and check ordinary cashiers still reconcile through the durable operational event and regular register read. A schema lock conflict leaves the transaction unapplied. Reconcile and reschedule a safe window if that happens.
