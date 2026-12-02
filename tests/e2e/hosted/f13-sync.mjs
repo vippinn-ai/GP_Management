@@ -1080,7 +1080,7 @@ try {
         const times = await Promise.all(
           peers.map(async (p) => {
             await expect(stationCard(p.page, station)).toContainText("Available", { timeout: 10000 });
-            if (sockets.drop) assert.ok(p.counts.drops > 0);
+            if (sockets.drop) await expect.poll(() => p.counts.drops, { timeout: 10000 }).toBeGreaterThan(0);
             await expect.poll(() => p.counts.transitionRenderedAt, { timeout: 10000 }).toBeDefined();
             return Math.round(performance.now() - acknowledged);
           })
