@@ -129,6 +129,7 @@ const readRPC = new Set([
 const browser = await chromium.launch({ channel: "chrome" });
 
 let blocked = 0;
+let throttled = false;
 async function profile(index) {
   const owner = owners[index],
     slot = index % 2 ? "B" : "A";
@@ -225,6 +226,10 @@ async function profile(index) {
     traceByRequest.set(request, trace);
   });
   page.on("response", (response) => {
+    if (response.status() === 429 && new URL(response.url()).origin === db) {
+      throttled = true;
+      note("staging throttled", { index });
+    }
     const observed = performance.now();
     if (
       owner?.mutation &&
@@ -272,6 +277,7 @@ async function profile(index) {
         profile.lease = null;
         try {
           assert.equal(mode, "--execute");
+          assert(!throttled, "Staging rate limit observed; reconcile admitted commands");
           assert(owner);
           assert.equal(name, lease);
           const c = req.postDataJSON().payload,
@@ -600,6 +606,7 @@ try {
       );
   }
   assert.equal(blocked, 0);
+  assert(!throttled, "Staging rate limit observed");
   if (mode === "--prepare") {
     for (const purpose of ["seed", "postflight", "retire"]) {
       const template = fs.readFileSync(new URL("./f13-stock-fixture/" + purpose + ".sql", import.meta.url), "utf8");
