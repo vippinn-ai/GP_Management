@@ -585,6 +585,25 @@ try {
       ),
       peerVisibleAfterAckMs: visible.map((v, i) => v.map((t) => Math.round(t - owners[i].ack)))
     });
+    const queues = await Promise.all(
+      profiles.map(async ({ page, index }) => {
+        const counts = await page.evaluate(() => {
+          const pending = JSON.parse(
+            localStorage.getItem("game-parlour-management-system/pending-operations/v1") ?? "[]"
+          );
+          return {
+            operational: Array.isArray(pending) ? pending.length : null,
+            financial: Object.keys(localStorage).filter((key) => key.startsWith("gp/financial-recovery/v1/")).length
+          };
+        });
+        return { index, ...counts };
+      })
+    );
+    note("queue postflight", { queues });
+    assert(
+      queues.every((counts) => counts.operational === 0 && counts.financial === 0),
+      "Outstanding local operation"
+    );
     assert(
       Math.min(...owners.map((o) => o.headers)) > Math.max(...owners.map((o) => o.send)),
       "No actual dispatch overlap"
