@@ -136,6 +136,7 @@ export interface SessionComboApplication {
 }
 
 export interface Session {
+  orderOwnerId?: string;
   frameState?: import("./frames").FrameState;
   remoteRevision?: string;
   id: string;
@@ -177,6 +178,7 @@ export interface CustomerTabItem {
 }
 
 export interface CustomerTab {
+  orderOwnerId?: string;
   remoteRevision?: string;
   id: string;
   customerId?: string;
@@ -490,7 +492,7 @@ export interface DraftBillLine {
   comboId?: string;
 }
 
-export type TabId = "dashboard" | "sale" | "inventory" | "bills" | "reports" | "customers" | "activity" | "settings" | "taxation" | "users";
+export type TabId = "pos" | "dashboard" | "sale" | "inventory" | "bills" | "reports" | "customers" | "activity" | "settings" | "taxation" | "users";
 export type NumericInputMode = "integer" | "decimal";
 export type ReportPreset = "today" | "yesterday" | "last_7_days" | "this_month" | "last_month" | "this_year" | "custom";
 export type InventoryReportPreset = "today" | "yesterday" | "last_7_days" | "last_30_days" | "custom";
@@ -564,6 +566,8 @@ export interface CustomerTabEditDraft {
 }
 
 export interface CustomerProfileEditDraft {
+  originalName?: string;
+  originalPhone?: string;
   customerId: string;
   name: string;
   phone: string;

@@ -54,6 +54,40 @@ export function loadAppData(options: { useStoredCache?: boolean } = {}): AppData
   }
 }
 
+// A local order is a full snapshot. An editor holding an older snapshot must
+// never replace a more recent bill, stock movement or settlement.
+export function createLocalOrderStore() {
+  let baseline = window.localStorage.getItem(STORAGE_KEY);
+  function save(next: AppData) {
+    const serialized = JSON.stringify(next);
+    const stored = window.localStorage.getItem(STORAGE_KEY);
+    if (stored !== baseline) {
+      throw new Error("Another local tab changed the data. Reload and check the order before continuing.");
+    }
+    if (serialized === stored) return;
+    try {
+      window.localStorage.setItem(STORAGE_KEY, serialized);
+    } catch {
+      throw new Error("Local save failed. Check available browser storage before retrying.");
+    }
+    baseline = serialized;
+  }
+
+  async function commit(next: AppData, isCurrent: () => boolean, background = false) {
+    const write = () => {
+      if (!isCurrent()) {
+        // A newer render can supersede a queued cache update.
+        if (background) return;
+        throw new Error("The order changed. Review it before continuing.");
+      }
+      save(next);
+    };
+    if (navigator.locks) await navigator.locks.request(STORAGE_KEY, write);
+    else write();
+  }
+  return { commit };
+}
+
 export function saveAppData(value: AppData): void {
   if (!fullAppDataCacheEnabled) {
     clearStoredAppData();

@@ -21,7 +21,7 @@ export interface FrameState {
 export interface FrameCommand {
   sessionId: string;
   expectedRevision?: string;
-  action: "begin" | "save" | "remove";
+  action: "begin" | "save" | "remove" | "discard";
   at: string;
   frameId: string;
   participantsConfirmed?: boolean;
@@ -71,6 +71,18 @@ export function applyFrameCommand(data: AppData, command: FrameCommand) {
       durationMinutes: minutes, loser: "", hourlyRate: rate, amount: minutes > 0 ? frameAmount(minutes, rate) : 0 };
     const pause = { id: "frame-pause-" + command.frameId, sessionId: session.id, pausedAt: command.at };
     data.sessionPauseLogs.push(pause); session.pauseLogIds.push(pause.id); session.status = "paused";
+  } else if (command.action === "discard") {
+    const pauseId = "frame-pause-" + command.frameId;
+    const pause = data.sessionPauseLogs.find(p => p.id === pauseId && p.sessionId === session.id);
+    if (session.status !== "paused" || state.pending?.id !== command.frameId || !pause || pause.resumedAt ||
+        !session.pauseLogIds.includes(pauseId) || data.sessionPauseLogs.some(p => p.sessionId === session.id && p.id !== pauseId && !p.resumedAt)) {
+      throw new Error("The pending frame or its pause has changed. Reopen this session.");
+    }
+    // Undo the mistaken break. Preserve the original frame start and all genuine pauses.
+    data.sessionPauseLogs = data.sessionPauseLogs.filter(p => p !== pause);
+    session.pauseLogIds = session.pauseLogIds.filter(id => id !== pauseId);
+    delete state.pending;
+    session.status = "active";
   } else {
     if (session.status !== "paused") throw new Error("Pause the session before changing frames.");
     const frame = state.pending?.id === command.frameId ? state.pending : state.frames.find(f => f.id === command.frameId && !f.removed);

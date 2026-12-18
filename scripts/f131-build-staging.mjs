@@ -1,0 +1,24 @@
+import { parseEnvFile,assertStagingSupabaseEnvironment,STAGING_PROJECT_REF,PRODUCTION_PROJECT_REF } from "./playwright-staging-env.mjs";
+import {execFileSync} from "node:child_process";
+import {readFileSync,readdirSync} from "node:fs";
+import {createHash} from "node:crypto";
+import assert from "node:assert/strict";
+const stage=parseEnvFile(process.argv[2]);
+assertStagingSupabaseEnvironment(stage,true);
+assert.equal(stage.VITE_SUPABASE_URL.replace(/\/$/,""),"https://"+STAGING_PROJECT_REF+".supabase.co");
+assert.ok(stage.VITE_SUPABASE_ANON_KEY);
+if(stage.VITE_SUPABASE_ANON_KEY.startsWith("ey")){
+ const jwt=JSON.parse(Buffer.from(stage.VITE_SUPABASE_ANON_KEY.split(".")[1],"base64url"));
+ assert.ok(jwt.role==="anon"&&jwt.ref===STAGING_PROJECT_REF);
+}else assert.ok(stage.VITE_SUPABASE_ANON_KEY.startsWith("sb_publishable_"));
+const env=Object.fromEntries(Object.entries(process.env).filter(([k])=>!k.startsWith("VITE_")));
+for(const [k,v] of Object.entries(stage))if(/^VITE_(BACKEND_|SUPABASE_(URL|ANON_KEY)$)/.test(k))env[k]=v;
+env.VITE_BACKEND_TRANSACTION_PROFILE="f13.1";
+execFileSync("node_modules/.bin/tsc",["-b"],{stdio:"inherit",env});
+execFileSync("node_modules/.bin/vite",["build","--mode","staging"],{stdio:"inherit",env});
+const index=readFileSync("dist/index.html","utf8");
+const asset=index.match(/src="\/(assets\/index-[^"]+\.js)"/)[1];
+const js=readFileSync("dist/"+asset,"utf8");
+for(const token of [STAGING_PROJECT_REF,"f13.1","transfer_order","read_order_receipt","commit_session_rejection","pos-card"])assert.ok(js.includes(token),token);
+for(const path of readdirSync("dist",{recursive:true}))if(/\.js$|\.html$/.test(path))assert.ok(!readFileSync("dist/"+path,"utf8").includes(PRODUCTION_PROJECT_REF));
+console.log(asset,createHash("sha256").update(js).digest("hex"));

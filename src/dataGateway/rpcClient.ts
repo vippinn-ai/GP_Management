@@ -246,6 +246,10 @@ export async function invokeOperationalMutationRpc(
   const templateCommand = isExpenseTemplateCommand(mutation.kind);
   const expenseCommand = isExpenseCommand(mutation.kind) || templateCommand;
   const comboCommand = mutation.kind === "saveComboDefinition" || mutation.kind === "setComboAvailability";
+  if ((mutation.entityType === "session" || mutation.entityType === "customer_tab") &&
+      mutation.organizationId && mutation.organizationId !== organizationId) {
+    throw new Error("Restore the original venue before confirming the order.");
+  }
   if ((expenseCommand || comboCommand || mutation.kind === "createInventoryItem" || mutation.confirmTabCombo || mutation.kind === "applySessionConsumablesCombo" || mutation.kind === "frameSession") && (!mutation.organizationId || mutation.organizationId !== organizationId)) {
     throw new Error("This command belongs to a different or unverified venue. Restore the original venue before retrying.");
   }

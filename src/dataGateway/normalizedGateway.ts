@@ -1,3 +1,6 @@
+import { venueStaff } from "./venueStaff";
+import { transactionProfileEnabled } from "./featureFlags";
+import { changedOrders, watchFloor } from "./orderRecovery";
 import { hasObservedFrame, reconcileFrame } from "./frameReceipt";
 import { hasObservedSessionCombo, overlaySessionCombo } from "./sessionComboReceipt";
 import { applyRecurringChanges, replaceExpenseTemplate } from "../recurringTemplate";
@@ -27,6 +30,7 @@ import {
   loadMissedCatalogEdits,
   loadMissedComboDefinitions,
   loadInventoryCategoryNames,
+  loadNormalizedActiveOrganization,
   loadNormalizedAppDataOverlay,
   loadNormalizedAuditLogs,
   loadNormalizedExpenseAdminData,
@@ -359,36 +363,44 @@ async function loadNormalizedBootstrapSnapshot(): Promise<RemoteAppDataSnapshot>
   const startedAt = Date.now();
   try {
     const client = getSupabaseClient();
-    const [users, metadata, overlay] = await Promise.all([
-      fetchProfiles(),
-      loadRemoteAppStateMetadata(),
-      loadNormalizedAppDataOverlay({
-        normalizedConfigReads: true,
-        normalizedCatalogReads: true,
-        normalizedComboReads: true,
-        normalizedLiveReads: true,
-        client
-      })
+    const options = {
+      normalizedConfigReads: true, normalizedCatalogReads: true,
+      normalizedComboReads: true, normalizedLiveReads: true, client
+    };
+    // Start independent reads with the same verified venue, without publishing
+    // a partial directory, staff list, or incomplete floor.
+    const venue = transactionProfileEnabled ? loadNormalizedActiveOrganization(client) : undefined;
+    async function loadFloor() {
+      if (!venue) return { overlay: await loadNormalizedAppDataOverlay(options) };
+      const selectedOrganization = await venue;
+      const [overlay, members] = await Promise.all([
+        loadNormalizedAppDataOverlay({...options, selectedOrganization}),
+        client.from("organization_members").select("user_id, role, active")
+          .eq("organization_id", selectedOrganization.id).abortSignal(AbortSignal.timeout(7000))
+      ]);
+      if (members.error || !members.data?.length || overlay.organizationId !== selectedOrganization.id)
+        throw new Error("Unable to verify staff permissions for this venue.");
+      return { overlay, staff: members.data };
+    }
+    const floorRead = loadFloor();
+    const directoryRead = venue
+      ? venue.then(row => loadNormalizedCustomerDirectory(row.id, client))
+      : floorRead.then(({overlay}) => overlay.organizationId ? loadNormalizedCustomerDirectory(overlay.organizationId, client) : []);
+    const historyRead = floorRead.then(async ({overlay}) => {
+      const org = overlay.organizationId;
+      if (!org) return {history:{bills:[],payments:[]},expenses:{expenses:[],expenseTemplates:[],expenseTemplateOverrides:[]},stockMovements:[],auditLogs:[]};
+      const [history, expenses, stockMovements, auditLogs] = await Promise.all([
+        loadNormalizedBootstrapHistory(org, client),
+        loadNormalizedExpenseAdminData(org, client),
+        loadNormalizedBootstrapStockMovements(org, client),
+        loadNormalizedAuditLogs(org, {limit:NORMALIZED_BOOTSTRAP_RECENT_AUDIT_LOGS}, client)
+      ]);
+      return {history, expenses, stockMovements, auditLogs};
+    });
+    const [profiles, metadata, {overlay, staff}, customers, {history, expenses, stockMovements, auditLogs}] = await Promise.all([
+      fetchProfiles(), loadRemoteAppStateMetadata(), floorRead, directoryRead, historyRead
     ]);
-    const [history, expenses, stockMovements, auditLogs, customers] = overlay.organizationId
-      ? await Promise.all([
-          loadNormalizedBootstrapHistory(overlay.organizationId, client),
-          loadNormalizedExpenseAdminData(overlay.organizationId, client),
-          loadNormalizedBootstrapStockMovements(overlay.organizationId, client),
-          loadNormalizedAuditLogs(
-            overlay.organizationId,
-            { limit: NORMALIZED_BOOTSTRAP_RECENT_AUDIT_LOGS },
-            client
-          ),
-          loadNormalizedCustomerDirectory(overlay.organizationId, client)
-        ])
-      : [
-          { bills: [], payments: [] },
-          { expenses: [], expenseTemplates: [], expenseTemplateOverrides: [] },
-          [],
-          [],
-          []
-        ];
+    const users = staff ? venueStaff(profiles, staff) : profiles;
     const startupAppData = {
       ...overlay.appData,
       ...history,
@@ -501,6 +513,17 @@ export function createNormalizedRemoteDataGateway(_flags: BackendFeatureFlags): 
           unobservedDefinitions.delete(id);
         } else {
           data = overlayTabComboReceipt(data, commit);
+        }
+        continue;
+      }
+      // A concurrent floor event can still contain the old open row. Keep
+      // this closure until the live feed closes or removes that exact ID.
+      if (receipt.rpcName === "commit_session_rejection" || receipt.rpcName === "commit_customer_tab_rejection") {
+        const rows = receipt.rpcName === "commit_session_rejection" ? direct.sessions : direct.customerTabs;
+        if (rows.some(row => row.id === receipt.entityId && row.status !== "closed")) {
+          data = mergeNormalizedAppDataOverlay(data, receipt.canonicalChange ?? {});
+        } else {
+          unobservedDefinitions.delete(id);
         }
         continue;
       }
@@ -699,7 +722,30 @@ export function createNormalizedRemoteDataGateway(_flags: BackendFeatureFlags): 
             }
           }); } : undefined
         );
-        return () => { active = false; unsubscribe(); };
+        // Probe only the active floor. A missed event should not force a
+        // history reload. Always re-evaluate the delta in publication order.
+        if (!transactionProfileEnabled) return () => { active = false; unsubscribe(); };
+        const stopWatch = watchFloor(async () => {
+          const org = lastSnapshot?.organizationId;
+          if (!active || !org) return;
+          const {data,error} = await client.rpc("read_floor_versions",{p_org:org}).abortSignal(AbortSignal.timeout(4000));
+          if (error || !data) throw new Error("Floor check failed.");
+          await enqueue(async () => {
+            if (!lastSnapshot || lastSnapshot.organizationId !== org) return;
+            const ids = changedOrders(lastSnapshot.appData, data);
+            if (!ids.sessionIds.length && !ids.customerTabIds.length) return;
+            const patch = await loadNormalizedLiveDataByIds(org,ids,client);
+            if (!active || lastSnapshot.organizationId !== org) return;
+            lastSnapshot = { ...lastSnapshot, appData: mergeNormalizedAppDataOverlay(lastSnapshot.appData,patch),
+              sourceMutationId: undefined, sourceEventId: undefined, refreshedSlices:["live"] };
+            const published = await withAcknowledgedDefinitions(lastSnapshot);
+            if (active) onChange(published);
+          });
+        }, error => {
+          needsFullRecovery = true;
+          onError?.(error);
+        });
+        return () => { active = false; stopWatch(); unsubscribe(); };
       }
       return appStateRemoteDataGateway.subscribeToAppData(onChange);
     }
@@ -720,6 +766,17 @@ export function createNormalizedRemoteDataGateway(_flags: BackendFeatureFlags): 
       if (!signal.aborted) return gateway.getRecurringExpenseData!(org);
     });
   }
+  gateway.refreshOrders = (org, ids) => inSnapshotOrder(async () => {
+    if (lastSnapshot?.organizationId !== org) throw new Error("Refresh the current venue before continuing.");
+    const patch = await loadNormalizedLiveDataByIds(org, ids);
+    if (ids.sessionIds.some(id => !patch.sessions.some(row => row.id === id)) ||
+        ids.customerTabIds.some(id => !patch.customerTabs.some(row => row.id === id))) {
+      throw new Error("Could not verify all transferred orders.");
+    }
+    lastSnapshot = {...lastSnapshot, appData: mergeNormalizedAppDataOverlay(lastSnapshot.appData, patch),
+      sourceMutationId: undefined, sourceEventId: undefined, refreshedSlices: ["live"]};
+    return withAcknowledgedDefinitions(lastSnapshot);
+  });
   gateway.refreshExpenseTemplate = (org, id) => inSnapshotOrder(async () => {
     const client = getSupabaseClient();
     if (org !== await resolveNormalizedOrganizationId(client)) throw new Error("Restore the original venue to refresh this template.");
@@ -731,6 +788,13 @@ export function createNormalizedRemoteDataGateway(_flags: BackendFeatureFlags): 
   });
   if (_flags.rpcOperationalWrites) {
     gateway.commitOperationalMutation = async (mutation) => {
+      // Never send an old, revisionless local command through the legacy RPC
+      // after upgrading. Its outcome needs reconciliation with the original ID.
+      if ((mutation.kind === "rejectSession" && _flags.normalizedSessionRejection && !mutation.rejectionRevision?.trim()) ||
+          (mutation.kind === "rejectCustomerTab" && _flags.normalizedTabRejection && !mutation.rejectionRevision?.trim()) ||
+          (mutation.kind === "hopSession" && _flags.normalizedGameHop && !mutation.hopRevision?.trim())) {
+        throw new Error("Missing original revision. Check the previous action before continuing.");
+      }
       const receipt = await invokeOperationalMutationRpc(mutation);
       if ((mutation.kind === "pauseSession" || mutation.kind === "resumeSession") &&
           lastSnapshot?.appData.sessions.some(s => s.id === mutation.entityId && s.frameState)) {
@@ -764,7 +828,9 @@ export function createNormalizedRemoteDataGateway(_flags: BackendFeatureFlags): 
         commit.canonical = canonical;
       }
       if (receipt.confirmedTemplate) receipt.currentTemplate = await gateway.refreshExpenseTemplate!(receipt.organizationId, mutation.entityId);
-      if ((mutation.kind === "createInventoryItem" && receipt.editedCatalogItem) || receipt.savedCombo || receipt.tabComboCommit || receipt.sessionComboCommit || receipt.frameCommit) {
+      const confirmedRejection = receipt.canonicalChange &&
+        (receipt.rpcName === "commit_session_rejection" || receipt.rpcName === "commit_customer_tab_rejection");
+      if (confirmedRejection || (mutation.kind === "createInventoryItem" && receipt.editedCatalogItem) || receipt.savedCombo || receipt.tabComboCommit || receipt.sessionComboCommit || receipt.frameCommit) {
         unobservedDefinitions.set(mutation.id, receipt);
         receiptGeneration++;
       }

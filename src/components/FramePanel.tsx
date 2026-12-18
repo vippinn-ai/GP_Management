@@ -48,11 +48,13 @@ function SlipRows({ job }: { job: FramePrintJob }) {
 export function FramePanel({
   session,
   enabled,
+  allowDiscard = false,
   printScope,
   submit
 }: {
   session: Session;
   enabled: boolean;
+  allowDiscard?: boolean;
   printScope: string;
   submit: (command: Omit<FrameCommand, "sessionId" | "expectedRevision">) => Promise<string | undefined>;
 }) {
@@ -115,6 +117,15 @@ export function FramePanel({
     )
       setOpening(false);
   }
+  async function discardPending() {
+    if (!pending || !allowDiscard || !window.confirm("Discard this frame break and continue the game clock as if it never paused?")) return;
+    if (await run({action: "discard", frameId: pending.id, at: new Date().toISOString()})) {
+      setEditor(null);
+      setOpening(false);
+      setPlayers(false);
+    }
+  }
+  const discardButton = pending && allowDiscard && <button type="button" disabled={waiting} onClick={() => void discardPending()}>Discard frame break</button>;
   async function print() {
     if (printBusy.current || session.status !== "paused" || pending || !frames.length) return;
     printBusy.current = true;
@@ -221,6 +232,7 @@ export function FramePanel({
           Finish pending frame
         </button>
       )}
+      {discardButton}
       {allocations.map(({ frame: f, settleRupees }) => (
         <div key={f.id} className="session-item-row">
           <span>
@@ -373,8 +385,9 @@ export function FramePanel({
                 {selected && selected !== pending && <p>Issue a revised slip after correcting a saved frame.</p>}
                 <p>Only the player slip changes. The session stays paused.</p>
                 <button type="button" disabled={waiting} onClick={() => setEditor(null)}>
-                  Cancel
+                  {allowDiscard && pending?.id === editor.id ? "Keep pending" : "Cancel"}
                 </button>
+                {pending?.id === editor.id && discardButton}
                 <button type="submit" disabled={waiting || !editor.loser.trim() || amount === undefined || !projected}>
                   Save frame
                 </button>

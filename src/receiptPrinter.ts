@@ -1,3 +1,4 @@
+import { useReceiptPreview } from "./printerTransport";
 // Each original has one key on this till. A venue original is eligible only
 // when the bill has been settled, whether at checkout or later.
 export interface ReceiptCopy {
@@ -12,6 +13,7 @@ const helper = "http://127.0.0.1:18765";
 const options: RequestInit = { cache: "no-store", credentials: "omit", redirect: "error" };
 
 export async function detectReceiptPrinter(): Promise<{ printer: string; token: string } | null> {
+  if (useReceiptPreview()) return null;
   try {
     const result = await fetch(helper + "/status", { ...options, signal: AbortSignal.timeout(20000) });
     if (!result.ok) return null;

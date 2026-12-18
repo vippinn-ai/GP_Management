@@ -1,6 +1,7 @@
 /// <reference types="vite/client" />
 
 interface ImportMetaEnv {
+  readonly VITE_BACKEND_TRANSACTION_PROFILE?: string;
   readonly VITE_BACKEND_NORMALIZED_CATALOG_EDIT?: string;
   readonly VITE_BACKEND_NORMALIZED_COMBO_AVAILABILITY?: string;
   readonly VITE_BACKEND_NORMALIZED_COMBO_DEFINITION?: string;

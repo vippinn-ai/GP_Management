@@ -1265,3 +1265,33 @@ describe("app_state data gateway", () => {
     );
   });
 });
+
+it.each(["session", "customer_tab"] as const)("keeps a confirmed %s rejection over a stale live row", async entityType => {
+  const rpc = await import("./rpcClient");
+  const game = entityType === "session";
+  const key = game ? "sessions" : "customerTabs";
+  const row = { id: "original", status: game ? "active" : "open", stationId: "pool" };
+  const closed = { ...row, status: "closed", closeDisposition: "rejected" };
+  const mock = vi.spyOn(rpc, "invokeOperationalMutationRpc").mockResolvedValue({
+    entityType, entityId: row.id, organizationId: "venue", mutationId: "command",
+    rpcName: game ? "commit_session_rejection" : "commit_customer_tab_rejection",
+    canonicalChange: { [key]: [closed] }
+  });
+  try {
+    const gateway = createRemoteDataGateway({ ...DEFAULT_BACKEND_FEATURE_FLAGS, rpcOperationalWrites: true });
+    backendMocks.loadRemoteAppDataSnapshot.mockResolvedValue({
+      appData: createAppData(), organizationId: "venue", version: 1
+    });
+    normalizedReadMocks.loadNormalizedAppDataOverlay.mockResolvedValue({ appData: { [key]: [row] } });
+    await gateway.commitOperationalMutation!({
+      id: "command", entityType, entityId: row.id, rejectionRevision: "revision",
+      kind: game ? "rejectSession" : "rejectCustomerTab"
+    } as import("../operationalSync").OperationalMutation);
+    expect((await gateway.loadAppDataSnapshot()).appData[key]).toEqual([closed]);
+    const restart = { ...row, id: "new" };
+    normalizedReadMocks.loadNormalizedAppDataOverlay.mockResolvedValue({ appData: { [key]: [restart] } });
+    expect((await gateway.loadAppDataSnapshot()).appData[key]).toEqual([restart]);
+  } finally {
+    mock.mockRestore();
+  }
+});

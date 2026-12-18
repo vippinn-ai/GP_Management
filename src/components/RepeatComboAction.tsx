@@ -6,7 +6,7 @@ export function RepeatComboAction(props: {
   combo?: ComboPackage;
   previous: SessionComboApplication;
   options: SellableInventoryOption[];
-  onRepeat: (choices: Record<string, string[]>) => boolean | undefined;
+  onRepeat: (choices: Record<string, string[]>) => boolean | Promise<boolean> | undefined;
 }) {
   const [choices, setChoices] = useState<Record<string, string[]> | null>(null);
   const { combo, options } = props;
@@ -41,7 +41,11 @@ export function RepeatComboAction(props: {
     <div className="button-row field-span-full">
       <button className="secondary-button" type="button" onClick={() => setChoices(null)}>Cancel</button>
       <button className="primary-button" type="button" disabled={!resolveComboChoiceSelections(combo, options, choices)}
-        onClick={() => { if (props.onRepeat(choices)) setChoices(null); }}>Confirm Repeat</button>
+        onClick={async () => {
+          const result = props.onRepeat(choices);
+          const committed = result instanceof Promise ? await result : result;
+          if (committed) setChoices(null);
+        }}>Confirm Repeat</button>
     </div>
   </div>;
 }

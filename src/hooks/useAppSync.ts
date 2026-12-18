@@ -45,6 +45,7 @@ function ensureProfileInAppData(appData: AppData, profile: RemoteProfile): AppDa
 }
 
 export function useAppSync(params: {
+  saveLocal?: (value: AppData) => Promise<void>;
   backendConfigured: boolean;
   online: boolean;
   activeUserId: string | null;
@@ -234,7 +235,10 @@ export function useAppSync(params: {
 
   useEffect(() => {
     if (!backendConfigured) {
-      saveAppData(appData);
+      if (!params.saveLocal) saveAppData(appData);
+      else void params.saveLocal(appData).catch(error => {
+        setRemoteError(error instanceof Error ? error.message : "Unable to save locally.");
+      });
       return;
     }
     if (!allowFullAppDataPersist) {

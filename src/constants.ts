@@ -18,6 +18,7 @@ export const DEFAULT_EXPENSE_CATEGORIES = ["Utilities", "Rent", "Internet", "Sal
 
 export const tabsByRole: Record<Role, Array<{ id: TabId; label: string }>> = {
   admin: [
+    { id: "pos", label: "POS" },
     { id: "dashboard", label: "Live Dashboard" },
     { id: "sale", label: "Consumables Tab" },
     { id: "inventory", label: "Inventory" },
@@ -30,6 +31,7 @@ export const tabsByRole: Record<Role, Array<{ id: TabId; label: string }>> = {
     { id: "users", label: "Users" }
   ],
   manager: [
+    { id: "pos", label: "POS" },
     { id: "dashboard", label: "Live Dashboard" },
     { id: "sale", label: "Consumables Tab" },
     { id: "inventory", label: "Inventory" },
@@ -39,6 +41,7 @@ export const tabsByRole: Record<Role, Array<{ id: TabId; label: string }>> = {
     { id: "settings", label: "Settings" }
   ],
   receptionist: [
+    { id: "pos", label: "POS" },
     { id: "dashboard", label: "Live Dashboard" },
     { id: "sale", label: "Consumables Tab" },
     { id: "bills", label: "Bill Register" },
@@ -48,7 +51,8 @@ export const tabsByRole: Record<Role, Array<{ id: TabId; label: string }>> = {
 
 /** All tabs that can be granted to a user beyond their role default. */
 export const ALL_TABS: Array<{ id: TabId; label: string }> = [
-  { id: "dashboard", label: "Live Dashboard" },
+  { id: "pos", label: "POS" },
+    { id: "dashboard", label: "Live Dashboard" },
   { id: "sale", label: "Consumables Tab" },
   { id: "inventory", label: "Inventory" },
   { id: "bills", label: "Bill Register" },

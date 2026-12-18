@@ -3,6 +3,8 @@ import type { ComboPackage, SellableInventoryOption } from "../types";
 import { currency, resolveComboChoiceSelections, resolveComboFixedSelections } from "../utils";
 
 interface Props {
+  initialCombo?: ComboPackage;
+  onDismiss?: () => void;
   combos: ComboPackage[];
   options: SellableInventoryOption[];
   disabled: boolean;
@@ -10,14 +12,19 @@ interface Props {
   apply: (combo: ComboPackage, choices: Record<string, string[]>) => Promise<string | undefined>;
 }
 
-export function SessionFoodComboPicker({ combos, options, disabled, available, apply }: Props) {
-  const [open, setOpen] = useState(false);
-  const [selected, setSelected] = useState("");
+const identity = (c: ComboPackage) => JSON.stringify([c.id, c.definitionRevision, c.updatedAt]);
+
+export function SessionFoodComboPicker({ combos, options, disabled, available, apply, initialCombo, onDismiss }: Props) {
+  const [open, setOpen] = useState(Boolean(initialCombo));
+  const [selected, setSelected] = useState(initialCombo ? identity(initialCombo) : "");
+  const dismiss = () => {
+    setOpen(false);
+    onDismiss?.();
+  };
   const [choices, setChoices] = useState<Record<string, string[]>>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const inFlight = useRef(false);
-  const identity = (c: ComboPackage) => JSON.stringify([c.id, c.definitionRevision, c.updatedAt]);
   const combo = combos.find(c => identity(c) === selected);
   const fixed = combo && resolveComboFixedSelections(combo, options);
   const groups = combo && resolveComboChoiceSelections(combo, options, choices);
@@ -37,7 +44,7 @@ export function SessionFoodComboPicker({ combos, options, disabled, available, a
     try {
       const failure = await apply(combo, choices);
       if (failure) setError(failure);
-      else setOpen(false);
+      else dismiss();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Unable to apply combo.");
     } finally {
@@ -69,6 +76,6 @@ export function SessionFoodComboPicker({ combos, options, disabled, available, a
     {shortage && <span role="status">Insufficient stock for these selections.</span>}
     {error && <span role="alert">{error}</span>}
     <button type="submit" className="primary-button" disabled={busy || disabled || !groups || !fixed || shortage}>Apply combo</button>
-    <button type="button" className="ghost-button" disabled={busy} onClick={() => setOpen(false)}>Cancel</button>
+    <button type="button" className="ghost-button" disabled={busy} onClick={dismiss}>Cancel</button>
   </form>;
 }

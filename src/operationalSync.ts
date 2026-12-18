@@ -386,6 +386,7 @@ export interface OperationalMutation {
   taxAssignment?: InventoryTaxAssignment;
   organizationId?: string;
   // Pinned when the command is created so retries retain the same server contract.
+  requiresReview?: boolean;
   hopRevision?: string;
   hopLtpOutcome?: LtpOutcome;
   rejectionRevision?: string;
@@ -489,16 +490,31 @@ export function findPendingInventoryCreation(
       (entry.payload as InventoryItemCreationPayload).item.name.toLowerCase() === name.toLowerCase()));
 }
 
+// Never infer a venue or a base revision for work saved by older clients.
+// Keep the intent for exact receipt lookup or supervised reconciliation.
+export function reviewStoredOrder(entry: OperationalMutation): OperationalMutation {
+  if (entry.entityType !== "session" && entry.entityType !== "customer_tab") return entry;
+  const missingRevision = entry.kind === "hopSession" ? !entry.hopRevision?.trim()
+    : (entry.kind === "rejectSession" || entry.kind === "rejectCustomerTab") && !entry.rejectionRevision?.trim();
+  if (entry.organizationId && !missingRevision && !entry.requiresReview) return entry;
+  return { ...entry, requiresReview: true, status: "failed", retryPolicy: "manual", optimistic: false,
+    acknowledgementRequired: true,
+    failureReason: "Earlier action needs review. Check the original till and server record before repeating it." };
+}
+
 export function hasPinnedOperationalCommand(mutation: OperationalMutation): boolean {
+  if (mutation.requiresReview) return true;
   return mutation.kind === "frameSession" || mutation.kind === "applySessionConsumablesCombo" || isExpenseTemplateCommand(mutation.kind) || isExpenseCommand(mutation.kind) || (mutation.kind === "applyCustomerTabCombo" && mutation.confirmTabCombo === true) || mutation.kind === "setComboAvailability" || mutation.kind === "saveComboDefinition" || mutation.kind === "createInventoryItem" || mutation.kind === "setInventoryItemAvailability" || mutation.kind === "recordInventoryStockMovement" || mutation.kind === "editInventoryItem" || (mutation.kind === "hopSession" && Boolean(mutation.hopRevision)) ||
     ((mutation.kind === "rejectSession" || mutation.kind === "rejectCustomerTab") && Boolean(mutation.rejectionRevision));
 }
 
 export function canRetryFromSyncPanel(mutation: OperationalMutation): boolean {
+  if (mutation.requiresReview) return false;
   return mutation.status === "failed" && (mutation.retryPolicy !== "manual" || hasPinnedOperationalCommand(mutation));
 }
 
 export function isOperationalMutationSyncable(mutation: OperationalMutation) {
+  if (mutation.requiresReview) return false;
   return (
     mutation.status === "pending" ||
     (mutation.status === "failed" && mutation.retryPolicy !== "manual")
@@ -1189,6 +1205,10 @@ export function applyOperationalMutation(
 type OperationalViewer = { userId?: string | null; organizationId?: string };
 
 export function canViewPendingMutation(mutation: OperationalMutation, viewer?: OperationalViewer) {
+  if (mutation.requiresReview) return Boolean(viewer?.organizationId && viewer.userId && mutation.userId === viewer.userId && (!mutation.organizationId || mutation.organizationId === viewer.organizationId));
+  if ((mutation.entityType === "session" || mutation.entityType === "customer_tab") && mutation.organizationId) {
+    return mutation.userId === viewer?.userId && mutation.organizationId === viewer.organizationId;
+  }
   if (mutation.kind !== "frameSession" && mutation.kind !== "applySessionConsumablesCombo" && !isExpenseTemplateCommand(mutation.kind) && !isExpenseCommand(mutation.kind) && !(mutation.kind === "applyCustomerTabCombo" && mutation.confirmTabCombo)) return true;
   return Boolean(viewer?.userId && viewer.organizationId &&
     mutation.userId === viewer.userId && mutation.organizationId === viewer.organizationId);
@@ -1291,7 +1311,7 @@ export function savePendingOperationalMutations(mutations: OperationalMutation[]
   try {
     window.localStorage.setItem(PENDING_OPERATION_STORAGE_KEY, JSON.stringify(mutations));
   } catch (error) {
-    if (durable) throw new Error("Browser storage is unavailable. Free space or allow site storage before submitting the template.");
+    if (durable) throw new Error("Browser storage is unavailable. Free space or allow site storage before submitting this action.");
     console.warn("Unable to cache pending operational mutations locally.", error);
   }
 }

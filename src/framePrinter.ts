@@ -1,3 +1,4 @@
+import { useReceiptPreview } from "./printerTransport";
 import type { Frame } from "./frames";
 import { allocateFrames } from "./frameSettlement";
 export type FramePrintState = "accepted" | "unavailable" | "unsupported" | "unsent" | "uncertain";
@@ -13,6 +14,7 @@ export function framePrintJob(frames: Frame[], id: string = crypto.randomUUID())
   })) };
 }
 export async function printFrameJob(job: FramePrintJob): Promise<FramePrintState> {
+  if (useReceiptPreview()) return "unavailable";
   const options: RequestInit = { cache: "no-store", credentials: "omit", redirect: "error" };
   let token: string;
   try {

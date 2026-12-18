@@ -197,6 +197,7 @@ export interface RemoteDataGateway {
   ): Promise<number>;
   reconcileRecurringReport?(org: string, signal: AbortSignal): Promise<Pick<AppData, "expenseTemplates" | "expenseTemplateOverrides"> | undefined>;
   getRecurringExpenseData?(org: string | undefined): Pick<AppData, "expenseTemplates" | "expenseTemplateOverrides"> | undefined;
+  refreshOrders?(org: string, ids: {sessionIds: string[]; customerTabIds: string[]}): Promise<RemoteAppDataSnapshot>;
   refreshExpenseTemplate?(organizationId: string, id: string): Promise<ExpenseTemplate | null>;
   commitOperationalMutation?(mutation: OperationalMutation): Promise<OperationalRpcCommitResult>;
   commitFinancialCheckout?(patch: FinancialCheckoutPatch): Promise<FinancialCheckoutCommitResult>;

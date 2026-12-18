@@ -1,3 +1,4 @@
+import { transactionProfileEnabled } from "./featureFlags";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { getSupabaseClient } from "../backend";
 import { rememberNormalizedOrganizationId } from "./normalizedOrganization";
@@ -139,7 +140,14 @@ interface ComboChoiceOptionRow {
   option_id: string;
 }
 
+const sessionFields = "id, station_id, station_name_snapshot, mode, started_at, ended_at, status, customer_id, customer_name, customer_phone, play_mode, ltp_eligible, ltp_outcome, ltp_discount_applied, pricing_snapshot, frame_state, pause_log_ids, continued_from_session_ids, closed_bill_id, close_disposition, close_reason, raw_data, created_at, updated_at";
+const sessionReadColumns = transactionProfileEnabled ? `order_owner,${sessionFields}` as const : sessionFields;
+
+const tabFields = "id, customer_id, customer_name, customer_phone, status, opened_at, closed_at, continued_from_session_ids, closed_bill_id, close_disposition, close_reason, raw_data, created_at, updated_at";
+const tabReadColumns = transactionProfileEnabled ? `order_owner,${tabFields}` as const : tabFields;
+
 interface SessionRow {
+  order_owner?: string | null;
   frame_state?: import("../frames").FrameState;
   updated_at?: string;
   id: string;
@@ -213,6 +221,7 @@ interface SessionComboApplicationRow extends ComboApplicationRow {
 }
 
 interface CustomerTabRow {
+  order_owner?: string | null;
   updated_at?: string;
   id: string;
   customer_id: string | null;
@@ -786,6 +795,7 @@ function mapNormalizedSession(
   return {
     id: row.id,
     stationId: toStringValue(raw.stationId, row.station_id ?? ""),
+    orderOwnerId: row.order_owner ?? undefined,
     remoteRevision: row.updated_at,
     frameState: row.frame_state ?? undefined,
     stationNameSnapshot: toStringValue(raw.stationNameSnapshot, row.station_name_snapshot ?? ""),
@@ -841,6 +851,7 @@ function mapNormalizedCustomerTab(
   const raw = toRecord(row.raw_data);
   return {
     id: row.id,
+    orderOwnerId: row.order_owner ?? undefined,
     remoteRevision: row.updated_at,
     customerId: toOptionalString(raw.customerId) ?? toOptionalString(row.customer_id),
     customerName: toStringValue(raw.customerName, row.customer_name),
@@ -1110,8 +1121,8 @@ export async function loadNormalizedActiveOrganization(client: SupabaseClient = 
   return organization;
 }
 
-export async function loadNormalizedConfigData(client: SupabaseClient = getSupabaseClient()): Promise<NormalizedConfigData> {
-  const organization = await loadNormalizedActiveOrganization(client);
+export async function loadNormalizedConfigData(client: SupabaseClient = getSupabaseClient(), selected?: OrganizationRow): Promise<NormalizedConfigData> {
+  const organization = selected ?? await loadNormalizedActiveOrganization(client);
 
   const organizationId = organization.id;
   const [inventoryCategories, stations, pricingRules] = await Promise.all([
@@ -1468,9 +1479,7 @@ export async function loadNormalizedLiveData(
     readMany<SessionRow>(
       client
         .from("sessions")
-        .select(
-          "id, station_id, station_name_snapshot, mode, started_at, ended_at, status, customer_id, customer_name, customer_phone, play_mode, ltp_eligible, ltp_outcome, ltp_discount_applied, pricing_snapshot, frame_state, pause_log_ids, continued_from_session_ids, closed_bill_id, close_disposition, close_reason, raw_data, created_at, updated_at"
-        )
+        .select<string, SessionRow>(sessionReadColumns)
         .eq("organization_id", organizationId)
         .or("status.neq.closed,and(status.eq.closed,close_disposition.eq.hopped,closed_bill_id.is.null)")
         .order("started_at", { ascending: false })
@@ -1480,9 +1489,7 @@ export async function loadNormalizedLiveData(
     readMany<CustomerTabRow>(
       client
         .from("customer_tabs")
-        .select(
-          "id, customer_id, customer_name, customer_phone, status, opened_at, closed_at, continued_from_session_ids, closed_bill_id, close_disposition, close_reason, raw_data, created_at, updated_at"
-        )
+        .select<string, CustomerTabRow>(tabReadColumns)
         .eq("organization_id", organizationId)
         .eq("status", "open")
         .order("opened_at", { ascending: false })
@@ -1642,9 +1649,7 @@ export async function loadNormalizedLiveDataByIds(
       ? readMany<SessionRow>(
           client
             .from("sessions")
-            .select(
-              "id, station_id, station_name_snapshot, mode, started_at, ended_at, status, customer_id, customer_name, customer_phone, play_mode, ltp_eligible, ltp_outcome, ltp_discount_applied, pricing_snapshot, frame_state, pause_log_ids, continued_from_session_ids, closed_bill_id, close_disposition, close_reason, raw_data, created_at, updated_at"
-            )
+            .select<string, SessionRow>(sessionReadColumns)
             .eq("organization_id", organizationId)
             .in("id", sessionIds),
           "loading normalized changed sessions"
@@ -1654,9 +1659,7 @@ export async function loadNormalizedLiveDataByIds(
       ? readMany<CustomerTabRow>(
           client
             .from("customer_tabs")
-            .select(
-              "id, customer_id, customer_name, customer_phone, status, opened_at, closed_at, continued_from_session_ids, closed_bill_id, close_disposition, close_reason, raw_data, created_at, updated_at"
-            )
+            .select<string, CustomerTabRow>(tabReadColumns)
             .eq("organization_id", organizationId)
             .in("id", customerTabIds),
           "loading normalized changed customer tabs"
@@ -1751,6 +1754,7 @@ export async function loadNormalizedLiveDataByIds(
 }
 
 export async function loadNormalizedAppDataOverlay(params: {
+  selectedOrganization?: OrganizationRow;
   normalizedConfigReads: boolean;
   normalizedCatalogReads: boolean;
   normalizedComboReads: boolean;
@@ -1762,7 +1766,7 @@ export async function loadNormalizedAppDataOverlay(params: {
   let organizationId: string | undefined;
 
   if (params.normalizedConfigReads) {
-    const configData = await loadNormalizedConfigData(client);
+    const configData = await loadNormalizedConfigData(client, params.selectedOrganization);
     organizationId = configData.organizationId;
     overlay.businessProfile = configData.businessProfile;
     overlay.inventoryCategories = configData.inventoryCategories;

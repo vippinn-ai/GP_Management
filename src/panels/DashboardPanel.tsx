@@ -1,4 +1,4 @@
-import { type Dispatch, type FormEvent, type SetStateAction, useEffect, useState } from "react";
+import { type Dispatch, type FormEvent, type SetStateAction } from "react";
 import type {
   CheckoutState,
   Customer,
@@ -21,32 +21,10 @@ import { CustomerAutocompleteFields, type CustomerAutocompleteSuggestionProps } 
 import { ActivityEventRow } from "../components/ActivityEventRow";
 import type { ActivityEvent } from "../dataGateway/activityFeed";
 
-const PAUSE_OVERTIME_MS = 10 * 60 * 1000;
-
-function usePauseClock() {
-  const [nowMs, setNowMs] = useState(() => Date.now());
-  useEffect(() => {
-    const id = setInterval(() => setNowMs(Date.now()), 30_000);
-    return () => clearInterval(id);
-  }, []);
-  return nowMs;
-}
-
-function getPauseInfo(session: Session | undefined, sessionPauseLogs: SessionPauseLog[], nowMs: number) {
-  if (!session || session.status !== "paused") {
-    return { isOvertime: false, elapsedText: "" };
-  }
-  const openLog = sessionPauseLogs.find((log) => log.sessionId === session.id && !log.resumedAt);
-  if (!openLog) {
-    return { isOvertime: false, elapsedText: "" };
-  }
-  const elapsedMs = nowMs - new Date(openLog.pausedAt).getTime();
-  const minutes = Math.floor(elapsedMs / 60_000);
-  const elapsedText = minutes < 1 ? "Paused <1m" : `Paused ${minutes}m`;
-  return { isOvertime: elapsedMs >= PAUSE_OVERTIME_MS, elapsedText };
-}
+import { getPauseInfo, usePauseClock } from "./pauseClock";
 
 export function DashboardPanel(props: {
+  canEditOrder: (record: Session | CustomerTab) => boolean;
   stations: Station[];
   openCustomerTabs: CustomerTab[];
   recentActivity: ActivityEvent[];
@@ -91,6 +69,7 @@ export function DashboardPanel(props: {
   onSetManageSessionId: (sessionId: string) => void;
   onSetShowStartSessionModal: (show: boolean) => void;
   onToggleSessionPause: (sessionId: string, pause: boolean) => void;
+  rejectionStatus?: (type: "session" | "customer_tab", id: string) => string | undefined;
   onRejectSession: (sessionId: string) => void;
   onOpenSessionCheckout: (sessionId: string) => void;
   onOpenCustomerTabWorkspace: (tabId: string) => void;
@@ -133,6 +112,14 @@ export function DashboardPanel(props: {
               ].map((entry) => {
                 if ("customerName" in entry) {
                   const tab = entry;
+                  const rejection = tab && props.rejectionStatus?.("customer_tab", tab.id);
+                  if (rejection) return (
+                    <article key={tab.id} className="station-card is-active customer-tab-live-card">
+                      <h3>{tab.customerName}</h3>
+                      <p role="status">{rejection}</p>
+                    </article>
+                  );
+                  const readOnly = !props.canEditOrder(tab);
                   const prevHopTotal = props.getPreviousHopTotalForCustomerTab(tab);
                   const pendingDue = props.getPendingDueForCustomerTab(tab);
                   const combinedTotal = props.getCustomerTabTotal(tab) + prevHopTotal + pendingDue;
@@ -147,9 +134,9 @@ export function DashboardPanel(props: {
                       <div className="station-card-header">
                         <div>
                           <h3>{tab.customerName}</h3>
-                          <p>Consumables tab</p>
+                          <p>Consumables tab{readOnly && " · View only"}</p>
                         </div>
-                        <button className="ghost-button" type="button" onClick={() => props.onOpenCustomerTabWorkspace(tab.id)}>Manage</button>
+                        <button disabled={readOnly} className="ghost-button" type="button" onClick={() => props.onOpenCustomerTabWorkspace(tab.id)}>Manage</button>
                       </div>
                       <div className="station-metrics">
                         <div><span className="muted">Opened</span><strong>{formatTime(tab.createdAt)}</strong></div>
@@ -161,15 +148,23 @@ export function DashboardPanel(props: {
                         <div><span className="muted">Items</span><strong>{`${combinedItems}`}</strong></div>
                       </div>
                       <div className="button-row">
-                        <button className="secondary-button" type="button" onClick={() => props.onOpenCustomerTabWorkspace(tab.id)}>Manage Items</button>
-                        <button className="primary-button" type="button" onClick={() => props.onBeginCustomerTabCheckoutById(tab.id)}>Close Bill</button>
-                        <button className="ghost-button danger" type="button" onClick={() => props.onRejectCustomerTab(tab.id)}>Reject</button>
+                        <button disabled={readOnly} className="secondary-button" type="button" onClick={() => props.onOpenCustomerTabWorkspace(tab.id)}>Manage Items</button>
+                        <button disabled={readOnly} className="primary-button" type="button" onClick={() => props.onBeginCustomerTabCheckoutById(tab.id)}>Close Bill</button>
+                        <button disabled={readOnly} className="ghost-button danger" type="button" onClick={() => props.onRejectCustomerTab(tab.id)}>Reject</button>
                       </div>
                     </article>
                   );
                 }
                 const station = entry;
                 const session = props.getActiveSessionForStation(station.id);
+                const rejection = session && props.rejectionStatus?.("session", session.id);
+                if (rejection) return (
+                  <article key={station.id} className="station-card is-active ">
+                    <h3>{station.name}</h3>
+                    <p role="status">{rejection}</p>
+                  </article>
+                );
+                const readOnly = Boolean(session && !props.canEditOrder(session));
                 const isBillingFrozen =
                   session &&
                   checkoutState?.mode === "session" &&
@@ -181,10 +176,10 @@ export function DashboardPanel(props: {
                     <div className="station-card-header">
                       <div>
                         <h3>{station.name}</h3>
-                        <p>{session ? (isBillingFrozen ? "Billing" : session.status === "paused" ? "Paused" : "Running") : "Available"}</p>
+                        <p>{session ? (isBillingFrozen ? "Billing" : session.status === "paused" ? "Paused" : "Running") : "Available"}{readOnly && " · View only"}</p>
                         {elapsedText && <p className="pause-elapsed">{elapsedText}{isOvertime ? " — resume now!" : ""}</p>}
                       </div>
-                      <button
+                      <button disabled={readOnly}
                         className={session ? "ghost-button" : "station-start-link"}
                         type="button"
                         onClick={() =>
@@ -230,7 +225,7 @@ export function DashboardPanel(props: {
                           );
                         })()}
                         <div className="button-row">
-                          <button
+                          <button disabled={readOnly}
                             className="secondary-button"
                             type="button"
                             onClick={() => props.onSetManageSessionId(session.id)}
@@ -239,18 +234,18 @@ export function DashboardPanel(props: {
                           </button>
                           {session.mode === "timed" &&
                             (session.status === "active" ? (
-                              <button type="button" onClick={() => props.onToggleSessionPause(session.id, true)}>
+                              <button disabled={readOnly} type="button" onClick={() => props.onToggleSessionPause(session.id, true)}>
                                 Pause
                               </button>
                             ) : (
-                              <button type="button" onClick={() => props.onToggleSessionPause(session.id, false)}>
+                              <button disabled={readOnly} type="button" onClick={() => props.onToggleSessionPause(session.id, false)}>
                                 Resume
                               </button>
                             ))}
-                          <button className="ghost-button danger" type="button" onClick={() => props.onRejectSession(session.id)}>
+                          <button disabled={readOnly} className="ghost-button danger" type="button" onClick={() => props.onRejectSession(session.id)}>
                             Reject
                           </button>
-                          <button className="primary-button" type="button" onClick={() => props.onOpenSessionCheckout(session.id)}>
+                          <button disabled={readOnly} className="primary-button" type="button" onClick={() => props.onOpenSessionCheckout(session.id)}>
                             Close Bill
                           </button>
                         </div>

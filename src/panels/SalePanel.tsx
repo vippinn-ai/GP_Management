@@ -18,6 +18,7 @@ export function SalePanel(props: {
   customerTabSearch: string;
   customerTabDraft: CustomerTabDraft;
   openCustomerTabs: CustomerTab[];
+  readOnly: boolean;
   selectedCustomerTab: CustomerTab | null;
   selectedCustomerTabPreviousHops: Session[];
   selectedCustomerTabPendingBills: Bill[];
@@ -38,6 +39,7 @@ export function SalePanel(props: {
   onUpdateCustomerTabItemQuantity: (customerTabId: string, lineId: string, quantity: number) => void;
   onRemoveItemFromCustomerTab: (customerTabId: string, lineId: string) => void;
   onBeginEditCustomerTabDetails: (tab: CustomerTab) => void;
+  rejectionStatus?: (id: string) => string | undefined;
   onRejectCustomerTab: (tabId: string) => void;
   onBeginCustomerTabCheckout: () => void;
   onSaveCustomerTabDetails: (event: FormEvent<HTMLFormElement>) => void;
@@ -69,7 +71,7 @@ export function SalePanel(props: {
     previousHopTotal > 0 ? "previous sessions" : "",
     previousPendingDue > 0 ? "previous dues" : ""
   ].filter(Boolean).join(" + ");
-  const hasSelectedTab = Boolean(selectedCustomerTab);
+  const hasSelectedTab = Boolean(selectedCustomerTab) && !props.readOnly;
 
   function selectCustomerTab(tab: CustomerTab) {
     props.onSelectCustomerTab(tab.id);
@@ -114,7 +116,7 @@ export function SalePanel(props: {
           <div className={`active-tab-banner ${selectedCustomerTab ? "is-selected" : "is-empty"}`}>
             <div>
               <span className="active-tab-kicker">Adding to</span>
-              <h2>{selectedCustomerTab ? selectedCustomerTab.customerName : "No customer tab selected"}</h2>
+              <h2>{selectedCustomerTab ? selectedCustomerTab.customerName : "No customer tab selected"}{props.readOnly && " · View only"}</h2>
               <p>
                 {selectedCustomerTab
                   ? [
@@ -142,9 +144,11 @@ export function SalePanel(props: {
                       key={tab.id}
                       type="button"
                       className={`tab-chip ${selectedCustomerTab?.id === tab.id ? "is-active" : ""}`}
+                      disabled={Boolean(props.rejectionStatus?.(tab.id))}
                       onClick={() => selectCustomerTab(tab)}
                     >
                       <strong>{tab.customerName}</strong>
+                      {props.rejectionStatus?.(tab.id) && <span role="status">{props.rejectionStatus(tab.id)}</span>}
                       <span>{tab.customerPhone || "No phone"}</span>
                       {props.getPendingDueForCustomerTab(tab) > 0 && (
                         <span className="pending-amount">Previous dues {currency(props.getPendingDueForCustomerTab(tab))}</span>
@@ -187,7 +191,7 @@ export function SalePanel(props: {
                       <button
                         className="primary-button"
                         type="button"
-                        disabled={!selectedCustomerTab}
+                        disabled={!hasSelectedTab}
                         onClick={() => applyCombo(combo)}
                       >
                         Apply
@@ -208,7 +212,7 @@ export function SalePanel(props: {
                             <select
                               key={`${group.id}-${index}`}
                               value={selectedValues[index] ?? ""}
-                              disabled={!selectedCustomerTab}
+                              disabled={!hasSelectedTab}
                               onChange={(event) => setComboChoice(combo.id, group.id, index, event.target.value)}
                             >
                               <option value="">Choose option {index + 1}</option>
@@ -308,9 +312,11 @@ export function SalePanel(props: {
                   key={tab.id}
                   type="button"
                   className={`tab-chip ${selectedCustomerTab?.id === tab.id ? "is-active" : ""}`}
+                  disabled={Boolean(props.rejectionStatus?.(tab.id))}
                   onClick={() => selectCustomerTab(tab)}
                 >
                   <strong>{tab.customerName}</strong>
+                  {props.rejectionStatus?.(tab.id) && <span role="status">{props.rejectionStatus(tab.id)}</span>}
                   <span>{tab.customerPhone || "No phone"}</span>
                   {props.getPendingDueForCustomerTab(tab) > 0 && (
                     <span className="pending-amount">Previous dues {currency(props.getPendingDueForCustomerTab(tab))}</span>
@@ -397,7 +403,7 @@ export function SalePanel(props: {
                       value={item.quantity}
                       min={1}
                       defaultValue={1}
-                      disabled={isComboIncluded}
+                      disabled={props.readOnly || isComboIncluded}
                       onValueChange={(value) => props.onUpdateCustomerTabItemQuantity(selectedCustomerTab.id, item.id, value)}
                     />
                   </label>
@@ -406,7 +412,7 @@ export function SalePanel(props: {
                     {isComboIncluded ? (
                       <span className="muted">Included</span>
                     ) : (
-                      <button className="ghost-button danger" type="button" onClick={() => props.onRemoveItemFromCustomerTab(selectedCustomerTab.id, item.id)}>
+                      <button className="ghost-button danger" type="button" disabled={props.readOnly} onClick={() => props.onRemoveItemFromCustomerTab(selectedCustomerTab.id, item.id)}>
                         Remove
                       </button>
                     )}
@@ -422,17 +428,17 @@ export function SalePanel(props: {
                 {liveTotalDetail && <small className="muted">Includes {liveTotalDetail}</small>}
               </div>
               <div className="button-row">
-                {selectedCustomerTab && canEditCustomerTabDetails && (
+                {hasSelectedTab && selectedCustomerTab && canEditCustomerTabDetails && (
                   <button className="secondary-button" type="button" onClick={() => props.onBeginEditCustomerTabDetails(selectedCustomerTab)}>
                     Edit Tab Details
                   </button>
                 )}
-                {selectedCustomerTab && (
+                {hasSelectedTab && selectedCustomerTab && (
                   <button className="ghost-button danger" type="button" onClick={() => props.onRejectCustomerTab(selectedCustomerTab.id)}>
                     Reject Tab
                   </button>
                 )}
-                <button className="primary-button" type="button" onClick={props.onBeginCustomerTabCheckout}>
+                <button className="primary-button" type="button" disabled={!hasSelectedTab} onClick={props.onBeginCustomerTabCheckout}>
                   Proceed to Checkout
                 </button>
               </div>

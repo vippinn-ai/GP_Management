@@ -1,3 +1,5 @@
+export const transactionProfileEnabled = import.meta.env.VITE_BACKEND_TRANSACTION_PROFILE?.trim() === "f13.1";
+
 export interface BackendFeatureFlags {
   normalizedBootstrap: boolean;
   normalizedConfigReads: boolean;
@@ -106,6 +108,22 @@ export function resolveBackendFeatureFlags(
     ...resolved,
     ...overrides
   };
+  // One explicit build profile prevents partial activation of dependent routes.
+  const profile = env.VITE_BACKEND_TRANSACTION_PROFILE?.trim();
+  if (profile && profile !== "f13.1") throw new Error("Unknown backend transaction profile.");
+  if (profile === "f13.1") {
+    merged.normalizedGameHop = true;
+    merged.normalizedSessionRejection = true;
+    merged.normalizedTabRejection = true;
+    merged.normalizedCatalogReads = true;
+    merged.normalizedComboReads = true;
+    merged.normalizedCatalogEdit = true;
+    merged.normalizedInventoryCreation = true;
+    merged.normalizedInventoryAvailability = true;
+    merged.normalizedStockMovement = true;
+    merged.normalizedComboDefinition = true;
+    merged.normalizedComboAvailability = true;
+  }
   if (merged.normalizedGameHop && !(merged.normalizedBootstrap && merged.normalizedLiveReads && merged.normalizedRealtime && merged.rpcOperationalWrites && merged.financialRpcV2)) {
     throw new Error("Normalized game hop requires normalized startup, live reads, realtime, operational writes and financial v2.");
   }

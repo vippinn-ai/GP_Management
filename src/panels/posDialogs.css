@@ -1,0 +1,116 @@
+.modal-card.pos-dialog {
+  --pos-space: 20px;
+  max-height: 94dvh;
+  padding: 0 var(--pos-space);
+  border-radius: 20px;
+  background: white;
+  color: #173d33;
+  scroll-padding-block: 90px 110px;
+  overscroll-behavior: contain;
+}
+
+.pos-dialog > .modal-header,
+.pos-dialog > .pos-dialog-actions {
+  position: sticky;
+  z-index: 4;
+  margin-inline: calc(-1 * var(--pos-space));
+  padding: 12px var(--pos-space);
+  background: white;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.pos-dialog > .modal-header {
+  top: 0;
+  border-bottom: 1px solid #d8e4df;
+}
+
+.pos-dialog > .modal-header h2 {
+  margin: 0;
+  font-size: 21px;
+}
+
+.pos-dialog > .pos-dialog-actions {
+  bottom: 0;
+  justify-content: flex-end;
+  margin-top: 16px;
+  border-top: 1px solid #d8e4df;
+  box-shadow: 0 -5px 14px #143e300a;
+}
+
+.pos-dialog button,
+.pos-dialog select,
+.pos-dialog input:not([type="checkbox"], [type="radio"]) {
+  min-height: 46px;
+}
+
+.pos-dialog input[type="checkbox"] {
+  width: 20px;
+  height: 20px;
+  accent-color: #17664f;
+}
+
+.pos-checkout-mode {
+  display: flex;
+  gap: 4px;
+  padding: 4px;
+  background: #edf4f0;
+  border-radius: 14px;
+}
+
+.pos-checkout-mode button {
+  background: transparent;
+  color: #245b49;
+  font-weight: 700;
+  padding-inline: 24px;
+  border: 0;
+  border-radius: 10px;
+}
+
+.pos-checkout-mode button[aria-pressed="true"],
+.pos-dialog > .pos-dialog-actions > .primary-button {
+  color: white;
+  background: #17664f;
+}
+
+.pos-checkout-total {
+  margin-right: auto;
+  display: flex;
+  gap: 10px;
+  align-items: baseline;
+  flex-wrap: wrap;
+}
+
+.pos-checkout-total strong {
+  font-size: 20px;
+}
+
+.pos-checkout-total span {
+  color: #476359;
+  font-weight: 600;
+}
+
+.pos-dialog > .form-grid {
+  margin-block: 14px;
+}
+
+@media (max-width: 720px) {
+  .modal-card.pos-dialog {
+    --pos-space: 12px;
+  }
+
+  .pos-dialog > .modal-header,
+  .pos-dialog > .pos-dialog-actions {
+    position: static;
+  }
+}
+
+.pos-dialog .primary-button {
+  min-height: 48px;
+}
+
+.pos-dialog .customer-suggestion-list {
+  position: static;
+}

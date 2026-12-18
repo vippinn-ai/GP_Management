@@ -1,3 +1,8 @@
+import { receiptQuery } from "./dataGateway/orderRecovery";
+import { nextWrites, orderKey } from "./orderDispatch";
+import { ShiftTransfer } from "./components/ShiftTransfer";
+import { transactionProfileEnabled } from "./dataGateway/featureFlags";
+import { createRejectionDispatcher, isScopedRejection, rejectionFor } from "./rejectionDispatch";
 import { billPriceDisclosure } from "./billPriceDisclosure";
 import { FrameCheckoutReconciliation } from "./components/FrameCheckoutReconciliation";
 import { reconcileFrame } from "./dataGateway/frameReceipt";
@@ -14,6 +19,7 @@ import { SessionFoodComboPicker } from "./components/SessionFoodComboPicker";
 import { RepeatComboAction } from "./components/RepeatComboAction";
 import { DraftReceiptPreview } from "./components/DraftReceiptPreview";
 import { Modal } from "./components/Modal";
+import "./panels/posDialogs.css";
 import { LoadingOverlay } from "./components/LoadingOverlay";
 import { AppLoadingScreen } from "./components/AppLoadingScreen";
 import { LoginScreen } from "./components/LoginScreen";
@@ -30,6 +36,7 @@ import { InventoryPanel } from "./panels/InventoryPanel";
 import { CustomersPanel } from "./panels/CustomersPanel";
 import { ReportsPanel } from "./panels/ReportsPanel";
 import { SalePanel } from "./panels/SalePanel";
+import { PosPanel, type PosOrder } from "./panels/PosPanel";
 import { DashboardPanel } from "./panels/DashboardPanel";
 import { BillRegisterPanel } from "./panels/BillRegisterPanel";
 import { ActivityPanel } from "./panels/ActivityPanel";
@@ -44,6 +51,7 @@ import {
 import { calculateSessionCharge } from "./pricing";
 import {
   clearStoredAppData,
+  createLocalOrderStore,
   hasStoredAppData,
   loadAppData,
   saveAppData,
@@ -56,6 +64,7 @@ import {
   adminToggleUserActiveRemote,
   adminUpdateUserRemote,
   fetchCurrentProfile,
+  getSupabaseClient,
   isBackendConfigured,
   type RemoteAppDataSnapshot,
   signInWithUsername,
@@ -240,6 +249,7 @@ import {
   findPendingInventoryCreation,
   isOperationalMutationSyncable,
   loadPendingOperationalMutations,
+  reviewStoredOrder,
   reconcileOperationalServerIdentity,
   rebasePendingMutations,
   savePendingOperationalMutations,
@@ -492,7 +502,9 @@ function showLiveSyncAlert(message: string) {
 
 export default function App() {
   const backendConfigured = isBackendConfigured();
+  const hostedOrders = backendConfigured && transactionProfileEnabled;
   setFullAppDataCacheEnabled(!backendConfigured);
+  const [localStore] = useState(() => backendConfigured ? null : createLocalOrderStore());
   const [appData, setAppData] = useState<AppData>(() =>
     normalizeAppDataCustomers(loadAppData({ useStoredCache: !backendConfigured }))
   );
@@ -505,7 +517,9 @@ export default function App() {
     updateActiveUserId(id);
   }, []);
   const operationalViewer = () => ({ userId: activeUserIdRef.current, organizationId: displayedOrganizationRef.current });
-  const [activeTab, setActiveTab] = useState<TabId>("dashboard");
+  const [activeTab, setActiveTab] = useState<TabId>(backendConfigured ? "dashboard" : "pos");
+  const [posId, setPosId] = useState<string | null>(null);
+  const [posNewTab, setPosNewTab] = useState(false);
   const [activityFilters, setActivityFilters] = useState<ActivityFeedFilters>({});
   const [online, setOnline] = useState<boolean>(navigator.onLine);
   const now = useClock();
@@ -522,7 +536,7 @@ export default function App() {
   const [remoteSaving, setRemoteSaving] = useState(false);
   const [blockingActionLabel, setBlockingActionLabel] = useState<string | null>(null);
   const [pendingOperationalMutations, setPendingOperationalMutations] = useState<OperationalMutation[]>(() =>
-    loadPendingOperationalMutations()
+    hostedOrders ? loadPendingOperationalMutations().map(reviewStoredOrder) : loadPendingOperationalMutations()
   );
   const [lastOperationalSyncAt, setLastOperationalSyncAt] = useState<string | null>(null);
   const [startSessionDraft, setStartSessionDraft] = useState<StartSessionDraft>({
@@ -618,7 +632,8 @@ export default function App() {
   const remoteVersionRef = useRef(remoteVersion);
   const pendingOperationalMutationsRef = useRef(pendingOperationalMutations);
   const operationalSyncTimerRef = useRef<number | null>(null);
-  const operationalSyncInFlightRef = useRef(false);
+  const rejectionDispatcher = useRef(createRejectionDispatcher());
+  const activeWrites = useRef(new Set<string>());
   const criticalOperationalActionsRef = useRef<Set<string>>(new Set());
   const operationalMutationAcknowledgementsRef = useRef<ReturnType<
     typeof createOperationalMutationAcknowledgementRegistry
@@ -767,9 +782,10 @@ export default function App() {
     `${item.name} ${item.category}`.toLowerCase().includes(inventoryItemSearch.trim().toLowerCase())
   );
   const remoteReadOnly =
-    backendConfigured && (remoteRestoreState === "stale-cache" || remoteRestoreState === "retrying");
-  const remoteReadOnlyMessage =
-    "Latest remote data is still loading. Cached data is read-only until sync recovers.";
+    backendConfigured && (!online || remoteRestoreState === "stale-cache" || remoteRestoreState === "retrying");
+  const remoteReadOnlyMessage = !online
+    ? "Internet connection lost. Reconnect before making changes."
+    : "Latest remote data is still loading. Cached data is read-only until sync recovers.";
 
   function retryRemoteRestore() {
     setRemoteError("");
@@ -777,6 +793,9 @@ export default function App() {
   }
 
   function guardRemoteWrite(): boolean {
+    if (backendConfigured && (!online || !navigator.onLine)) {
+      return false;
+    }
     if (!remoteReadOnly) {
       return true;
     }
@@ -857,7 +876,7 @@ export default function App() {
 
   function isOperationalBusinessConflict(error: unknown) {
     const code = error instanceof OperationalRpcError ? error.code : undefined;
-    return code ? !/^[A-Z0-9]{5}$/i.test(code) : false;
+    return code ? code === "42501" || !/^[A-Z0-9]{5}$/i.test(code) : false;
   }
 
   function getFirstChangedRowId(result: OperationalRpcCommitResult, collectionName: string) {
@@ -1061,6 +1080,15 @@ export default function App() {
     setShowStartSessionModal(true);
   }, [appData.customerTabs, appData.sessions, checkoutState, isHopMode, pendingOperationalMutations, setLastHoppedSessionId]);
 
+  // A billed local order may retain its historical continuation links even
+  // when the cashier explicitly excluded one game from the final bill.
+  const consumedHoppedSessionIds = useMemo(() => new Set(
+    [...appData.sessions, ...appData.customerTabs]
+      .filter(order => !isReleasedRejectedContinuationConsumer(order))
+      .filter(order => backendConfigured || order.closeDisposition !== "billed" || !order.closedBillId)
+      .flatMap(order => order.continuedFromSessionIds ?? [])
+  ), [appData.sessions, appData.customerTabs, backendConfigured]);
+
   useEffect(() => {
     if (!lastHoppedSessionId) {
       return;
@@ -1070,6 +1098,9 @@ export default function App() {
       appData.customerTabs,
       lastHoppedSessionId
     );
+    const localSource = !backendConfigured && appData.sessions.find(session => session.id === lastHoppedSessionId);
+    if (localSource && localSource.closeDisposition === "hopped" && !localSource.closedBillId &&
+        !consumedHoppedSessionIds.has(localSource.id)) return;
     if (continuationRecoverable) {
       return;
     }
@@ -1102,7 +1133,7 @@ export default function App() {
       setStartSessionDraft(createBlankStartSessionDraft());
     }, 0);
     return () => window.clearTimeout(reconciliationTimer);
-  }, [appData.customerTabs, appData.sessions, lastHoppedSessionId, setLastHoppedSessionId]);
+  }, [appData.customerTabs, appData.sessions, lastHoppedSessionId, setLastHoppedSessionId, backendConfigured, consumedHoppedSessionIds]);
 
   useEffect(() => {
     const attentionMutations = pendingOperationalMutations.filter(
@@ -1119,6 +1150,7 @@ export default function App() {
   }, [pendingOperationalMutations, activeUserId]);
 
   useAppSync({
+    saveLocal: localStore ? value => localStore.commit(value, () => value === appDataRef.current, true) : undefined,
     backendConfigured,
     online,
     activeUserId,
@@ -1145,10 +1177,54 @@ export default function App() {
   });
 
   useEffect(() => {
-    if (online && activeUserId && backendConfigured) {
+    if (online && activeUserId && backendConfigured && !remoteReadOnly) {
       scheduleOperationalSync(0);
     }
-  }, [activeUserId, backendConfigured, online]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [activeUserId, backendConfigured, online, remoteReadOnly, displayedVenue]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Resolve uncertain commands by reading their receipts, never by inventing
+  // a new revision for a legacy command. Only clear after a current snapshot.
+  const unresolvedCloseIds = hostedOrders && displayedVenue && activeUserId
+    ? JSON.stringify(pendingOperationalMutations.filter(m => receiptQuery(m, displayedVenue, activeUserId)).map(m => m.id))
+    : "[]";
+  useEffect(() => {
+    if (!activeUserId || !displayedVenue || !online || remoteReadOnly || unresolvedCloseIds === "[]") return;
+    let cancelled = false;
+    let running = false;
+    let timer: number;
+    let attempts = 0;
+    const current = () => !cancelled && activeUserIdRef.current === activeUserId &&
+      displayedOrganizationRef.current === displayedVenue;
+    async function reconcile() {
+      if (running || !current() || !navigator.onLine) return;
+      running = true;
+      window.clearTimeout(timer);
+      try {
+        const confirmed = new Set<string>();
+        for (const entry of pendingOperationalMutationsRef.current) {
+          const query = receiptQuery(entry, displayedVenue!, activeUserId!);
+          if (!query || !current()) continue;
+          const { data, error } = await getSupabaseClient().rpc("read_order_receipt",query);
+          if (!error && data === true) confirmed.add(entry.id);
+        }
+        if (!current() || !confirmed.size) return;
+        const snapshot = await defaultRemoteDataGateway.loadAppDataSnapshot();
+        if (!current() || snapshot.organizationId !== displayedVenue) return;
+        applyRemoteSnapshotWithPending(snapshot);
+        updatePendingOperationalMutations(entries => entries.filter(entry =>
+          !confirmed.has(entry.id) || !receiptQuery(entry,displayedVenue!,activeUserId!)));
+        setLastOperationalSyncAt(new Date().toISOString());
+      } catch {
+        // Leave the durable command visible until its exact receipt is available.
+      } finally {
+        running = false;
+        if (current() && ++attempts < 4) timer = window.setTimeout(reconcile, 1000 * 2 ** attempts);
+      }
+    }
+    void reconcile();
+    window.addEventListener("focus", reconcile);
+    return () => { cancelled = true; window.clearTimeout(timer); window.removeEventListener("focus", reconcile); };
+  }, [activeUserId, displayedVenue, online, remoteReadOnly, unresolvedCloseIds, applyRemoteSnapshotWithPending]);
 
   async function refreshRemoteState(options?: { keepUser?: boolean }) {
     const snapshot = await defaultRemoteDataGateway.loadAppDataSnapshot();
@@ -1278,16 +1354,16 @@ export default function App() {
   const activityFeedEnabled = !backendConfigured || BACKEND_FEATURE_FLAGS.activityFeed;
   const visibleTabs = useMemo(() => {
     if (!activeUser) return [];
-    const roleTabs = tabsByRole[activeUser.role].filter((tab) => tab.id !== "activity" || activityFeedEnabled);
+    const roleTabs = tabsByRole[activeUser.role].filter(tab => tab.id !== "pos" || !backendConfigured || hostedOrders).filter((tab) => tab.id !== "activity" || activityFeedEnabled);
     if (!activeUser.tabPermissions?.length) return roleTabs;
     const roleIds = new Set(roleTabs.map((t) => t.id));
     const extras = ALL_TABS.filter((t) =>
-      (t.id !== "activity" || activityFeedEnabled)
+      (t.id !== "pos" || !backendConfigured || hostedOrders) && (t.id !== "activity" || activityFeedEnabled)
       && activeUser.tabPermissions!.includes(t.id)
       && !roleIds.has(t.id)
     );
     return [...roleTabs, ...extras];
-  }, [activeUser, activityFeedEnabled]);
+  }, [activeUser, activityFeedEnabled, backendConfigured, hostedOrders]);
   const canAccessTab = useCallback((tabId: TabId) => visibleTabs.some((tab) => tab.id === tabId), [visibleTabs]);
   const normalizedBillHistoryReadsEnabled = backendConfigured && BACKEND_FEATURE_FLAGS.normalizedBillHistoryReads;
   const normalizedCustomerSearchReadsEnabled = backendConfigured && BACKEND_FEATURE_FLAGS.normalizedCustomerSearchReads;
@@ -1317,7 +1393,7 @@ export default function App() {
   }, [watchRecurringReport, activeUserId, displayedVenue]);
   const analyticsSummaryReadsEnabled = backendConfigured && BACKEND_FEATURE_FLAGS.analyticsSummaryReads;
   const inventoryReportReadsEnabled = backendConfigured && BACKEND_FEATURE_FLAGS.inventoryReportReads;
-  const canEditInventory = activeUser?.role === "admin";
+  const canEditInventory = activeUser?.role === "admin" || (hostedOrders && activeUser?.role === "manager");
   const canCreateExpenses = activeUser?.role === "admin" || activeUser?.role === "manager";
   const canDeleteExpenses = activeUser?.role === "admin";
   const canManageExpenseTemplates = activeUser?.role === "admin";
@@ -1347,6 +1423,53 @@ export default function App() {
     users: appData.users,
     refreshKey: activityRefreshKey
   });
+  const posGame = appData.sessions.find(s => s.id === posId && s.status !== "closed");
+  const posFood = appData.customerTabs.find(t => t.id === posId && t.status === "open");
+  const posOrder = posGame ?? posFood;
+  const orderOwners = useMemo(() => {
+    const owners = new Map<string, string>();
+    for (const log of appData.auditLogs) {
+      if (log.action !== "session_started" && log.action !== "customer_tab_opened") continue;
+      const type = log.action === "session_started" ? "session" : "customer_tab";
+      if (log.entityType !== type) continue;
+      const key = type + "/" + log.entityId;
+      // Inconsistent creation records cannot establish an initiator.
+      const previous = owners.get(key);
+      owners.set(key, previous === undefined || previous === log.userId ? log.userId : "");
+    }
+    return owners;
+  }, [appData.auditLogs]);
+  const posOwner = (record: PosOrder) =>
+    hostedOrders ? record.orderOwnerId : orderOwners.get(("stationId" in record ? "session/" : "customer_tab/") + record.id);
+
+  function canOperate(type: "session" | "customer_tab", id?: string) {
+    if (hostedOrders) {
+      const record = type === "session" ? appData.sessions.find(s => s.id === id) : appData.customerTabs.find(t => t.id === id);
+      return Boolean(record && activeUser && !rejectionStatus(type, record.id) &&
+        (activeUser.role !== "receptionist" || record.orderOwnerId === activeUser.id));
+    }
+    return backendConfigured || Boolean(activeUser && id && orderOwners.get(type + "/" + id) === activeUser.id);
+  }
+  function canEditOrder(record: PosOrder) {
+    return canOperate("stationId" in record ? "session" : "customer_tab", record.id);
+  }
+  function ownsSources(ids: string[] = []) {
+    return ids.every(id => canOperate("session", id));
+  }
+  const carriedOrders = (record: PosOrder) => "stationId" in record ? getUnbilledHoppedSessionsForSession(record) : getUnbilledHoppedSessionsForTab(record);
+  const posDue = (record: PosOrder) => sumBy(
+    getPendingBillsForCustomerDetails(record.customerId, record.customerName, record.customerPhone),
+    bill => bill.amountDue
+  );
+  function posSessionEstimate(session: Session, endAt = session.endedAt) {
+    const gross = getSessionLiveTotal(session, endAt);
+    if (!requiresLtpResult(session) || session.ltpOutcome !== "won") return gross;
+    const lines = getSessionCheckoutLines(session, getSessionChargeSummary(session, endAt));
+    const discounts = applyLtpWinDiscounts(lines, {}, [session]);
+    return gross - sumBy(Object.values(discounts), discount => discount?.value ?? 0);
+  }
+  const posTotal = (record: PosOrder) => ("stationId" in record ? getSessionLiveTotal(record, getFrozenEndAtForSession(record.id)) : getCustomerTabTotal(record)) +
+    sumBy(carriedOrders(record), session => posSessionEstimate(session));
   const pageTitle =
     activeTab === "sale"
       ? "Consumables Tab"
@@ -1356,7 +1479,15 @@ export default function App() {
   );
   const activeSessions = appData.sessions.filter((session) => session.status !== "closed");
   const openCustomerTabs = appData.customerTabs.filter((tab) => tab.status === "open");
-  const selectedCustomerTab = resolveCustomerTabWorkspaceSelection(openCustomerTabs, selectedCustomerTabId);
+  const visibleRejections = pendingOperationalMutations.filter(entry =>
+    isScopedRejection(entry) && canViewPendingMutation(entry, operationalViewer()));
+  function rejectionStatus(type: "session" | "customer_tab", id: string) {
+    const pending = rejectionFor(visibleRejections, type, id);
+    if (!pending) return;
+    return pending.status === "failed" ? "Rejection unconfirmed. Check Live actions." : "Confirming rejection…";
+  }
+  const selectedTab = resolveCustomerTabWorkspaceSelection(openCustomerTabs, selectedCustomerTabId);
+  const selectedCustomerTab = selectedTab && !rejectionStatus("customer_tab", selectedTab.id) ? selectedTab : null;
   // Build O(1) index maps so getBillBusinessDate is O(n) total, not O(n^2).
   const sessionById = new Map(appData.sessions.map((s) => [s.id, s]));
   const tabByBillId = new Map(
@@ -2273,6 +2404,7 @@ export default function App() {
           else await saveTaxCatalog({ ...taxConfig, revision: taxAssignment.revision, assignments: { ...taxConfig.assignments, [taxAssignment.itemId]: taxAssignment.categoryId } });
         }
         const committed = normalizeAppDataCustomers(nextAppData);
+        if (localStore) await localStore.commit(committed, () => appDataRef.current === appData);
         appDataRef.current = committed;
         setAppData(committed);
         onSuccess?.(nextAppData);
@@ -2503,6 +2635,8 @@ export default function App() {
     }
     return {
       id: createId("op"),
+      ...(hostedOrders && (entityType === "session" || entityType === "customer_tab")
+        ? { organizationId: displayedVenue } : {}),
       kind,
       label,
       userId: activeUser.id,
@@ -2534,14 +2668,70 @@ export default function App() {
     }, delayMs);
   }
 
-  async function syncOperationalQueue() {
-    if (!backendConfigured || !activeUserId || !online || remoteReadOnly || operationalSyncInFlightRef.current) {
+  async function dispatchRejection(entry: OperationalMutation) {
+    const commit = defaultRemoteDataGateway.commitOperationalMutation;
+    if (!commit || !BACKEND_FEATURE_FLAGS.normalizedBootstrap) {
+      setRemoteError("Restore the transaction service to confirm this rejection.");
       return;
     }
-    let syncableMutations = pendingOperationalMutationsRef.current.filter(
+    const stillCurrent = () => canViewPendingMutation(entry, operationalViewer()) &&
+      pendingOperationalMutationsRef.current.some(item => item.id === entry.id);
+    const request = rejectionDispatcher.current(entry, commit, error =>
+      stillCurrent() && navigator.onLine && error instanceof OperationalRpcError && !error.code);
+    if (!request) return;
+    updatePendingOperationalMutations(items => items.map(item =>
+      item.id === entry.id ? { ...item, status: "syncing" } : item));
+    try {
+      const result = await request;
+      if (!stillCurrent()) return;
+      if (!result.canonicalChange) throw new Error("Missing confirmed rejection details.");
+      const next = mergeNormalizedAppDataOverlay(appDataRef.current, result.canonicalChange);
+      skipRemotePersistRef.current = true;
+      appDataRef.current = next;
+      setAppData(next);
+      saveAppData(next);
+      updatePendingOperationalMutations(items => items.filter(item => item.id !== entry.id));
+      setLastOperationalSyncAt(new Date().toISOString());
+      settleOperationalMutationAcknowledgement(entry, { status: "synced" });
+    } catch (error) {
+      if (!stillCurrent()) return;
+      const status = isOperationalBusinessConflict(error) ? "conflict" : "failed";
+      const failureReason = getOperationalErrorMessage(error);
+      updatePendingOperationalMutations(items => items.map(item =>
+        item.id === entry.id ? { ...item, status, failureReason } : item));
+      settleOperationalMutationAcknowledgement(entry, { status, failureReason });
+      if (status === "conflict") {
+        void defaultRemoteDataGateway.loadAppDataSnapshot().then(snapshot => {
+          if (canViewPendingMutation(entry, operationalViewer()) && snapshot.organizationId === entry.organizationId) {
+            applyRemoteSnapshotWithPending(snapshot);
+          }
+        }).catch(() => setRemoteError("Refresh to review the latest table status."));
+      }
+    }
+  }
+
+  async function syncOperationalQueue() {
+    if (!backendConfigured || !activeUserId || !online || !navigator.onLine || remoteReadOnly) {
+      return;
+    }
+    const ready = pendingOperationalMutationsRef.current.filter(
       mutation => isOperationalMutationSyncable(mutation) && canViewPendingMutation(mutation, operationalViewer())
     );
-    if (syncableMutations.length === 0) {
+    if (hostedOrders && defaultRemoteDataGateway.commitOperationalMutation) {
+      const visible = pendingOperationalMutationsRef.current.filter(entry => canViewPendingMutation(entry, operationalViewer()));
+      const dispatchable = nextWrites(visible, activeWrites.current);
+      for (const entry of dispatchable.filter(isScopedRejection)) void dispatchRejection(entry);
+      await Promise.all(dispatchable.filter(entry => !isScopedRejection(entry)).map(entry =>
+        syncOperationalBatch([entry], orderKey(entry))));
+      return;
+    }
+    for (const entry of ready.filter(isScopedRejection)) void dispatchRejection(entry);
+    if (activeWrites.current.size) return;
+    await syncOperationalBatch(ready.filter(entry => !isScopedRejection(entry)), "legacy");
+  }
+
+  async function syncOperationalBatch(syncableMutations: OperationalMutation[], key: string) {
+    if (!activeUserId || syncableMutations.length === 0) {
       return;
     }
     if (syncableMutations.some(hasPinnedOperationalCommand) &&
@@ -2554,7 +2744,7 @@ export default function App() {
       return;
     }
     const syncIds = new Set(syncableMutations.map((mutation) => mutation.id));
-    operationalSyncInFlightRef.current = true;
+    activeWrites.current.add(key);
     updatePendingOperationalMutations((previous) =>
       previous.map((mutation) =>
         syncIds.has(mutation.id)
@@ -2971,19 +3161,17 @@ export default function App() {
         });
       }
     } finally {
-      setRemoteSaving(false);
-      operationalSyncInFlightRef.current = false;
-      if (
-        pendingOperationalMutationsRef.current.some(
-          mutation => isOperationalMutationSyncable(mutation) && canViewPendingMutation(mutation, operationalViewer())
-        )
-      ) {
-        scheduleOperationalSync(1200);
+      activeWrites.current.delete(key);
+      if (!activeWrites.current.size) setRemoteSaving(false);
+      const remaining = pendingOperationalMutationsRef.current.filter(entry => canViewPendingMutation(entry, operationalViewer()));
+      const next = hostedOrders ? nextWrites(remaining, activeWrites.current) : remaining.filter(isOperationalMutationSyncable);
+      if (next.length && activeUserIdRef.current === activeUserId) {
+        scheduleOperationalSync(next.some(entry => entry.status === "pending") ? 0 : 1200);
       }
     }
   }
 
-  function commitOperationalChange(
+  async function commitOperationalChange(
     mutation: OperationalMutation | null,
     onSuccess?: (nextAppData: AppData) => void,
     options?: { optimistic?: boolean }
@@ -2994,19 +3182,41 @@ export default function App() {
     if (backendConfigured && !guardRemoteWrite()) {
       return false;
     }
+    if (backendConfigured && (mutation.entityType === "session" || mutation.entityType === "customer_tab") &&
+        rejectionFor(pendingOperationalMutationsRef.current, mutation.entityType, mutation.entityId)) {
+      setRemoteError("Wait for confirmation before changing this order.");
+      return false;
+    }
+    if (hostedOrders && (mutation.entityType === "session" || mutation.entityType === "customer_tab") &&
+        (!mutation.organizationId || mutation.organizationId !== displayedVenue)) {
+      setRemoteError("Refresh to verify your venue.");
+      return false;
+    }
+    if ((!backendConfigured || hostedOrders) && (mutation.entityType === "session" || mutation.entityType === "customer_tab")) {
+      const creating = mutation.kind === "startSession" || mutation.kind === "openCustomerTab";
+      const payload = mutation.payload;
+      const sources = "continuedFromSessionIds" in payload ? payload.continuedFromSessionIds
+        : "session" in payload ? payload.session.continuedFromSessionIds
+        : "tab" in payload ? payload.tab.continuedFromSessionIds : undefined;
+      if (mutation.userId !== activeUser?.id || (!creating && !canOperate(mutation.entityType, mutation.entityId)) ||
+          !ownsSources(sources)) {
+        window.alert("Only the cashier who opened this order can change it.");
+        return false;
+      }
+    }
     try {
       const shouldApplyOptimistically = options?.optimistic ?? mutation.optimistic !== false;
-      const nextAppData = shouldApplyOptimistically
-        ? applyOperationalMutation(appDataRef.current, mutation)
-        : appDataRef.current;
+      const base = appDataRef.current;
+      const nextAppData = shouldApplyOptimistically ? applyOperationalMutation(base, mutation) : base;
       if (shouldApplyOptimistically) {
         skipRemotePersistRef.current = true;
+        if (localStore) await localStore.commit(nextAppData, () => appDataRef.current === base);
+        else saveAppData(nextAppData);
         appDataRef.current = nextAppData;
         setAppData(nextAppData);
-        saveAppData(nextAppData);
       }
       if (backendConfigured) {
-        updatePendingOperationalMutations((previous) => appendPendingOperationalMutation(previous, mutation), mutation.kind === "applySessionConsumablesCombo" || mutation.kind === "frameSession" || isExpenseTemplateCommand(mutation.kind));
+        updatePendingOperationalMutations((previous) => appendPendingOperationalMutation(previous, mutation), isScopedRejection(mutation) || mutation.kind === "applySessionConsumablesCombo" || mutation.kind === "frameSession" || isExpenseTemplateCommand(mutation.kind));
         scheduleOperationalSync();
       }
       onSuccess?.(nextAppData);
@@ -3028,6 +3238,12 @@ export default function App() {
         failureReason: "Unable to prepare this action."
       };
     }
+    if (hostedOrders && !canViewPendingMutation(mutation, operationalViewer())) {
+      return {status: "failed" as const, failureReason: "This action belongs to another operator or venue."};
+    }
+    if (mutation.requiresReview) {
+      return {status: "failed" as const, failureReason: mutation.failureReason ?? "Review the original action first."};
+    }
     if (criticalOperationalActionsRef.current.has(actionKey)) {
       return {
         status: "failed" as const,
@@ -3037,7 +3253,7 @@ export default function App() {
     criticalOperationalActionsRef.current.add(actionKey);
     try {
       if (!backendConfigured) {
-        return commitOperationalChange(mutation, undefined, { optimistic: true })
+        return await commitOperationalChange(mutation, undefined, { optimistic: true })
           ? { status: "synced" as const }
           : {
               status: "failed" as const,
@@ -3050,7 +3266,7 @@ export default function App() {
       }
       const acknowledgement = operationalMutationAcknowledgementsRef.current!.waitFor(
         mutation.id,
-        CRITICAL_OPERATION_ACK_TIMEOUT_MS
+        isScopedRejection(mutation) ? 2 * CRITICAL_OPERATION_ACK_TIMEOUT_MS : CRITICAL_OPERATION_ACK_TIMEOUT_MS
       );
       const committed = options?.existingMutation
         ? (() => {
@@ -3063,9 +3279,12 @@ export default function App() {
             );
             return true;
           })()
-        : commitOperationalChange(mutation, undefined, { optimistic: false });
+        : await commitOperationalChange(mutation, undefined, { optimistic: false });
       if (!committed) {
         operationalMutationAcknowledgementsRef.current?.discard(mutation.id);
+        if (isScopedRejection(mutation)) {
+          return { status: "failed" as const, failureReason: "Rejection was not submitted. Check connectivity and browser storage." };
+        }
         return {
           status: "failed" as const,
           failureReason: isExpenseTemplateCommand(mutation.kind) ? "Unable to queue this template. Check site storage and your connection." : remoteError || "Unable to queue this action."
@@ -3246,9 +3465,14 @@ export default function App() {
     };
   }
 
+  function holdsReservedStock(session: Session) {
+    return session.status !== "closed" ||
+      (!backendConfigured && session.closeDisposition === "hopped" && !session.closedBillId);
+  }
+
   function getSessionReservedQuantity(itemId: string, ignoreSessionId?: string) {
     return sumBy(
-      appData.sessions.filter((session) => session.status !== "closed" && session.id !== ignoreSessionId),
+      appData.sessions.filter((session) => holdsReservedStock(session) && session.id !== ignoreSessionId),
       (session) => sumBy(
         session.items.filter((item) => item.inventoryItemId === itemId),
         (item) => getLineStockQuantity(item)
@@ -3398,7 +3622,8 @@ export default function App() {
   function getPossibleUnbilledHoppedSessionsForCustomer(name: string, phone: string, excludedIds: string[] = []) {
     const excluded = new Set(excludedIds);
     return getUnbilledHoppedSessionsForCustomer(appData.sessions, name, phone)
-      .filter((session) => !excluded.has(session.id));
+      .filter((session) => !excluded.has(session.id) && canEditOrder(session) &&
+        (backendConfigured || !consumedHoppedSessionIds.has(session.id)));
   }
 
   function getContinuationSessionIds(hoppedSession: Session | undefined) {
@@ -3673,6 +3898,7 @@ export default function App() {
         setLoginError("");
         setRemoteError("");
         setRemoteRestoreState("ready");
+        setPosId(null);
         setActiveTab("dashboard");
       }).catch((error: unknown) => {
         setLoginError(error instanceof Error ? error.message : "Invalid username or password.");
@@ -3690,7 +3916,8 @@ export default function App() {
       }
       setLoginError("");
       setActiveUserId(matched.id);
-      setActiveTab("dashboard");
+      setPosId(null);
+      setActiveTab("pos");
     })();
   }
 
@@ -3730,6 +3957,27 @@ export default function App() {
   }
 
   function handleLogout() {
+    setLoginUsername("");
+    setLoginPassword("");
+    setLoginError("");
+    setOwnPasswordDraft(null);
+    setPosId(null);
+    setManageSessionId(null);
+    setSettlementDraft(null);
+    setSelectedReceiptBillId(null);
+    setCheckoutState(null);
+    setIsHopMode(false);
+    setLastHoppedSessionId(null);
+    setPendingWarningDraft(null);
+    setPostHopTabLinkDraft(null);
+    setShowStartSessionModal(false);
+    setStartSessionDraft(createBlankStartSessionDraft());
+    setPosNewTab(false);
+    setEditCustomerTabDraft(null);
+    setEditSessionDraft(null);
+    setSelectedCustomerTabId(null);
+    setCustomerTabDraft({customerName: "", customerPhone: ""});
+    setDashboardCustomerTabDraft({ customerName: "", customerPhone: "" });
     if (backendConfigured) {
       void runBlockingAction("Signing out...", async () => {
         await signOutRemote();
@@ -3828,6 +4076,7 @@ export default function App() {
     if (!pendingWarningDraft) return;
     const search = getPendingBillFocusSearch(pendingWarningDraft.pendingBills, pendingWarningDraft.customerLabel);
     setPendingWarningDraft(null);
+    setPosNewTab(false);
     setShowStartSessionModal(false);
     setSelectedReceiptBillId(null);
     setBillRegisterFocus({ token: Date.now(), search });
@@ -3945,7 +4194,7 @@ export default function App() {
       ? pendingOperationalMutationsRef.current.find((mutation) => {
           const payload = mutation.payload as { session?: Session };
           return (
-            mutation.kind === "startSession" &&
+            mutation.kind === "startSession" && canViewPendingMutation(mutation, operationalViewer()) &&
             mutation.retryPolicy === "manual" &&
             mutation.status === "failed" &&
             payload.session?.continuedFromSessionIds?.includes(continuedFromSession.id)
@@ -4009,6 +4258,7 @@ export default function App() {
         : undefined
     );
     const finishStart = () => {
+      if (activeTab === "pos") setPosId(sessionId);
       setStartSessionDraft(createStartSessionDraft());
       setLastHoppedSessionId(null);
       setPostHopContinuationMode("gaming");
@@ -4074,6 +4324,7 @@ export default function App() {
   }
 
   async function submitFrame(session: Session, command: Omit<FrameCommand, "sessionId" | "expectedRevision">) {
+    if (command.action === "discard" && backendConfigured) return "Frame discard is available in local review.";
     if (!activeUser) return "Sign in again.";
     if (hasPendingOperationalMutationForEntity(pendingOperationalMutationsRef.current, "session", session.id, operationalViewer())) return "Recover the previous action in Live actions first.";
     const organizationId = getCachedNormalizedOrganizationId();
@@ -4211,8 +4462,7 @@ export default function App() {
     ), () => setPauseLogDeleteConfirmId(null));
   }
 
-  function addItemToSession(sessionId: string) {
-    const form = sessionItemForm[sessionId];
+  function addItemToSession(sessionId: string, form = sessionItemForm[sessionId]) {
     if (!activeUser || !form?.sellableOptionId) {
       return;
     }
@@ -4501,7 +4751,8 @@ export default function App() {
     ), () => setEditSessionDraft(null));
   }
 
-  function openSessionCheckout(sessionId: string) {
+  function openSessionCheckout(sessionId: string, hop = false) {
+    if (!canOperate("session", sessionId)) return;
     if (getSessionById(sessionId)?.frameState?.pending) { window.alert("Save the pending frame before checkout."); return; }
     const session = getSessionById(sessionId);
     if (!session) {
@@ -4518,7 +4769,7 @@ export default function App() {
       ? session.endedAt
       : closedAt;
     const directlyLinkedHops = getUnbilledHoppedSessionsForSession(session);
-    setIsHopMode(false);
+    setIsHopMode(hop);
     setCheckoutSubmissionError("");
     setCheckoutState({
       mode: "session",
@@ -4563,7 +4814,7 @@ export default function App() {
       customerName: tab.customerName,
       customerPhone: tab.customerPhone ?? ""
     });
-    setActiveTab("sale");
+    if (activeTab === "pos") setPosId(tab.id); else setActiveTab("sale");
     setShowStartSessionModal(false);
     setPostHopTabLinkDraft(null);
     setLastHoppedSessionId(null);
@@ -4572,7 +4823,7 @@ export default function App() {
     setStartSessionDraft(createStartSessionDraft());
   }
 
-  function linkCustomerTabContinuation(
+  async function linkCustomerTabContinuation(
     customerTabId: string,
     continuedFromSessionIds: string[],
     onSuccess?: (tab: CustomerTab) => void
@@ -4583,6 +4834,10 @@ export default function App() {
     const targetTab = getCustomerTabById(customerTabId);
     if (!targetTab || targetTab.status !== "open") {
       window.alert("The selected customer tab is no longer open.");
+      return false;
+    }
+    if (!canEditOrder(targetTab) || !ownsSources(continuedFromSessionIds)) {
+      window.alert("Only the opening cashier can link these orders. Choose another destination or review the bill.");
       return false;
     }
     const continuationIds = Array.from(new Set(continuedFromSessionIds.filter(Boolean)));
@@ -4599,7 +4854,7 @@ export default function App() {
         userId: activeUser.id
       };
     });
-    const committed = commitOperationalChange(createOperationalMutation(
+    const committed = await commitOperationalChange(createOperationalMutation(
       "linkCustomerTabContinuation",
       "Linking customer tab...",
       "customer_tab",
@@ -4652,6 +4907,7 @@ export default function App() {
       if (options?.continuedFromSessionIds?.length) {
         linkCustomerTabContinuation(existing.id, options.continuedFromSessionIds, () => {
           setSelectedCustomerTabId(existing.id);
+      if (activeTab === "pos") { setPosId(existing.id); setPosNewTab(false); }
           if (options?.updateSaleDraft) {
             setCustomerTabDraft({
               customerId: existing.customerId,
@@ -4662,7 +4918,7 @@ export default function App() {
           if (options?.clearDraft) {
             setDashboardCustomerTabDraft({ customerId: undefined, customerName: "", customerPhone: "" });
           }
-          if (options?.switchToSale) {
+          if (options?.switchToSale && activeTab !== "pos") {
             setActiveTab("sale");
           }
           options?.onSuccess?.();
@@ -4670,6 +4926,7 @@ export default function App() {
         return;
       }
       setSelectedCustomerTabId(existing.id);
+      if (activeTab === "pos") { setPosId(existing.id); setPosNewTab(false); }
       if (options?.updateSaleDraft) {
         setCustomerTabDraft({
           customerId: existing.customerId,
@@ -4680,7 +4937,7 @@ export default function App() {
       if (options?.clearDraft) {
         setDashboardCustomerTabDraft({ customerId: undefined, customerName: "", customerPhone: "" });
       }
-      if (options?.switchToSale) {
+      if (options?.switchToSale && activeTab !== "pos") {
         setActiveTab("sale");
       }
       options?.onSuccess?.();
@@ -4754,13 +5011,14 @@ export default function App() {
     ), (nextAppData) => {
       resolvedCustomerId = nextAppData.customerTabs.find((tab) => tab.id === tabId)?.customerId;
       setSelectedCustomerTabId(tabId);
+      if (activeTab === "pos") { setPosId(tabId); setPosNewTab(false); }
       if (options?.updateSaleDraft) {
         setCustomerTabDraft({ customerId: resolvedCustomerId, customerName, customerPhone });
       }
       if (options?.clearDraft) {
         setDashboardCustomerTabDraft({ customerId: undefined, customerName: "", customerPhone: "" });
       }
-      if (options?.switchToSale) {
+      if (options?.switchToSale && activeTab !== "pos") {
         setActiveTab("sale");
       }
       options?.onSuccess?.();
@@ -4850,6 +5108,8 @@ export default function App() {
       return;
     }
     setEditCustomerProfileDraft({
+      originalName: customer.name,
+      originalPhone: customer.phone ?? "",
       customerId: customer.id,
       name: customer.name,
       phone: customer.phone ?? ""
@@ -4880,6 +5140,27 @@ export default function App() {
     });
     if (duplicate) {
       window.alert("Another customer profile already uses the same phone or name.");
+      return;
+    }
+    if (hostedOrders) {
+      if (!guardRemoteWrite() || !displayedVenue) return;
+      const edit = editCustomerProfileDraft;
+      const mutation_id = createId("profile");
+      void runBlockingAction("Saving customer profile...", async () => {
+        const {data,error} = await getSupabaseClient().rpc("update_customer_profile", {payload:{
+          organization_id: displayedVenue, mutation_id, customer_id: edit.customerId, name: nextName, phone: nextPhone,
+          previous_name: edit.originalName, previous_phone: edit.originalPhone
+        }});
+        if (error || data?.organization_id !== displayedVenue || data?.mutation_id !== mutation_id || data?.customer_id !== edit.customerId) {
+          throw new Error(error?.message ?? "Check the customer profile before resubmitting.");
+        }
+        const snapshot = await defaultRemoteDataGateway.loadAppDataSnapshot();
+        if (activeUserIdRef.current === activeUser.id && displayedOrganizationRef.current === displayedVenue &&
+            snapshot.organizationId === displayedVenue) {
+          applyRemoteSnapshotWithPending(snapshot);
+          setEditCustomerProfileDraft(null);
+        }
+      }).catch(error => setRemoteError(getOperationalErrorMessage(error)));
       return;
     }
     void commitAppDataChange("Saving customer profile...", (draft) => {
@@ -5106,6 +5387,7 @@ export default function App() {
   }
 
   function beginCustomerTabCheckout() {
+    if (selectedCustomerTab && !canEditOrder(selectedCustomerTab)) return;
     const previousHops = selectedCustomerTab ? getUnbilledHoppedSessionsForTab(selectedCustomerTab) : [];
     if (!selectedCustomerTab || (selectedCustomerTab.items.length === 0 && previousHops.length === 0)) {
       window.alert("Open a customer tab and add items first.");
@@ -5155,6 +5437,7 @@ export default function App() {
   }
 
   function beginCustomerTabCheckoutById(customerTabId: string) {
+    if (!canOperate("customer_tab", customerTabId)) return;
     const tab = getCustomerTabById(customerTabId);
     const previousHops = tab ? getUnbilledHoppedSessionsForTab(tab) : [];
     if (!tab || tab.status !== "open" || (tab.items.length === 0 && previousHops.length === 0)) {
@@ -5209,7 +5492,7 @@ export default function App() {
     };
     const retryMutation = pendingOperationalMutationsRef.current.find(
       (mutation) =>
-        mutation.kind === "rejectSession" &&
+        mutation.kind === "rejectSession" && canViewPendingMutation(mutation, operationalViewer()) &&
         mutation.entityId === sessionId &&
         mutation.retryPolicy === "manual" &&
         mutation.status === "failed"
@@ -5277,9 +5560,15 @@ export default function App() {
         window.alert("Refresh the floor before rejecting this session.");
         return;
       }
+      if (!displayedVenue) return window.alert("Refresh to verify the venue before rejecting.");
+      mutation.organizationId = displayedVenue;
       mutation.rejectionRevision = session.remoteRevision;
     }
     const outcome = await commitCriticalOperationalChange(mutation, `reject-session:${sessionId}`);
+    if (mutation && isScopedRejection(mutation)) {
+      if (!canViewPendingMutation(mutation, operationalViewer())) return;
+      if (outcome.status === "failed" && pendingOperationalMutationsRef.current.some(entry => entry.id === mutation.id)) return;
+    }
     if (outcome.status !== "synced") {
       window.alert(
         outcome.status === "conflict"
@@ -5307,7 +5596,7 @@ export default function App() {
     }
     const retryMutation = pendingOperationalMutationsRef.current.find(
       (mutation) =>
-        mutation.kind === "hopSession" &&
+        mutation.kind === "hopSession" && canViewPendingMutation(mutation, operationalViewer()) &&
         mutation.entityId === sessionId &&
         mutation.retryPolicy === "manual" &&
         mutation.status === "failed"
@@ -5390,6 +5679,7 @@ export default function App() {
       `hop:${sessionId}`,
       { existingMutation: Boolean(retryMutation) }
     );
+    if (mutation && hostedOrders && !canViewPendingMutation(mutation, operationalViewer())) return;
     if (outcome.status !== "synced") {
       if (mutation) {
         alertedOperationalMutationIdsRef.current.add(mutation.id);
@@ -5609,7 +5899,7 @@ export default function App() {
     };
     const retryMutation = pendingOperationalMutationsRef.current.find(
       (mutation) =>
-        mutation.kind === "rejectCustomerTab" &&
+        mutation.kind === "rejectCustomerTab" && canViewPendingMutation(mutation, operationalViewer()) &&
         mutation.entityId === customerTabId &&
         mutation.retryPolicy === "manual" &&
         mutation.status === "failed"
@@ -5674,9 +5964,15 @@ export default function App() {
         window.alert("Refresh the floor before rejecting this tab.");
         return;
       }
+      if (!displayedVenue) return window.alert("Refresh to verify the venue before rejecting.");
+      mutation.organizationId = displayedVenue;
       mutation.rejectionRevision = tab.remoteRevision;
     }
     const outcome = await commitCriticalOperationalChange(mutation, `reject-customer-tab:${customerTabId}`);
+    if (mutation && isScopedRejection(mutation)) {
+      if (!canViewPendingMutation(mutation, operationalViewer())) return;
+      if (outcome.status === "failed" && pendingOperationalMutationsRef.current.some(entry => entry.id === mutation.id)) return;
+    }
     if (outcome.status !== "synced") {
       window.alert(
         outcome.status === "conflict"
@@ -5841,6 +6137,12 @@ export default function App() {
     if (!activeUser || !checkoutState) {
       return;
     }
+    if ((checkoutState.mode === "session" && !canOperate("session", checkoutState.sessionId)) ||
+        (checkoutState.mode === "customer_tab" && !canOperate("customer_tab", checkoutState.customerTabId)) ||
+        !ownsSources(checkoutState.hoppedSessionIds)) {
+      setCheckoutSubmissionError("Only the opening cashier can bill this order and its selected games.");
+      return;
+    }
     if (backendConfigured && !guardRemoteWrite()) {
       window.alert(remoteReadOnlyMessage);
       return;
@@ -5980,10 +6282,11 @@ export default function App() {
       data: AppData,
       item: InventoryItem,
       ignoreSessionId?: string,
-      ignoreCustomerTabId?: string
+      ignoreCustomerTabId?: string,
+      includedHops: string[] = []
     ) {
       const sessionReserved = sumBy(
-        data.sessions.filter((entry) => entry.status !== "closed" && entry.id !== ignoreSessionId),
+        data.sessions.filter((entry) => holdsReservedStock(entry) && entry.id !== ignoreSessionId && !includedHops.includes(entry.id)),
         (entry) => sumBy(entry.items.filter((line) => line.inventoryItemId === item.id), (line) => getLineStockQuantity(line))
       );
       const tabReserved = sumBy(
@@ -6042,7 +6345,17 @@ export default function App() {
         return;
       }
     }
-    if (customerTab) {
+    if (localStore && !replacementBill) {
+      // A single inventory item may appear in multiple carried games, packs
+      // and combo components. Reserve other orders, then validate the sum.
+      for (const [id, quantity] of Object.entries(getInventoryQuantityMap(sourceLines))) {
+        const item = baseAppData.inventoryItems.find(entry => entry.id === id);
+        if (!item || quantity > getAvailableStockFromData(baseAppData, item, session?.id, customerTab?.id, checkoutState.hoppedSessionIds)) {
+          setCheckoutSubmissionError("Not enough stock for " + (item?.name ?? "an unavailable item") + ". Review the order before billing.");
+          return;
+        }
+      }
+    } else if (customerTab) {
       const customerTabLines = getCustomerTabCheckoutLines(customerTab.items, customerTab.comboApplications ?? []);
       const unavailableLine = customerTabLines.find((line) => {
         if (!line.inventoryItemId) {
@@ -6524,7 +6837,10 @@ export default function App() {
         setAppData(normalizeAppDataCustomers(nextAppData));
       }
     } else {
-      setAppData(normalizeAppDataCustomers(nextAppData));
+      const committed = normalizeAppDataCustomers(nextAppData);
+      await localStore!.commit(committed, () => appDataRef.current === baseAppData);
+      appDataRef.current = committed;
+      setAppData(committed);
     }
 
     setSelectedReceiptBillId(confirmedReceiptBill.id);
@@ -6564,8 +6880,8 @@ export default function App() {
       const message = error instanceof Error ? error.message : "The server rejected this bill.";
       setCheckoutSubmissionError(
         checkoutState?.mode === "bill_replacement"
-          ? `Replacement was not issued. ${message}`
-          : `Bill was not issued. ${message}`
+          ? `Replacement unconfirmed. Check the register before retrying. ${message}`
+          : `Bill unconfirmed. Check the register before retrying. ${message}`
       );
     }
   }
@@ -7934,7 +8250,15 @@ export default function App() {
   const receiptPreviewModel = selectedReceiptBill
     ? buildReceiptPreviewModel(appData.businessProfile, selectedReceiptBill, billRegisterReceiptBills, billRegisterReceiptPayments)
     : null;
-  const managedSession = manageSessionId ? getSessionById(manageSessionId) ?? null : null;
+  const managedSession = manageSessionId && canOperate("session", manageSessionId) && !rejectionStatus("session", manageSessionId) ? getSessionById(manageSessionId) ?? null : null;
+  const posPendingFrame = activeTab === "pos" && Boolean(managedSession?.frameState?.pending);
+  const managedFramesRef = useRef<HTMLDivElement>(null);
+  const posDetailsRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (activeTab === "pos" && editSessionDraft?.sessionId === manageSessionId) {
+      posDetailsRef.current?.scrollIntoView({ block: "center" });
+    }
+  }, [activeTab, editSessionDraft?.sessionId, manageSessionId]);
   const previousManagedCombo = managedSession?.comboApplications?.filter(application => application.applicationKind !== "consumables").at(-1);
   const repeatableCombo = managedSession && previousManagedCombo
     ? getAvailableCombosForStation(managedSession.stationId).find(combo => combo.id === previousManagedCombo.comboId)
@@ -7943,7 +8267,7 @@ export default function App() {
   const managedSessionPreviousHops = managedSession
     ? getUnbilledHoppedSessionsForSession(managedSession)
     : [];
-  const managedSessionPreviousHopTotal = sumBy(managedSessionPreviousHops, (s) => getSessionLiveTotal(s, s.endedAt));
+  const managedSessionPreviousHopTotal = sumBy(managedSessionPreviousHops, (s) => posSessionEstimate(s));
   const managedSessionPendingBills = managedSession
     ? getPendingBillsForCustomerDetails(managedSession.customerId, managedSession.customerName, managedSession.customerPhone)
     : [];
@@ -8087,7 +8411,7 @@ export default function App() {
     : [];
   const checkoutHoppedSessionCandidates: Session[] = checkoutState && (checkoutState.mode === "session" || checkoutState.mode === "customer_tab")
     ? [
-        ...checkoutSelectedHoppedSessionIds
+        ...Array.from(new Set([...checkoutDirectHoppedSessionIds, ...checkoutSelectedHoppedSessionIds]))
           .map((sessionId) => getSessionById(sessionId))
           .filter((session): session is Session => Boolean(session)),
         ...checkoutPossibleHoppedSessions
@@ -8260,14 +8584,14 @@ export default function App() {
     checkoutState?.mode === "session" && isHopMode
       ? pendingOperationalMutations.find(
           (mutation) =>
-            mutation.kind === "hopSession" &&
+            mutation.kind === "hopSession" && canViewPendingMutation(mutation, operationalViewer()) &&
             mutation.entityId === checkoutState.sessionId &&
             mutation.retryPolicy === "manual" &&
             mutation.status === "failed"
         )
       : undefined;
   const retryableContinuationMutation = lastHoppedSessionId
-    ? pendingOperationalMutations.find((mutation) => {
+    ? visibleOperationalMutations.find((mutation) => {
         const payload = mutation.payload as { session?: Session };
         return (
           mutation.kind === "startSession" &&
@@ -8277,21 +8601,13 @@ export default function App() {
         );
       })
     : undefined;
-  const consumedHoppedSessionIds = new Set([
-    ...appData.sessions
-      .filter((session) => !isReleasedRejectedContinuationConsumer(session))
-      .flatMap((session) => session.continuedFromSessionIds ?? []),
-    ...appData.customerTabs
-      .filter((tab) => !isReleasedRejectedContinuationConsumer(tab))
-      .flatMap((tab) => tab.continuedFromSessionIds ?? [])
-  ]);
   const recoverableHoppedSessions = appData.sessions
     .filter(
       (session) =>
         session.status === "closed" &&
         session.closeDisposition === "hopped" &&
         !session.closedBillId &&
-        !consumedHoppedSessionIds.has(session.id)
+        canEditOrder(session) && !consumedHoppedSessionIds.has(session.id)
     )
     .sort(
       (left, right) =>
@@ -8304,6 +8620,8 @@ export default function App() {
       : checkoutState?.mode === "customer_tab"
         ? hasPendingOperationalForCustomerTab(checkoutState.customerTabId)
         : false;
+  const posCheckout = activeTab === "pos" && checkoutState?.mode !== "bill_replacement";
+  const posHop = posCheckout && isHopMode;
   const showRestoreRecovery =
     backendConfigured &&
     !activeUser &&
@@ -8312,12 +8630,12 @@ export default function App() {
       remoteRestoreState === "retrying");
   const restoreRecoveryTitle =
     remoteRestoreState === "retrying" ? "Restoring your session" : "Remote restore blocked";
-  const restoreStatusLabel =
+  const restoreStatusLabel = backendConfigured && !online ? "Internet connection lost" :
     remoteRestoreState === "retrying"
       ? "Reconnecting"
       : remoteReadOnly
         ? "Cached read-only"
-        : remoteSaving
+        : remoteSaving && !hostedOrders
           ? "Syncing"
           : online
             ? "Online"
@@ -8409,6 +8727,13 @@ export default function App() {
               <strong>Live actions</strong>
               <span>{operationalStatusLabel}</span>
             </div>
+            {hostedOrders && visibleOperationalMutations.filter(entry => entry.status === "failed" || entry.status === "conflict").map(entry => (
+              <details key={entry.id} style={{overflowWrap:"anywhere"}}>
+                <summary>{entry.label} · {entry.requiresReview ? "Review required" : "Check result"}</summary>
+                <p>{entry.failureReason || "Confirm the result with a manager before repeating this action."}</p>
+                <small>Order or item {entry.entityId}<br/>Reference {entry.id}</small>
+              </details>
+            ))}
             {(failedOperationalCount > 0 || conflictOperationalCount > 0) && (
               <div className="button-row" style={{ gap: "0.4rem", marginTop: "0.4rem" }}>
                 {retryableFailedOperationalCount > 0 && (
@@ -8500,7 +8825,10 @@ export default function App() {
           </div>
         </header>
 
-        {remoteReadOnly && (
+        {backendConfigured && !online && (
+          <div className="remote-restore-banner" role="alert">{remoteReadOnlyMessage}</div>
+        )}
+        {remoteReadOnly && online && (
           <div className="remote-restore-banner" role="alert">
             <div>
               <strong>{remoteRestoreState === "retrying" ? "Reconnecting to latest data" : "Cached read-only mode"}</strong>
@@ -8533,8 +8861,78 @@ export default function App() {
           </div>
         )}
 
+        {hostedOrders && displayedVenue && activeUser.role !== "receptionist" &&
+          (activeTab === "dashboard" || activeTab === "pos") &&
+          <ShiftTransfer key={displayedVenue + activeUser.id} organization={displayedVenue}
+            users={appData.users} orders={[...activeSessions, ...openCustomerTabs,
+              ...appData.sessions.filter(s => s.status === "closed" && s.closeDisposition === "hopped" &&
+                !s.closedBillId && !consumedHoppedSessionIds.has(s.id))]}
+            blocked={order => remoteReadOnly || ("stationId" in order
+              ? hasPendingOperationalForSession(order.id) : hasPendingOperationalForCustomerTab(order.id))}
+            refresh={async ids => {
+              const snapshot = ids && defaultRemoteDataGateway.refreshOrders
+                ? await defaultRemoteDataGateway.refreshOrders(displayedVenue, ids)
+                : await defaultRemoteDataGateway.loadAppDataSnapshot();
+              if (activeUserIdRef.current === activeUser.id && displayedOrganizationRef.current === displayedVenue &&
+                  snapshot.organizationId === displayedVenue) applyRemoteSnapshotWithPending(snapshot);
+            }} />}
+        {activeTab === "pos" && <>
+          <PosPanel key={posOrder?.id ?? "overview"} stations={stations} sessions={activeSessions} tabs={openCustomerTabs}
+            order={posOrder} userId={activeUser.id} owner={posOwner} ownerName={record=>appData.users.find(u=>u.id===posOwner(record))?.name ?? "Unknown cashier"} options={sellableInventoryOptions}
+            total={posTotal} carried={posOrder ? carriedOrders(posOrder) : []} carriedTotal={s => posSessionEstimate(s)}
+            pauseLogs={appData.sessionPauseLogs} carriedFor={carriedOrders}
+            dueFor={posDue} due={posOrder ? posDue(posOrder) : 0}
+            canEditDetails={canEditSessionCustomerDetails}
+            available={o => !isSellableOptionUnavailable(o)} select={setPosId}
+            start={station=>{setStartSessionDraft(createStartSessionDraft(station)); setShowStartSessionModal(true);}}
+            newTab={()=>setPosNewTab(true)} details={()=>{if(posGame)setManageSessionId(posGame.id);else if(posFood)beginEditCustomerTabDetails(posFood);}}
+            checkout={hop=>{if(posGame)openSessionCheckout(posGame.id,hop);else if(posFood)beginCustomerTabCheckoutById(posFood.id);}}
+            canEdit={canEditOrder}
+            rejection={order => rejectionStatus("stationId" in order ? "session" : "customer_tab", order.id)}
+            pending={remoteReadOnly || (posGame ? hasPendingOperationalForSession(posGame.id) : posFood ? hasPendingOperationalForCustomerTab(posFood.id) : false)}
+            minutes={posGame ? getSessionChargeSummary(posGame,getFrozenEndAtForSession(posGame.id)).billedMinutes : undefined}
+            gameCharge={posGame ? getSessionLiveTotal(posGame, getFrozenEndAtForSession(posGame.id))
+              - getSessionItemsSubtotal(posGame) - getComboApplicationsTotal(posGame) : undefined}
+            previousBills={posOrder ? getPendingBillsForCustomerDetails(posOrder.customerId, posOrder.customerName, posOrder.customerPhone) : []}
+            frameTools={posGame && (frameEligible(posGame, stations.find(s=>s.id===posGame.stationId)) || posGame.frameState) ?
+              <FramePanel allowDiscard={!backendConfigured} key={posGame.id} printScope={(displayedOrganizationRef.current ?? "local")+"/"+activeUser.id}
+               session={posGame} enabled={frameEligible(posGame, stations.find(s=>s.id===posGame.stationId))}
+               submit={command=>submitFrame(posGame,command)}/> : null}
+            remove={id=>{if(posGame)removeItemFromSession(posGame.id,id);else if(posFood)removeItemFromCustomerTab(posFood.id,id);}}
+            changeQuantity={(id,quantity)=>{if(posFood)updateCustomerTabItemQuantity(posFood.id,id,quantity);}}
+            rejectTab={() => {
+              if (posGame) void rejectSession(posGame.id);
+              else if (posFood) void rejectCustomerTab(posFood.id);
+            }}
+            paused={()=>{if(posGame)toggleSessionPause(posGame.id,posGame.status==="active");}}
+            add={(option,pack)=>{if(posGame)addItemToSession(posGame.id,{sellableOptionId:option.id,quantity:1,sellAsPackOf:pack});else if(posFood)addItemToCustomerTab(posFood.id,option,pack);}}
+            combos={posFood || (posGame?.mode === "timed" && (!backendConfigured || BACKEND_FEATURE_FLAGS.financialRpcV2))
+              ? getConsumablesCombos(appData.combos) : []}
+            renderCombo={(combo, dismiss) =>
+              <SessionFoodComboPicker initialCombo={combo} onDismiss={dismiss} combos={getConsumablesCombos(appData.combos)} options={sellableInventoryOptions} disabled={false}
+                available={id=>{const item=appData.inventoryItems.find(i=>i.id===id);return item?getAvailableStock(item):0;}}
+                apply={async (combo,choices)=>{if(posGame)return applySessionFoodCombo(posGame,combo,choices);if(posFood)applyComboToCustomerTab(posFood.id,combo.id,choices);}}/>}
+          />
+          {posFood && editCustomerTabDraft?.customerTabId === posFood.id && canEditOrder(posFood) &&
+            <Modal className="pos-dialog" title="Edit tab details" onClose={()=>setEditCustomerTabDraft(null)}>
+              <form className="form-grid" onSubmit={saveCustomerTabDetails}><CustomerAutocompleteFields
+                {...customerAutocompleteSuggestions} customers={appData.customers} required
+                customerId={editCustomerTabDraft.customerId} customerName={editCustomerTabDraft.customerName}
+                customerPhone={editCustomerTabDraft.customerPhone}
+                onChange={next=>setEditCustomerTabDraft({...editCustomerTabDraft,...next})}/>
+                <button className="primary-button" type="submit">Save tab details</button>
+              </form></Modal>}
+          {posNewTab && <Modal className="pos-dialog" title="New food tab" onClose={()=>setPosNewTab(false)}>
+            <form className="form-grid" onSubmit={createDashboardCustomerTab}>
+              <CustomerAutocompleteFields required customers={appData.customers} {...customerAutocompleteSuggestions}
+                customerId={dashboardCustomerTabDraft.customerId} customerName={dashboardCustomerTabDraft.customerName}
+                customerPhone={dashboardCustomerTabDraft.customerPhone} onChange={next=>setDashboardCustomerTabDraft(previous=>({...previous,...next}))}/>
+              <button className="primary-button" type="submit">Open food tab</button>
+            </form></Modal>}
+        </>}
         {activeTab === "dashboard" && (
           <DashboardPanel
+            canEditOrder={canEditOrder}
             stations={stations}
             openCustomerTabs={openCustomerTabs}
             sessionPauseLogs={appData.sessionPauseLogs}
@@ -8562,7 +8960,7 @@ export default function App() {
             getActiveSessionForStation={getActiveSessionForStation}
             getSessionLiveTotal={getSessionLiveTotal}
             getPreviousHopTotalForSession={(session) => {
-              return sumBy(getUnbilledHoppedSessionsForSession(session), (s) => getSessionLiveTotal(s, s.endedAt));
+              return sumBy(getUnbilledHoppedSessionsForSession(session), (s) => posSessionEstimate(s));
             }}
             getPendingDueForSession={(session) =>
               sumBy(
@@ -8571,7 +8969,7 @@ export default function App() {
               )
             }
             getPreviousHopTotalForCustomerTab={(tab) =>
-              sumBy(getUnbilledHoppedSessionsForTab(tab), (session) => getSessionLiveTotal(session, session.endedAt))
+              sumBy(getUnbilledHoppedSessionsForTab(tab), (session) => posSessionEstimate(session))
             }
             getPendingDueForCustomerTab={(tab) =>
               sumBy(getPendingBillsForCustomerDetails(tab.customerId, tab.customerName, tab.customerPhone), (bill) => bill.amountDue)
@@ -8592,6 +8990,7 @@ export default function App() {
             onSetManageSessionId={setManageSessionId}
             onSetShowStartSessionModal={handleSetShowStartSessionModal}
             onToggleSessionPause={toggleSessionPause}
+            rejectionStatus={rejectionStatus}
             onRejectSession={rejectSession}
             onOpenSessionCheckout={openSessionCheckout}
             onOpenCustomerTabWorkspace={openCustomerTabWorkspace}
@@ -8604,6 +9003,7 @@ export default function App() {
 
         {activeTab === "sale" && (
           <SalePanel
+            readOnly={Boolean(selectedCustomerTab && !canEditOrder(selectedCustomerTab))}
             inventoryItems={appData.inventoryItems}
             sellableOptions={sellableInventoryOptions}
             consumablesCombos={getConsumablesCombos(appData.combos)}
@@ -8612,6 +9012,7 @@ export default function App() {
             customerTabSearch={customerTabSearch}
             customerTabDraft={customerTabDraft}
             openCustomerTabs={openCustomerTabs}
+            rejectionStatus={id => rejectionStatus("customer_tab", id)}
             selectedCustomerTab={selectedCustomerTab}
             selectedCustomerTabPreviousHops={selectedCustomerTabPreviousHops}
             selectedCustomerTabPendingBills={
@@ -8626,7 +9027,7 @@ export default function App() {
             getPendingDueForCustomerTab={(tab) =>
               sumBy(getPendingBillsForCustomerDetails(tab.customerId, tab.customerName, tab.customerPhone), (bill) => bill.amountDue)
             }
-            getSessionLiveTotal={getSessionLiveTotal}
+            getSessionLiveTotal={posSessionEstimate}
             getSessionBilledMinutes={(session) => getSessionChargeSummary(session, session.endedAt).billedMinutes}
             onCustomerTabSearchChange={setCustomerTabSearch}
             onCustomerTabDraftChange={setCustomerTabDraft}
@@ -8695,7 +9096,7 @@ export default function App() {
             filteredInventoryItems={filteredInventoryItems}
             inventoryCategoryOptions={inventoryCategoryOptions}
             canEditInventory={canEditInventory}
-            isManagerReadOnly={isManagerReadOnly}
+            isManagerReadOnly={isManagerReadOnly && !canEditInventory}
             getInventoryState={getInventoryState}
             getInventoryStateLabel={getInventoryStateLabel}
             getAvailableStock={getAvailableStock}
@@ -8955,6 +9356,8 @@ export default function App() {
 
       {showStartSessionModal && (
         <Modal
+          className={activeTab === "pos" ? "pos-dialog pos-start" : undefined}
+          closeLabel={activeTab === "pos" && lastHoppedSessionId ? "Review bill" : undefined}
           title={lastHoppedSessionId ? "Continue Customer" : "Start New Session"}
           onClose={() => {
             if (lastHoppedSessionId) {
@@ -8974,7 +9377,9 @@ export default function App() {
                 <div className="field-span-full frozen-billing-banner">
                   <strong>Continuing from: {postHopSession?.customerName || "Customer"} - {postHopSession?.stationNameSnapshot ?? "Previous session"}</strong>
                   <span>
-                    {postHopSessionCharge
+                    {activeTab === "pos" && postHopSession
+                      ? "Carried estimate · " + currency(posSessionEstimate(postHopSession))
+                      : postHopSessionCharge
                       ? `${formatMinutes(postHopSessionCharge.billedMinutes)} - ${currency(postHopSessionCharge.subtotal)}`
                       : "Previous unbilled session will stay directly linked."}
                   </span>
@@ -9233,7 +9638,7 @@ export default function App() {
                 className="primary-button"
                 type={lastHoppedSessionId && postHopContinuationMode === "consumables" && postHopTabLinkDraft ? "button" : "submit"}
                 disabled={
-                  remoteSaving ||
+                  (remoteSaving && !hostedOrders) ||
                   Boolean(blockingActionLabel) ||
                   (postHopContinuationMode === "gaming" && selectedStartStation?.mode === "unit_sale" && arcadeInventoryItems.length === 0) ||
                   Boolean(lastHoppedSessionId && postHopContinuationMode === "consumables" && postHopTabLinkDraft && !selectedPostHopTabLinkCandidate)
@@ -9255,7 +9660,10 @@ export default function App() {
 
       {managedSession && managedSessionCharge && (
         <Modal
-          title={managedSession.stationNameSnapshot}
+          title={activeTab === "pos" ? `Manage · ${managedSession.stationNameSnapshot}` : managedSession.stationNameSnapshot}
+          className={activeTab === "pos" ? "pos-dialog pos-manage" : undefined}
+          closeLabel={activeTab === "pos" ? "Back to order" : undefined}
+          wide={activeTab === "pos"}
           onClose={() => {
             setManageSessionId(null);
             setEditSessionDraft((previous) => (previous?.sessionId === managedSession.id ? null : previous));
@@ -9286,8 +9694,10 @@ export default function App() {
             )}
           </div>
           {(frameEligible(managedSession, appData.stations.find(s => s.id === managedSession.stationId)) || managedSession.frameState) && (
-            <FramePanel key={JSON.stringify([displayedOrganizationRef.current, activeUser.id, managedSession.id])} printScope={(displayedOrganizationRef.current ?? "local") + "/" + activeUser.id} session={managedSession} enabled={frameEligible(managedSession, appData.stations.find(s => s.id === managedSession.stationId))}
+            <div ref={managedFramesRef}>
+            <FramePanel allowDiscard={!backendConfigured} key={JSON.stringify([displayedOrganizationRef.current, activeUser.id, managedSession.id])} printScope={(displayedOrganizationRef.current ?? "local") + "/" + activeUser.id} session={managedSession} enabled={frameEligible(managedSession, appData.stations.find(s => s.id === managedSession.stationId))}
               submit={command => submitFrame(managedSession, command)} />
+            </div>
           )}
           {managedSessionPreviousHops.length > 0 && (
             <>
@@ -9305,11 +9715,11 @@ export default function App() {
                       <div>
                         <strong>{hSession.stationNameSnapshot}</strong>
                         {hSession.mode === "timed" && (
-                          <div className="muted">{formatMinutes(hCharge.billedMinutes)} - {currency(hCharge.subtotal)}/session</div>
+                          <div className="muted">{formatMinutes(hCharge.billedMinutes)}{hSession.ltpOutcome === "won" ? " · Game charge waived" : ""}</div>
                         )}
                       </div>
                       <div className="session-item-actions">
-                        <span>{currency(hCharge.subtotal)}</span>
+                        <span>{currency(posSessionEstimate(hSession))}</span>
                       </div>
                     </div>
                   );
@@ -9322,7 +9732,7 @@ export default function App() {
               <div className="panel-header compact-header">
                 <div>
                   <h2>Previous Pending Bills</h2>
-                  <p>Outstanding dues for this customer - will be included during checkout.</p>
+                  <p>{activeTab === "pos" ? "Choose which previous dues to collect at checkout." : "Outstanding dues for this customer - will be included during checkout."}</p>
                 </div>
               </div>
               <div className="line-items previous-pending-lines">
@@ -9347,7 +9757,7 @@ export default function App() {
             Add consumables to the live session here. The running game time is not changed by this action.
           </div>
           {editSessionDraft?.sessionId === managedSession.id && (
-            <div className="section-block section-block-muted">
+            <div ref={posDetailsRef} className="section-block section-block-muted">
               <div className="section-block-header">
                 <h3>Edit Session Details</h3>
                 <p>All staff can update customer name and phone.{canEditSessionTiming ? " Admins can also correct the session start time." : ""}</p>
@@ -9593,7 +10003,7 @@ export default function App() {
           {hasPendingOperationalForSession(managedSession.id) && (
             <div className="inline-sync-warning">Pending sync. Checkout and close actions unlock after the latest live changes are saved.</div>
           )}
-          <div className="button-row">
+          <div className={activeTab === "pos" ? "button-row pos-dialog-actions" : "button-row"}>
             {canEditSessionCustomerDetails && (
               <button
                 className="secondary-button"
@@ -9602,7 +10012,7 @@ export default function App() {
                   editSessionDraft?.sessionId === managedSession.id ? setEditSessionDraft(null) : beginEditSessionDetails(managedSession)
                 }
               >
-                {editSessionDraft?.sessionId === managedSession.id ? "Hide Details" : "Edit Customer Details"}
+                {editSessionDraft?.sessionId === managedSession.id ? "Hide Details" : activeTab === "pos" && canEditSessionTiming && managedSession.mode === "timed" ? "Edit customer & timing" : "Edit Customer Details"}
               </button>
             )}
             {previousManagedCombo && managedSession.status !== "closed" && (
@@ -9610,16 +10020,61 @@ export default function App() {
                 combo={repeatableCombo} previous={previousManagedCombo} options={sellableInventoryOptions}
                 onRepeat={choices => repeatSessionCombo(managedSession.id, choices)} />
             )}
-            {managedSession.mode === "timed" && (managedSession.status === "active" ? <button className="secondary-button session-action-button is-pause" type="button" onClick={() => toggleSessionPause(managedSession.id, true)}>|| Pause Session</button> : <button className="secondary-button session-action-button is-resume" type="button" onClick={() => toggleSessionPause(managedSession.id, false)}>&gt; Resume Session</button>)}
-            <button className="ghost-button danger" type="button" onClick={() => rejectSession(managedSession.id)} disabled={hasPendingOperationalForSession(managedSession.id)}>Reject Session</button>
-            <button className="primary-button" type="button" onClick={() => openSessionCheckout(managedSession.id)} disabled={hasPendingOperationalForSession(managedSession.id)}>Proceed to Checkout</button>
+            {posPendingFrame && (
+              <button className="secondary-button" type="button" onClick={() => {
+                managedFramesRef.current?.scrollIntoView({ block: "center" });
+              }}>Finish or discard pending frame</button>
+            )}
+            {managedSession.mode === "timed" && (
+              <button
+                type="button"
+                className={`secondary-button session-action-button ${managedSession.status === "active" ? "is-pause" : "is-resume"}`}
+                disabled={posPendingFrame}
+                onClick={() => toggleSessionPause(managedSession.id, managedSession.status === "active")}
+              >
+                {managedSession.status === "active" ? "|| Pause Session" : "> Resume Session"}
+              </button>
+            )}
+            <button className="ghost-button danger" type="button" onClick={() => rejectSession(managedSession.id)}
+              disabled={posPendingFrame || hasPendingOperationalForSession(managedSession.id)}>Reject Session</button>
+            {activeTab === "pos" && (
+              <button className="secondary-button" type="button" onClick={() => openSessionCheckout(managedSession.id, true)}
+                disabled={posPendingFrame || hasPendingOperationalForSession(managedSession.id)}>Game hop</button>
+            )}
+            <button className="primary-button" type="button" onClick={() => openSessionCheckout(managedSession.id)}
+              disabled={posPendingFrame || hasPendingOperationalForSession(managedSession.id)}>
+              {activeTab === "pos" ? "Close bill" : "Proceed to Checkout"}
+            </button>
           </div>
         </Modal>
       )}
 
       {checkoutState && checkoutPreview && (
         <Modal
+          className={posCheckout ? "pos-dialog pos-checkout" : undefined}
+          closeLabel={posCheckout ? "Back" : undefined}
+          headerActions={posCheckout && checkoutSession && checkoutSession.status !== "closed" && (
+            <div className="pos-checkout-mode" role="group" aria-label="Session checkout">
+              {[false, true].map(hop => (
+                <button
+                  key={String(hop)}
+                  type="button"
+                  aria-pressed={isHopMode === hop}
+                  disabled={Boolean(checkoutRetryableHopMutation || blockingActionLabel || (remoteSaving && !hostedOrders))}
+                  onClick={event => {
+                    if (isHopMode === hop) return;
+                    setCheckoutSubmissionError("");
+                    setIsHopMode(hop);
+                    event.currentTarget.closest(".modal-card")?.scrollTo(0, 0);
+                  }}
+                >{hop ? "Game hop" : "Close bill"}</button>
+              ))}
+            </div>
+          )}
           title={
+            posCheckout && checkoutSession && checkoutSession.status !== "closed"
+              ? checkoutSession.stationNameSnapshot
+              :
             checkoutState.mode === "session"
               ? checkoutSession?.closeDisposition === "hopped"
                 ? "Bill Hopped Session"
@@ -9651,7 +10106,7 @@ export default function App() {
             />
             {!isHopMode && <label><span>Payment Mode</span><select value={checkoutState.paymentMode} onChange={(event) => setCheckoutState((p) => p ? { ...p, paymentMode: event.target.value as BillPaymentMode, splitCashAmount: 0, splitUpiAmount: 0, collectAmount: 0 } : p)}><option value="cash">Cash</option><option value="upi">UPI</option><option value="split">Split (Cash + UPI)</option>{checkoutState.mode !== "bill_replacement" && <option value="deferred">Pay Later</option>}</select></label>}
           </div>
-          {checkoutState.mode === "session" && checkoutSession?.status !== "closed" && (
+          {!posCheckout && checkoutState.mode === "session" && checkoutSession?.status !== "closed" && (
             <div className="form-grid">
               <label className="checkbox-field">
                 <input
@@ -9668,7 +10123,21 @@ export default function App() {
           )}
           {isHopMode && (
             <div className="frozen-billing-banner">
-              Game hop mode - the station will be released immediately. No bill will be issued. This session's charges will be included when the customer checks out their next game.
+              {posHop && checkoutSession ? (
+                <>
+                  <strong>Current station estimate · {currency(posSessionEstimate({ ...checkoutSession, ltpOutcome: checkoutState.ltpOutcome }, checkoutState.sessionEndedAt))}</strong>
+                  <p>Confirm to release this station and carry the game and items to the next game or food tab. Payment is collected at checkout.</p>
+                  {checkoutAvailablePendingSettlementBills.length > 0 && (
+                    <section>
+                      <h3>Previous dues</h3>
+                      {checkoutAvailablePendingSettlementBills.map(bill => (
+                        <p key={bill.id}>{bill.billNumber} · {currency(bill.amountDue)}</p>
+                      ))}
+                      <p>Select and collect at Issue Bill.</p>
+                    </section>
+                  )}
+                </>
+              ) : "Game hop mode - the station will be released immediately. No bill will be issued. This session's charges will be included when the customer checks out their next game."}
             </div>
           )}
           {!isHopMode && (checkoutState.mode === "session" || checkoutState.mode === "customer_tab") && checkoutHoppedSessionCandidates.length > 0 && (
@@ -9676,6 +10145,7 @@ export default function App() {
               <div className="muted" style={{ marginBottom: "0.5rem", fontWeight: 600 }}>Previous unbilled sessions for this customer</div>
               {checkoutHoppedSessionCandidates.map((hSession) => {
                 const hCharge = getSessionChargeSummary(hSession, hSession.endedAt);
+                const carriedEstimate = posSessionEstimate(hSession);
                 const isSelected = (checkoutState.hoppedSessionIds ?? []).includes(hSession.id);
                 const isDirectlyLinked = checkoutDirectHoppedSessionIds.includes(hSession.id);
                 return (
@@ -9685,12 +10155,12 @@ export default function App() {
                       checked={isSelected}
                       onChange={(event) => {
                         if (event.target.checked && !isDirectlyLinked && !window.confirm(
-                          `Include possible match "${hSession.stationNameSnapshot}" (${currency(hCharge.subtotal)}) in this bill?\n\nThis session was matched by customer details, not by direct hop continuation.`
+                          `Include possible match "${hSession.stationNameSnapshot}" (${currency(carriedEstimate)}) in this bill?\n\nThis session was matched by customer details, not by direct hop continuation.`
                         )) {
                           return;
                         }
                         if (!event.target.checked && !window.confirm(
-                          `Remove "${hSession.stationNameSnapshot}" (${currency(hCharge.subtotal)}) from this bill?\n\nThat session will remain unlinked and must be billed separately later.`
+                          `Remove "${hSession.stationNameSnapshot}" (${currency(carriedEstimate)}) from this bill?\n\nThat session will remain unlinked and must be billed separately later.`
                         )) {
                           return;
                         }
@@ -9704,7 +10174,7 @@ export default function App() {
                         );
                       }}
                     />
-                    <span>{hSession.stationNameSnapshot} - {formatMinutes(hCharge.billedMinutes)} - {currency(hCharge.subtotal)}{isDirectlyLinked ? " - linked continuation" : " - possible match"}</span>
+                    <span>{hSession.stationNameSnapshot} - {formatMinutes(hCharge.billedMinutes)} - {currency(carriedEstimate)}{isDirectlyLinked ? " - linked continuation" : " - possible match"}</span>
                   </label>
                 );
               })}
@@ -9842,7 +10312,8 @@ export default function App() {
                 <span>Session Start Time</span>
                 <input
                   type="datetime-local"
-                  value={formatDateTimeInputValue(checkoutState.sessionStartedAt)}
+                  readOnly={posHop}
+                  value={formatDateTimeInputValue(posHop ? checkoutSession.startedAt : checkoutState.sessionStartedAt)}
                   onChange={(event) =>
                     setCheckoutState((previous) =>
                       previous ? { ...previous, sessionStartedAt: parseDateTimeInputValue(event.target.value) } : previous
@@ -10027,6 +10498,7 @@ export default function App() {
               </div>
             </>
           )}
+          {!posHop && <>
           <div className="table-wrap">
             <table>
               <thead><tr><th>Description</th><th>Qty</th><th>Rate</th><th>Discount</th><th>Reason</th><th>Total</th>{checkoutState.mode === "bill_replacement" && <th>Action</th>}</tr></thead>
@@ -10244,7 +10716,8 @@ export default function App() {
               </div>
             )}
           </div>
-          {checkoutSubmissionError && (
+          </>}
+          {!posCheckout && checkoutSubmissionError && (
             <div className="form-error" role="alert">
               {checkoutSubmissionError}
             </div>
@@ -10257,7 +10730,19 @@ export default function App() {
           {checkoutHasPendingOperational && (
             <div className="inline-sync-warning" role="status">Pending live changes are still syncing. Billing will unlock after sync completes.</div>
           )}
-          <div className="button-row">
+          <div className={posCheckout ? "button-row pos-dialog-actions" : "button-row"}>
+            {posCheckout && checkoutSubmissionError && (
+              <div className="form-error" role="alert">{checkoutSubmissionError}</div>
+            )}
+            {posCheckout && (
+              <div className="pos-checkout-total" aria-live="polite">
+                {isHopMode ? <strong>Carry forward · No payment</strong> : <>
+                  <span>Bill total</span>
+                  <strong>{currency(checkoutPreview.total)}</strong>
+                  {checkoutPendingSettlementAmount > 0 && <span>+ {currency(checkoutPendingSettlementAmount)} previous dues</span>}
+                </>}
+              </div>
+            )}
             <button className="secondary-button" type="button" onClick={() => {
               if (checkoutRetryableHopMutation?.hopRevision) {
                 setCheckoutState(null);
@@ -10289,7 +10774,7 @@ export default function App() {
                 className="primary-button"
                 type="button"
                 onClick={() => void runBlockingAction("Closing session for game hop...", hopSession)}
-                disabled={remoteSaving || Boolean(blockingActionLabel) || checkoutHasPendingOperational}
+                disabled={(remoteSaving && !hostedOrders) || Boolean(blockingActionLabel) || checkoutHasPendingOperational}
               >
                 {checkoutRetryableHopMutation ? "Retry Game Hop" : checkoutSession && requiresLtpResult(checkoutSession) ? "Save Result & Hop" : "Confirm Game Hop"}
               </button>
@@ -10298,7 +10783,7 @@ export default function App() {
                 className="primary-button"
                 type="button"
                 onClick={() => void submitCheckout()}
-                disabled={remoteSaving || Boolean(blockingActionLabel) || checkoutPreview.isZeroTotal || checkoutHasPendingOperational}
+                disabled={(remoteSaving && !hostedOrders) || Boolean(blockingActionLabel) || checkoutPreview.isZeroTotal || checkoutHasPendingOperational}
                 title={
                   checkoutHasPendingOperational
                     ? "Pending live changes are still syncing"
