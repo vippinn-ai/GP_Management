@@ -150,6 +150,13 @@ try {
   }
   await install('f07-inventory-stock-movement.sql');
   await install('migrations/20261130043000_tax_catalog.sql');
+  const definitions = () => rows(`select oid::regprocedure::text signature,pg_get_functiondef(oid) definition
+    from pg_proc where pronamespace='public'::regnamespace and proname in
+    ('commit_inventory_item_creation','commit_inventory_item_edit','commit_inventory_item_availability',
+     'commit_inventory_stock_movement','commit_combo_definition','commit_combo_availability','commit_tax_inventory_change')
+    order by oid`);
+  const prior=await definitions();
+  assert.equal(prior.length,7);
   await install('f131-manager-catalog.sql');
   await install('f131-manager-catalog.sql');
   const create={organization_id:org,mutation_id:randomUUID(),mutation_kind:'createInventoryItem',entity_type:'inventory_item',entity_id:'drink',
@@ -278,5 +285,31 @@ try {
   await assert.rejects(rpc("update_customer_profile",{...change,mutation_id:randomUUID()}),/Customer changed/);
   for(const table of ["sessions","customer_tabs","bills"]) assert.equal((await rows("select bool_and(customer_name='Updated' and raw_data->>'customerPhone'='123') ok from "+table))[0].ok,true);
   console.log("PASS profile edit authorization, stale version, linked orders and bills without full app_state");
+  const ledger=()=>rows("select (select jsonb_agg(b order by id) from bills b) bills,(select jsonb_agg(p order by id) from payments p) payments,(select jsonb_agg(i order by id) from inventory_items i) items,(select jsonb_agg(s order by id) from sessions s) games,(select jsonb_agg(t order by id) from customer_tabs t) tabs");
+  const posted=await ledger();
+  assert.ok(posted[0].bills.length && posted[0].payments.length);
+  const candidate=await definitions();
+  assert.equal(candidate.filter((d,i)=>d.definition!==prior[i].definition).length,7);
+  // Prior staging ACLs. Only reproduce inside this private in-memory transaction.
+  const tables=["bill_discounts","bill_line_discounts","bill_lines","bills","customer_tab_items","customer_tabs",
+    "customers","organization_members","payments","profiles","session_items","operational_events"];
+  const grants=()=>rows(`select table_name,grantee,privilege_type,is_grantable from information_schema.table_privileges
+    where table_schema='public' and grantee in ('anon','authenticated') and privilege_type in ('INSERT','UPDATE','DELETE','TRUNCATE')
+    and table_name in ('${tables.join("','")}') order by 1,2,3`);
+  const protectedGrants=await grants();
+  await db.exec("begin");
+  for(const role of ["anon","authenticated"]){
+    const selected=role==="anon"?tables:tables.slice(0,-1);
+    await db.exec("grant insert,update,delete,truncate on "+selected.join(",")+" to "+role);
+  }
+  assert.equal((await grants()).length,92);
+  for(const fn of prior)await db.exec(fn.definition);
+  assert.deepEqual(await definitions(),prior);
+  assert.deepEqual(await ledger(),posted);
+  await db.exec("rollback");
+  assert.deepEqual(await grants(),protectedGrants);
+  assert.deepEqual(await definitions(),candidate);
+  assert.deepEqual(await ledger(),posted);
+  console.log("PASS restore all seven catalog functions after sales and reverse restore without changing bills, payments or inventory");
 } catch(e) { console.error(e.message,e.detail,e.where,e.stack?.split("\n").slice(-3)); process.exitCode=1; }
 finally {await db.close();}

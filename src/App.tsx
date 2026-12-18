@@ -509,6 +509,7 @@ export default function App() {
     normalizeAppDataCustomers(loadAppData({ useStoredCache: !backendConfigured }))
   );
   const [activeUserId, updateActiveUserId] = useState<string | null>(null);
+  const verifyingTabRef = useRef(false);
   const activeUserIdRef = useRef<string | null>(null);
   const displayedOrganizationRef = useRef<string | undefined>(undefined);
   const setActiveUserId = useCallback((id: string | null) => {
@@ -5387,6 +5388,10 @@ export default function App() {
   }
 
   function beginCustomerTabCheckout() {
+    if (hostedOrders && selectedCustomerTab) {
+      void beginCustomerTabCheckoutById(selectedCustomerTab.id);
+      return;
+    }
     if (selectedCustomerTab && !canEditOrder(selectedCustomerTab)) return;
     const previousHops = selectedCustomerTab ? getUnbilledHoppedSessionsForTab(selectedCustomerTab) : [];
     if (!selectedCustomerTab || (selectedCustomerTab.items.length === 0 && previousHops.length === 0)) {
@@ -5436,9 +5441,39 @@ export default function App() {
     setActiveTab("sale");
   }
 
-  function beginCustomerTabCheckoutById(customerTabId: string) {
-    if (!canOperate("customer_tab", customerTabId)) return;
-    const tab = getCustomerTabById(customerTabId);
+  async function beginCustomerTabCheckoutById(customerTabId: string) {
+    if (!canOperate("customer_tab", customerTabId) || verifyingTabRef.current) return;
+    let tab = getCustomerTabById(customerTabId);
+    if (hostedOrders) {
+      if (!guardRemoteWrite() || !activeUser || !displayedVenue) return;
+      const pending = () => hasPendingOperationalMutationForEntity(
+        pendingOperationalMutationsRef.current, "customer_tab", customerTabId, operationalViewer());
+      if (pending()) {
+        scheduleOperationalSync(0);
+        window.alert("Wait for the last item to save before closing this bill.");
+        return;
+      }
+      // A write receipt can arrive ahead of the corresponding item rows.
+      // Read just this tab in event order before presenting its bill.
+      verifyingTabRef.current = true;
+      try {
+        const snapshot = await runBlockingAction("Checking order…", () =>
+          defaultRemoteDataGateway.refreshOrders!(displayedVenue, {sessionIds: [], customerTabIds: [customerTabId]}));
+        if (activeUserIdRef.current !== activeUser.id || displayedOrganizationRef.current !== displayedVenue ||
+            snapshot.organizationId !== displayedVenue || pending()) return;
+        applyRemoteSnapshotWithPending(snapshot);
+        tab = appDataRef.current.customerTabs.find(row => row.id === customerTabId);
+        if (!tab || tab.status !== "open" || (activeUser.role === "receptionist" && tab.orderOwnerId !== activeUser.id)) {
+          window.alert("The tab has closed or changed hands. Check the floor before billing.");
+          return;
+        }
+      } catch {
+        window.alert("Unable to verify the order. Reconnect and check the tab before billing.");
+        return;
+      } finally {
+        verifyingTabRef.current = false;
+      }
+    }
     const previousHops = tab ? getUnbilledHoppedSessionsForTab(tab) : [];
     if (!tab || tab.status !== "open" || (tab.items.length === 0 && previousHops.length === 0)) {
       window.alert("Open a customer tab and add items first.");

@@ -1,29 +1,7 @@
 import {randomUUID} from "node:crypto";
 // Explicit staging-only test. Do not log credentials, tokens or customer records.
-import {createClient} from "@supabase/supabase-js";
-import {assertLiveCredentials,parseEnvFile,assertStagingSupabaseEnvironment,STAGING_PROJECT_REF} from "./playwright-staging-env.mjs";
-import {join} from "node:path";
 import assert from "node:assert/strict";
-const dir=process.argv[2],config=parseEnvFile(join(dir,".env.staging")),env=parseEnvFile(join(dir,".env.e2e.local"));
-assertStagingSupabaseEnvironment(config,true);
-assertLiveCredentials(env);
-const url='https://'+STAGING_PROJECT_REF+'.supabase.co';
-assert.ok(config.VITE_SUPABASE_URL.replace(/\/$/,'')===url);
-async function login(key){
-  const client=createClient(url,config.VITE_SUPABASE_ANON_KEY,{auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false}});
-  const lookup=await client.functions.invoke("resolve-login-email",{body:{username:env["E2E_USER_"+key]}});
-  if(!lookup.data?.email) throw Error("Staging test account lookup failed for "+key+" "+lookup.error?.name+" "+lookup.error?.context?.status+" "+lookup.error?.context?.cause?.code);
-  const auth=await client.auth.signInWithPassword({email:lookup.data.email,password:env["E2E_PASSWORD_"+key]});
-  if(auth.error)throw Error("Staging sign-in failed for "+key);
-  return {client,id:auth.data.user.id};
-}
-const roles=parseEnvFile(join(dir,"test-artifacts/worktrees/lifecycle-v2-role-harness/.env.e2e.roles.local"));
-assert.equal(roles.E2E_ROLE_ACCOUNT_STATE,"active");
-assert.equal(roles.E2E_CONFIRM_STAGING_MUTATIONS,env.E2E_CONFIRM_STAGING_MUTATIONS);
-for(const [key,role] of [["B","RECEPTIONIST"],["M","MANAGER"],["O","OBSERVER_ADMIN"]]){
-  env["E2E_USER_"+key]=roles["E2E_"+role+"_USER"];
-  env["E2E_PASSWORD_"+key]=roles["E2E_"+role+"_PASSWORD"];
-}
+import {login,roles,url,config,env} from "./f131-actors.mjs";
 const [a,b,m]=await Promise.all(["A","B","M"].map(login));
 assert.equal(new Set([a.id,b.id,m.id]).size,3);
 const org=process.argv[3];
@@ -50,9 +28,9 @@ for(const who of [a,b,m]){
   assert.equal(data,who===m?"manager":"receptionist");
 }
 const game=id("first"),tab=id("food"),restart=id("restart");
-function begin(who,target,station="qa-floor",deny){
+function begin(who,target,station="qa-floor",deny,customer){
  return call(who,"start_session",{organization_id:org,mutation_kind:"startSession",entity_type:"session",
- user_id:who.id,entity_id:target,mutation_id:"open-"+target,payload:{session:{id:target,stationId:station,
+ user_id:who.id,entity_id:target,mutation_id:"open-"+target,payload:{customer,session:{id:target,customerName:customer?.name,customerId:customer?.id,stationId:station,
  stationNameSnapshot:station==="qa-floor"?"QA Floor":"QA Second",startedAt:new Date(Date.now()-605000).toISOString(),
  status:"active",mode:"timed",playMode:"group",pricingSnapshot:[{startMinute:0,endMinute:0,hourlyRate:60}]},
  auditLogs:[{id:"started-"+target,action:"session_started",userId:who.id,entityType:"session",entityId:target,message:"Start"}]}},deny);
@@ -140,6 +118,33 @@ if(process.argv[5]==="contention"){
   assert.equal(new Set(bills.data.map(row=>row.bill_number)).size,2);
   assert.ok(bills.data.every(row=>Number(row.total)===10));
   console.log("PASS independent simultaneous billing and unique numbers");
+} else if(process.argv[5]==="stock-loss"){
+  const read=async()=>{const {data,error}=await m.client.from("inventory_items").select("stock_qty,catalog_revision")
+    .eq("organization_id",org).eq("id","drink").single();assert.ifError(error);return data;};
+  const before=await read();
+  const command={organization_id:org,mutation_id:id("lost-stock"),mutation_kind:"recordInventoryStockMovement",
+    entity_type:"inventory_item",entity_id:"drink",payload:{quantity:2,movement_type:"restock",reason:"Delivery",
+    stock_movement_id:id("receipt"),audit_log_id:id("audit"),expected_catalog_revision:before.catalog_revision}};
+  const send=()=>call(m,"commit_inventory_stock_movement",command);
+  const original=globalThis.fetch;
+  let lost=false;
+  try{
+    globalThis.fetch=async(...args)=>{
+      const response=await original(...args);
+      if(response.ok && response.url===url+"/rest/v1/rpc/commit_inventory_stock_movement"){
+        lost=true;
+        await response.body?.cancel();
+        throw new TypeError("Staging response interrupted");
+      }
+      return response;
+    };
+    await assert.rejects(send,/Staging response interrupted/);
+  }finally{globalThis.fetch=original;}
+  assert.ok(lost);
+  assert.equal((await send()).idempotent,true);
+  const after=await read();
+  assert.equal(after.stock_qty,before.stock_qty+2);
+  console.log("Restock once",before.stock_qty,after.stock_qty);
 } else if(process.argv[5]==="catalog"){
   const rpc=(name,cmd)=>call(m,name,cmd);
   const create={organization_id:org,mutation_id:randomUUID(),mutation_kind:'createInventoryItem',entity_type:'inventory_item',entity_id:'drink',
@@ -189,7 +194,48 @@ if(process.argv[5]==="contention"){
   const saved=await read("combos","drinks");
   assert.ok(saved.active && saved.price===71);
   console.log("PASS inventory, tax assignment and combo lifecycle");
+} else if(process.argv[5]==="prepare-six"){
+  const {data:existing,error:readError}=await m.client.from("inventory_items").select("id").eq("organization_id",org).eq("id","food").maybeSingle();
+  assert.ifError(readError);
+  if(!existing)await call(m,"commit_inventory_item_creation",{organization_id:org,mutation_id:randomUUID(),mutation_kind:"createInventoryItem",entity_type:"inventory_item",entity_id:"food",
+    payload:{audit_log_id:randomUUID(),item:{name:"Fries",category:"Food",price:75,stockQty:20,lowStockThreshold:1,
+      unit:"piece",isReusable:false,sellBaseItem:true,saleVariants:[]}}});
+
+  const customer={id:id("guest"),name:"QA Linked "+key,visitAt:new Date().toISOString()};
+  const versions=await floor(m);
+  if(!versions.sessions[game])await begin(a,game,"qa-floor",undefined,customer);
+  const {data:session}=await a.client.from("sessions").select("started_at,status,updated_at").eq("organization_id",org).eq("id",game).single();
+  const ended=new Date(Date.parse(session.started_at)+600000).toISOString();
+  if(session.status!=="closed")await call(a,"commit_game_hop",{organization_id:org,mutation_id:id("hop"),mutation_kind:"hopSession",
+    entity_type:"session",entity_id:game,payload:{expected_revision:session.updated_at,effective_ended_at:ended,audit_log_id:id("hop-log")}});
+  if(!versions.tabs[tab]){
+    await call(a,"open_customer_tab",{organization_id:org,mutation_kind:"openCustomerTab",entity_type:"customer_tab",
+      user_id:a.id,entity_id:tab,mutation_id:"open-"+tab,payload:{auditLog:{id:"opened-"+tab,action:"customer_tab_opened",entityType:"customer_tab",
+      entityId:tab,message:"QA continuation",createdAt:new Date().toISOString(),userId:a.id},
+      customer,tab:{id:tab,customerName:customer.name,status:"open",
+      continuedFromSessionIds:[game],createdAt:new Date().toISOString()}}});
+    await call(m,"transfer_order",{organization_id:org,mutation_id:id("transfer"),entity_type:"customer_tab",entity_id:tab,
+      expected_revision:(await floor(m)).tabs[tab],recipient:b.id});
+  }
+  for(const [table,target] of [["sessions",game],["customer_tabs",tab]]){
+    const {data}=await b.client.from(table).select("order_owner").eq("organization_id",org).eq("id",target).single();
+    assert.equal(data.order_owner,b.id);
+  }
+  console.log("Prepared a linked tab for mixed checkout");
+} else if(process.argv[5]==="six"){
+  const {readFileSync}=await import("node:fs");
+  for(const entry of JSON.parse(readFileSync("/private/tmp/"+org+".json"))){
+    assert.ok(["C","D"].includes(entry.k));
+    env["E2E_USER_"+entry.k]=entry.username;
+    env["E2E_PASSWORD_"+entry.k]=entry.password;
+  }
+  const users=["linked","settle"].includes(process.argv[6])?[b,m,a]:[b,m,a,...await Promise.all(["C","O","D"].map(login))];
+  assert.equal(new Set(users.map(w=>w.id)).size,users.length);
+  for(const w of users)assert.equal((await w.client.rpc("current_user_org_role",{target_organization_id:org})).data,w===m?"manager":"receptionist");
+  const {checkScreens}=await import("./f131-staging-browser.mjs");
+  await checkScreens({users,org,config,url,prepare:async()=>{if(!(await floor(a)).sessions[game])await begin(a,game)}});
 } else if(process.argv[5]==="hop"){
+
   const versions=await floor(m);
   if(!versions.sessions[game])await begin(a,game);
   const {data:session}=await a.client.from("sessions").select("started_at,status,updated_at").eq("organization_id",org).eq("id",game).single();
@@ -199,7 +245,8 @@ if(process.argv[5]==="contention"){
   if(!versions.tabs[tab]){
     await call(a,"open_customer_tab",{organization_id:org,mutation_kind:"openCustomerTab",entity_type:"customer_tab",
       user_id:a.id,entity_id:tab,mutation_id:"open-"+tab,payload:{auditLog:{id:"opened-"+tab,action:"customer_tab_opened",entityType:"customer_tab",
-      entityId:tab,message:"QA continuation",createdAt:new Date().toISOString(),userId:a.id},tab:{id:tab,status:"open",
+      entityId:tab,message:"QA continuation",createdAt:new Date().toISOString(),userId:a.id},
+      tab:{id:tab,status:"open",
       continuedFromSessionIds:[game],createdAt:new Date().toISOString()}}});
     await call(m,"transfer_order",{organization_id:org,mutation_id:id("transfer"),entity_type:"customer_tab",entity_id:tab,
       expected_revision:(await floor(m)).tabs[tab],recipient:b.id});
@@ -208,6 +255,7 @@ if(process.argv[5]==="contention"){
     const {data}=await b.client.from(table).select("order_owner").eq("organization_id",org).eq("id",target).single();
     assert.equal(data.order_owner,b.id);
   }
+
   const issue=await checkoutCommand(game);
   issue.entity_type="customer_tab";issue.entity_id=tab;
   const d=issue.payload;

@@ -1763,33 +1763,26 @@ export async function loadNormalizedAppDataOverlay(params: {
 }): Promise<{ organizationId?: string; appData: Partial<AppData> }> {
   const client = params.client ?? getSupabaseClient();
   const overlay: Partial<AppData> = {};
-  let organizationId: string | undefined;
-
-  if (params.normalizedConfigReads) {
-    const configData = await loadNormalizedConfigData(client, params.selectedOrganization);
-    organizationId = configData.organizationId;
-    overlay.businessProfile = configData.businessProfile;
-    overlay.inventoryCategories = configData.inventoryCategories;
-    overlay.stations = configData.stations;
-    overlay.pricingRules = configData.pricingRules;
-  } else if (params.normalizedCatalogReads || params.normalizedComboReads || params.normalizedLiveReads) {
-    const organization = await loadNormalizedActiveOrganization(client);
-    organizationId = organization.id;
+  if (!params.normalizedConfigReads && !params.normalizedCatalogReads && !params.normalizedComboReads && !params.normalizedLiveReads) {
+    return { appData: overlay };
   }
+  const organization = params.selectedOrganization ?? await loadNormalizedActiveOrganization(client);
+  const organizationId = organization.id;
+  if (!organizationId) throw new Error("Normalized reads require an active organization.");
 
-  if (!organizationId) {
-    if (params.normalizedCatalogReads || params.normalizedComboReads || params.normalizedLiveReads) {
-      throw new Error("Normalized reads require an active organization.");
-    }
-    return { organizationId, appData: overlay };
-  }
-
-  // These slices share only the venue ID. Publish the overlay after all enabled reads succeed.
-  const [catalog, combos, live] = await Promise.all([
+  // Only publish after all enabled slices for the selected venue succeed.
+  const [configData, catalog, combos, live] = await Promise.all([
+    params.normalizedConfigReads ? loadNormalizedConfigData(client, organization) : undefined,
     params.normalizedCatalogReads ? loadNormalizedCatalogData(organizationId, client) : undefined,
     params.normalizedComboReads ? loadNormalizedComboData(organizationId, client) : undefined,
     params.normalizedLiveReads ? loadNormalizedLiveData(organizationId, client) : undefined
   ]);
+  if (configData) {
+    overlay.businessProfile = configData.businessProfile;
+    overlay.inventoryCategories = configData.inventoryCategories;
+    overlay.stations = configData.stations;
+    overlay.pricingRules = configData.pricingRules;
+  }
   if (catalog) overlay.inventoryItems = catalog.inventoryItems;
   if (combos) overlay.combos = combos.combos;
   if (live) Object.assign(overlay, live);

@@ -36,7 +36,9 @@ export async function checkScreens({users,org,config,url,prepare}){
     plugins:[{name:"staging-flags",enforce:"pre",transform(code,id){
       if(id.endsWith("/src/dataGateway/featureFlags.ts"))return code.replaceAll("import.meta.env",JSON.stringify(flags));
     }}]});
-  let browser;
+  let browser,apple;
+  const six=process.argv[5]==="six", faults=new Set(), probes=[];
+  let lookups=0, mark=0;
   const reload=process.argv[6]==="reload";
   let acknowledge;
   const saved=new Promise(resolve=>{acknowledge=resolve;});
@@ -48,15 +50,15 @@ export async function checkScreens({users,org,config,url,prepare}){
   const reject=p=>card(p).getByRole("button",{name:"Reject",exact:true});
   async function open(who,index){
     let drop=index===0?(recovery?2:process.argv[6]==="interrupt"?1:0):0;
-    const context=await browser.newContext({viewport:{width:1366,height:768}});
+    const context=await (six && [3,5].includes(index)?apple:browser).newContext({viewport:{width:1366,height:768}});
     const {data:{session}}=await who.client.auth.getSession();
     await context.addInitScript(({origin,k,session})=>{if(location.origin===origin)localStorage.setItem(k,JSON.stringify(session));},
       {origin,k:"sb-"+STAGING_PROJECT_REF+"-auth-token",session});
     const p=await context.newPage();
-    if((recovery || process.argv[6]==="interrupt") && index===2)
+    if(((recovery || process.argv[6]==="interrupt") && index===2) || (six && process.argv[6]==="fallback" && index===4))
       await p.routeWebSocket("**/realtime/v1/websocket**",ws=>{misses++;ws.close()});
     p.on("websocket",ws=>ws.on("framereceived",({payload})=>{
-      if(typeof payload==="string" && payload.includes("postgres_changes") && payload.includes(org))console.log("QA live event",index);
+      if(!six && typeof payload==="string" && payload.includes("postgres_changes") && payload.includes(org))console.log("QA live event",index);
     }));
     p.on("console",message=>{
       if(message.type()==="error")console.log("Browser error",message.text().includes("127.0.0.1:18765")?"printer helper":message.text().split("?")[0].slice(0,95));
@@ -83,8 +85,23 @@ export async function checkScreens({users,org,config,url,prepare}){
         const args=req.postDataJSON();
         if(u.pathname.endsWith("/read_order_receipt"))receipts++;
         if(u.pathname.endsWith("/commit_session_rejection"))attempts.push(args.payload.mutation_id);
+        if(six && u.pathname.endsWith("/commit_checkout_bill_v2")){
+          const items=args.payload.payload.primary_bill.lines.filter(l=>l.inventoryItemId);
+          console.log("Submitted item quantities",index,items.map(l=>[l.inventoryItemId,l.quantity]));
+        }
         if((args.payload?.organization_id??args.p_org??args.organization_id)!==org){
           blocked.push(u.pathname);return route.abort();
+        }
+      }
+      if(six && req.method()==="POST"){
+        const op=u.pathname.split("/").pop();
+        if(op==="read_floor_versions")probes.push(Date.now());
+        if(op==="get_financial_mutation_result")lookups++;
+        if(((index===0 && op==="commit_checkout_bill_v2") || (index===2 && op==="commit_financial_adjustment_v2")) && !faults.has(op)){
+          const result=await route.fetch();
+          if(!result.ok())console.log("Failed QA command",(await result.json()).message?.slice(0,220));
+          if(result.ok()){faults.add(op);console.log("Dropped",op);return route.abort("failed");}
+          return route.fulfill({response:result});
         }
       }
       if(reload && index===0 && attempts.length===1 && u.pathname.endsWith("/commit_session_rejection")){
@@ -105,8 +122,14 @@ export async function checkScreens({users,org,config,url,prepare}){
       return route.continue();
     });
     p.on("response",r=>{if(r.status()>=400 || r.url().includes("/rpc/") && !r.url().includes("read_floor_versions"))console.log(r.status(),new URL(r.url()).pathname)});
+    if(six)p.on("response",r=>{
+      if(!mark || r.request().method()==="OPTIONS")return;
+      const path=new URL(r.url()).pathname.split("/").pop();
+      if((index===4 && ["read_floor_versions","customer_tabs","sessions","bills","audit_logs"].includes(path)) || path.startsWith("commit_"))
+        console.log(index,path,Date.now()-mark);
+    });
     await p.goto(origin);
-    await card(p).waitFor({timeout:12000}).catch(async e=>{
+    await card(p).waitFor({timeout:30000}).catch(async e=>{
       console.log("station cards",await p.locator(".station-card").count(),await p.locator("h1").allTextContents());throw e;
     });
     return p;
@@ -114,8 +137,78 @@ export async function checkScreens({users,org,config,url,prepare}){
   try{
     await server?.listen();
     browser=process.argv[8]==="webkit"?await webkit.launch({headless:true}):await chromium.launch({channel:"chrome",headless:true});
+    if(six)apple=await webkit.launch({headless:true});
     const pages=await Promise.all(users.map(open));
     let owner=pages[0];
+    if(six){
+      const [b,m,a,c,o,d]=pages;
+      for(const p of pages)p.setDefaultTimeout(9000);
+      const button=(p,name)=>p.getByRole("button",{name,exact:true});
+      const mode=process.argv[6];
+      if(mode==="linked"){
+        await button(b,"POS").click();
+        await b.locator(".pos-card").filter({has:b.getByText("Food tab",{exact:true})}).click();
+        await button(b,"Close bill").click();
+        await button(b,"Issue Bill").click();
+        await b.getByRole("dialog",{name:/Saved bill/}).waitFor();
+      }else if(mode!=="settle"){
+        await prepare();
+        for(const p of [o,b,c])await button(p,"POS").click();
+        const tab=p=>p.locator(".pos-card").filter({has:p.getByText("Food tab",{exact:true})});
+        await tab(b).first().click();
+        if(mode==="normal" || mode==="fallback"){
+          await c.getByRole("button",{name:/New food tab/}).click();
+          const form=c.getByRole("dialog",{name:"New food tab"});
+          await form.locator("input").first().fill("QA Guest "+process.argv[4]);
+          await button(form,"Open food tab").click();
+        }else await tab(c).filter({hasText:"QA Guest"}).click();
+        await expect(tab(o)).toHaveCount(2);
+        async function order(p,name){
+          const line=p.locator(".pos-lines").getByText("1 × "+name,{exact:false}).first();
+          const item=p.locator(".pos-products button").filter({has:p.getByText(name,{exact:true})});
+          await item.waitFor();
+          if(await line.isVisible())return;
+          await item.click();await line.waitFor();
+        }
+        await Promise.all([order(b,"Water"),order(c,"Fries")]);
+        await order(b,"Fries");
+        await Promise.all([b,c].map(async p=>{
+          const started=Date.now();
+          await button(p,"Close bill").click();
+          await button(p,"Issue Bill").waitFor();
+          console.log("Order verification and preview",Date.now()-started);
+        }));
+        await c.getByRole("combobox",{name:"Payment Mode",exact:true}).selectOption("deferred");
+        for(const p of [b,c])await expect(button(p,"Issue Bill")).toBeEnabled();
+        await expect(reject(a)).toBeEnabled();
+        for(const p of [m,d])await expect(reject(p)).toBeVisible();
+        const epoch=Date.now();
+        mark=epoch;
+        async function issue(p){
+          await button(p,"Issue Bill").click();
+          await p.getByRole("dialog",{name:/Saved bill/}).waitFor();
+          console.log("Saved",p===b?"linked":"deferred",Date.now()-epoch);
+        }
+        await Promise.all([issue(b),issue(c),reject(a).click(),...[a,m,o,d].map((p,i)=>instant(p,p===o?"pos":"free","free "+i,epoch))]);
+        await expect(tab(o)).toHaveCount(0,{timeout:20000});
+        console.log("Observer both tabs cleared by",Date.now()-epoch);
+      }
+      const {data}=await users[1].client.from("bills").select("bill_number").eq("organization_id",org).eq("status","pending").single();
+      assert.ok(data);
+      await button(a,"Bill Register").click();
+      const row=a.getByRole("row").filter({hasText:data.bill_number});
+      await button(row,"Settle").click();
+      const modal=a.getByRole("dialog");
+      await modal.getByRole("button",{name:/Pay Full Amount/}).click();
+      const epoch=Date.now();
+      await button(modal,"Confirm Settlement").click();
+      await a.getByRole("dialog",{name:/Saved bill/}).waitFor();
+      console.log("Settlement",Date.now()-epoch);
+      if(mode==="fallback")assert.ok(misses>0);
+      assert.equal(faults.size,mode==="settle"?1:2);assert.ok(lookups>=faults.size);
+      assert.deepEqual(errors,[]);assert.deepEqual(blocked,[]);
+      return;
+    }
     if(process.argv[6]==="register"){
       await owner.getByRole("button",{name:"Bill Register",exact:true}).click();
       const receipt=owner.frameLocator(".bill-register-preview-scroll iframe");
@@ -188,5 +281,5 @@ export async function checkScreens({users,org,config,url,prepare}){
     if(recovery){assert.equal(dropped,2);assert.ok(receipts>0);assert.ok(misses>0);}
     assert.deepEqual(errors,[]);assert.deepEqual(blocked,[]);
     console.log("PASS actual staging screens");
-  }finally{console.log({blocked,errors,metadata,receipts,dropped,misses,requests:attempts.length});await browser?.close();await server?.close();}
+  }finally{console.log({blocked,errors,metadata,receipts,dropped,misses,requests:attempts.length});if(six)console.log({lookups,probes:probes.length,span:probes.at(-1)-probes[0]});await apple?.close();await browser?.close();await server?.close();}
 }

@@ -12,7 +12,10 @@ async function smoke(engine){
  try{
   const page=await browser.newPage({viewport:{width:1366,height:768}});
   page.setDefaultTimeout(18000);
-  page.on("pageerror",e=>errors.push(e.name));
+  let phase="login";
+  const endpoint=s=>s.match(/https?:\/\/[^/]+\/[^? ]+/)?.[0].split("/").pop()?.slice(0,55);
+  page.on("pageerror",e=>errors.push([phase,e.name.split(":")[0],endpoint(e.name+" "+e.message)]));
+  page.on("requestfailed",r=>console.log("Request failed",phase,endpoint(r.url())));
   await page.route("**/*",async route=>{
     const req=route.request(),u=new URL(req.url());
     if(u.origin===new URL(STAGING_APP_URL).origin)return route.continue();
@@ -28,6 +31,14 @@ async function smoke(engine){
   await page.goto(STAGING_APP_URL);
   await page.getByLabel("Username").fill(role.E2E_RECEPTIONIST_USER);
   await page.getByLabel("Password",{exact:true}).fill(role.E2E_RECEPTIONIST_PASSWORD);
+  await page.evaluate(()=>{
+    const watch=new MutationObserver(()=>{
+      if([...document.querySelectorAll("button")].some(el=>el.textContent.trim()==="POS" && !el.disabled && el.getClientRects().length)){
+        window.qaPosReady=Date.now();watch.disconnect();
+      }
+    });
+    watch.observe(document.body,{childList:true,subtree:true,attributes:true,characterData:true});
+  });
   const time=Date.now();
   if(process.env.F131_TRACE==="yes"){
     const started=new WeakMap();
@@ -40,14 +51,21 @@ async function smoke(engine){
   await page.getByRole("button",{name:"Sign In",exact:true}).click();
   const pos=page.getByRole("button",{name:"POS",exact:true});
   await pos.waitFor();
-  console.log(engine.name(),"login to POS navigation",Date.now()-time);
+  const ready=await page.evaluate(()=>window.qaPosReady);
+  assert.ok(ready>=time);
+  console.log(engine.name(),"login to POS navigation",ready-time);
   await pos.click();
   await page.locator(".pos-floor").waitFor();
+  phase="disconnect";
   await page.context().setOffline(true);
   const warning=page.getByText("Internet connection lost. Reconnect before making changes.",{exact:true});
   await expect(warning).toBeVisible();
+  if(process.argv[4]!=="brief")await page.waitForTimeout(2100);
+  phase="reconnect";
   await page.context().setOffline(false);
   await expect(warning).not.toBeVisible();
+  await page.waitForResponse(r=>r.url().endsWith("/read_floor_versions") && r.ok());
+  phase="reload";
   await page.reload();
   await pos.waitFor();
   assert.deepEqual(denied,[]);assert.deepEqual(errors,[]);
