@@ -1,0 +1,12 @@
+--- a/src/App.tsx
++++ b/src/App.tsx
+@@ -711,3 +711,3 @@
+   });
+-  const [businessDraft, setBusinessDraft] = useState<BusinessProfile>(() => displayProfile(appData.businessProfile));
++  const [businessDraft, setBusinessDraft] = useState<BusinessProfile>(appData.businessProfile);
+   const [userForm, setUserForm] = useState({
+@@ -1291,3 +1291,3 @@
+   useEffect(() => {
+-    setBusinessDraft(displayProfile(appData.businessProfile));
++    setBusinessDraft(appData.businessProfile);
+   }, [appData.businessProfile]);
