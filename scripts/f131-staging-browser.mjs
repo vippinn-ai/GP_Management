@@ -38,6 +38,9 @@ export async function checkScreens({users,org,config,url,prepare}){
       if(id.endsWith("/src/dataGateway/featureFlags.ts"))return code.replaceAll("import.meta.env",JSON.stringify(flags));
     }}]});
   let browser,apple;
+  const acceptance=process.argv[5]==="accept";
+  const pendingKey="game-parlour-management-system/pending-operations/v1";
+  let refreshes=0;
   const six=process.argv[5]==="six", faults=new Set(), probes=[];
   const partial=process.argv[6]==="partial";
   const outage=process.argv[6]==="outage" || partial;
@@ -59,7 +62,15 @@ export async function checkScreens({users,org,config,url,prepare}){
     await context.addInitScript(({origin,k,session})=>{if(location.origin===origin)localStorage.setItem(k,JSON.stringify(session));},
       {origin,k:"sb-"+STAGING_PROJECT_REF+"-auth-token",session});
     const p=await context.newPage();
-    if(((recovery || process.argv[6]==="interrupt") && index===2) || (six && ((process.argv[6]==="settle" && index===1) || (process.argv[6]==="fallback" && index===4) || (outage && [1,4].includes(index)))))
+    if(acceptance){
+      await context.addInitScript(({origin,key,actor,other})=>{
+        if(location.origin!==origin || localStorage.getItem(key))return;
+        const old={kind:"rejectSession",status:"pending",entityType:"session",entityId:"earlier",label:"Earlier rejection",payload:{sessionId:"earlier"}};
+        localStorage.setItem(key,JSON.stringify([{...old,id:"earlier-command",userId:actor},
+          {...old,id:"other-command",userId:other,label:"Other QA cashier"}]));
+      },{origin,key:pendingKey,actor:users[0].id,other:users[2].id});
+    }
+    if((acceptance && index===1) || ((recovery || process.argv[6]==="interrupt") && index===2) || (six && ((process.argv[6]==="settle" && index===1) || (process.argv[6]==="fallback" && index===4) || (outage && [1,4].includes(index)))))
       await p.routeWebSocket("**/realtime/v1/websocket**",ws=>{misses++;ws.close()});
     p.on("websocket",ws=>ws.on("framereceived",({payload})=>{
       if(!six && typeof payload==="string" && payload.includes("postgres_changes") && payload.includes(org))console.log("QA live event",index);
@@ -67,6 +78,7 @@ export async function checkScreens({users,org,config,url,prepare}){
     p.on("console",message=>{
       if(message.type()==="error")console.log("Browser error",message.text().includes("127.0.0.1:18765")?"printer helper":message.text().split("?")[0].slice(0,95));
     });
+    if(acceptance)p.on("requestfailed",r=>console.log("Interrupted read",index,r.method(),new URL(r.url()).pathname));
     p.on("pageerror",e=>{
       console.log("Web error",e.message.includes("127.0.0.1:18765")?"printer helper":e.message.split("?")[0].slice(0,80));
       const http=(e.message+" "+e.name).match(/https?:\/\/[^? #]+/);
@@ -82,6 +94,7 @@ export async function checkScreens({users,org,config,url,prepare}){
         return route.fulfill({status:200,headers:{"access-control-allow-origin":origin},json:{ready:false}});
       }
       if(u.origin!==url){console.log("Denied external endpoint",u.pathname);return route.abort();}
+      if(acceptance && index===1 && u.pathname.endsWith("/organization_members") && req.method()==="GET")refreshes++;
       if(u.pathname.endsWith("/organizations")){u.searchParams.set("id","eq."+org);return route.continue({url:u.href});}
       if(u.pathname.endsWith("/app_state")){if(req.method()==="GET" && u.searchParams.get("select")==="id,version,updated_at"){metadata++;return route.continue();}
         blocked.push("app_state");return route.abort();}
@@ -96,6 +109,9 @@ export async function checkScreens({users,org,config,url,prepare}){
         if((args.payload?.organization_id??args.p_org??args.organization_id)!==org){
           blocked.push(u.pathname);return route.abort();
         }
+      }
+      if(acceptance && req.method()==="POST" && u.pathname.includes("/rpc/") && !/\/(read_|get_)/.test(u.pathname)){
+        blocked.push(u.pathname);return route.abort();
       }
       if(six && req.method()==="POST"){
         const op=u.pathname.split("/").pop();
@@ -147,6 +163,56 @@ export async function checkScreens({users,org,config,url,prepare}){
     if(six)apple=await webkit.launch({headless:true});
     const pages=await Promise.all(users.map(open));
     let owner=pages[0];
+    if(acceptance){
+      const [cashier,manager,second]=pages;
+      const checkQueue=async()=>{
+        for(const [i,page] of pages.entries()){
+          const rows=await page.evaluate(key=>JSON.parse(localStorage.getItem(key)),pendingKey);
+          assert.equal(rows.length,2);
+          assert.ok(rows.every(r=>r.requiresReview && r.status==="failed" && !r.optimistic));
+          await expect(page.getByText("Earlier rejection · Review required",{exact:true})).toHaveCount(i===0?1:0);
+          await expect(page.getByText("Other QA cashier · Review required",{exact:true})).toHaveCount(i===2?1:0);
+        }
+      };
+      await checkQueue();
+      // Exercise a routine refresh after subscription as well as the immediate startup case.
+      if(process.argv[6]==="ready")await cashier.waitForResponse(r=>r.url().endsWith("/read_pos_versions") && r.ok(),{timeout:10000});
+      console.log("Reloading cashier",process.argv[6]);
+      await cashier.reload();await card(cashier).waitFor();
+      await checkQueue();
+      console.log("PASS legacy queue preserved and isolated after reload");
+      const button=(p,name)=>p.getByRole("button",{name,exact:true});
+      if(process.argv[6]==="startup"){
+        await cashier.waitForResponse(r=>r.url().endsWith("/read_pos_versions") && r.ok(),{timeout:10000});
+        await expect(start(cashier)).toBeEnabled();
+        await button(cashier,"Bill Register").click();
+        await expect(cashier.locator(".bill-status-badge.issued").first()).toBeVisible();
+        console.log("PASS resumed floor and register after immediate reload");
+        assert.deepEqual(attempts,[]);assert.deepEqual(blocked,[]);assert.deepEqual(errors,[]);
+        return;
+      }
+      await button(manager,"Inventory").click();
+      const cell=manager.locator(".inventory-table-wrap tbody tr").filter({hasText:"Water"}).locator("td").nth(4);
+      const before=await prepare("stock");
+      await expect(cell).toHaveText(String(before));
+      await manager.evaluate(()=>Object.defineProperty(document,"hidden",{configurable:true,value:true}));
+      await manager.waitForTimeout(2200);
+      const count=refreshes;
+      const sales=await prepare("rotate");
+      await expect(cell).toHaveText(String(before));
+      const t=Date.now();
+      await manager.evaluate(()=>{delete document.hidden;document.dispatchEvent(new Event("visibilitychange"));});
+      await expect(cell).toHaveText(String(before+14),{timeout:15000});
+      console.log("Stock rebuilt after missing 17 changes by",Date.now()-t,"ms");
+      assert.ok(misses && refreshes>count);
+      for(const p of [cashier,second])await expect(start(p)).toBeEnabled({timeout:10000});
+      await button(manager,"Bill Register").click();
+      for(const number of sales)await expect(manager.getByRole("row").filter({hasText:number})).toHaveCount(1);
+      await checkQueue();
+      assert.deepEqual(attempts,[]);assert.deepEqual(errors,[]);assert.deepEqual(blocked,[]);
+      console.log("PASS normalized recovery, three bills, both tills free and no old submissions");
+      return;
+    }
     if(six){
       const [b,m,a,c,o,d]=pages;
       for(const p of pages)p.setDefaultTimeout(9000);

@@ -57,3 +57,7 @@ Per-order dispatch permits independent work. Ordered event publication protects 
 2. Completed combined hosted staging tests with three cashiers and three viewers on one machine. The test venue reconciled at ₹820 with no balance due. See the tracker for disconnect tests, reloads, timings and remaining coverage. The original local evidence above predates integration. The final suite reached 812 tests and all 13 receipt bridge tests passed.
 3. Check Windows POS and actual printers manually when available. Verify the installed bridge, browser scaling, cached frontend replacement and unresolved actions on each device.
 4. Separately authorize production preflight, verified backup and compatible recovery. Require explicit release approval. Do not roll back sales or restore old direct-write privileges on a live venue.
+
+## Final acceptance update · 19 December 2026
+
+Vipin confirmed completion of physical Windows POS and receipt tests. Staging acceptance is complete for fc2bfd01. See the [final acceptance record](f13-1-progress.md#final-acceptance--19-dec-ist) for legacy queue tests, the missed-update test, the intermittent WebKit startup observation and the reconciled ledger. Production remains a separate decision with live preflight and backup checks outstanding.

@@ -270,6 +270,34 @@ if(process.argv[5]==="contention"){
 } else if(process.argv[5]==="race"){
   const {race}=await import("./f131-staging-race.mjs");
   await race({a,b,m,org,id,call,floor,close,reject});
+} else if(process.argv[5]==="accept"){
+  assert.equal(process.argv[7],"hosted");
+  const {checkScreens}=await import("./f131-staging-browser.mjs");
+  const stock=async()=>{const {data,error}=await m.client.from("inventory_items").select("stock_qty,catalog_revision")
+    .eq("organization_id",org).eq("id","drink").single();assert.ifError(error);return data;};
+  await checkScreens({users:[b,m,a],org,config,url,prepare:async step=>{
+    if(step==="stock")return (await stock()).stock_qty;
+    const initial=await stock();
+    const sales=[];
+    // One more than the POS change history, including three completed game rotations.
+    for(let i=0;i<14;i++){
+      const ref=id("receipt-"+i);
+      const restock=call(m,"commit_inventory_stock_movement",{organization_id:org,mutation_id:ref,
+        mutation_kind:"recordInventoryStockMovement",entity_type:"inventory_item",entity_id:"drink",
+        payload:{quantity:1,movement_type:"restock",reason:"Delivery",stock_movement_id:ref+"-stock",
+        audit_log_id:ref+"-audit",expected_catalog_revision:initial.catalog_revision}});
+      if([0,5,10].includes(i)){
+        const target=id("game-"+i);
+        const actor=i===5?b:a;
+        await Promise.all([begin(actor,target),restock]);
+        const ticket=await call(actor,"commit_checkout_bill_v2",await checkoutCommand(target));
+        sales.push(ticket.bill_number);
+      }else await restock;
+    }
+    assert.equal((await stock()).stock_qty,initial.stock_qty+14);
+    assert.equal(new Set(sales).size,3);
+    return sales;
+  }});
 } else if(process.argv[5]==="screens"){
   const {checkScreens}=await import("./f131-staging-browser.mjs");
   await checkScreens({users:[b,m,a],org,config,url,prepare:async()=>{
