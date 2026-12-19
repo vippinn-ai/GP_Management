@@ -1,3 +1,5 @@
+import { loadProfileSnapshot } from "./dataGateway/normalizedCustomerSearch";
+import type { ProfileBill } from "./dataGateway/normalizedBillRegister";
 import { financialIntents, finishFinancialIntent, isDefinitiveFinancialFailure, requireFinancialRows,
   reserveFinancialIntent, sameBalances, verifiedFinancialRows, type FinancialIntent } from "./financialRecovery";
 import { FinancialCheckoutRpcError, lookupFinancialMutationResult } from "./dataGateway/financialRpcClient";
@@ -105,7 +107,6 @@ import {
   type ActivityFeedFilters,
   type NormalizedBillRegisterCursor,
   type NormalizedBillRegisterQuery,
-  type NormalizedCustomerHistoryData,
   type NormalizedReportData,
   type OperationalRpcCommitResult,
   OperationalRpcError
@@ -334,7 +335,8 @@ interface NormalizedCustomerSearchState {
   error: string;
 }
 
-interface NormalizedCustomerHistoryState extends NormalizedCustomerHistoryData {
+interface NormalizedCustomerHistoryState extends Awaited<ReturnType<typeof loadProfileSnapshot>> {
+  scope?: string;
   loading: boolean;
   error: string;
   loaded: boolean;
@@ -389,7 +391,7 @@ function createEmptyNormalizedCustomerSearchState(): NormalizedCustomerSearchSta
 }
 
 function createEmptyNormalizedCustomerHistoryState(): NormalizedCustomerHistoryState {
-  return { customers: [], bills: [], payments: [], billVisitAt: {}, loading: false, error: "", loaded: false };
+  return { customers: [], bills: [], billVisitAt: {}, loading: false, error: "", loaded: false };
 }
 
 function createEmptyNormalizedReportState(): NormalizedReportState {
@@ -1646,8 +1648,9 @@ export default function App() {
     [sellableInventoryOptions]
   );
   const defaultArcadeInventoryItem = arcadeInventoryItems[0] ?? null;
+  const profileScope = JSON.stringify([activeUserId, displayedVenue, normalizedCustomerHistoryRefreshSignal]);
   const normalizedCustomerHistoryReady =
-    normalizedCustomerHistoryReadsEnabled && normalizedCustomerHistoryState.loaded && !normalizedCustomerHistoryState.error;
+    normalizedCustomerHistoryReadsEnabled && normalizedCustomerHistoryState.scope === profileScope && normalizedCustomerHistoryState.loaded && !normalizedCustomerHistoryState.error;
   const customerAnalyticsCustomers = normalizedCustomerHistoryReadsEnabled
     ? normalizedCustomerHistoryState.customers
     : appData.customers;
@@ -1661,7 +1664,7 @@ export default function App() {
       string,
       {
         customer: Customer;
-        bills: Bill[];
+        bills: ProfileBill[];
         totalSpend: number;
         visitCount: number;
         lastVisitAt: string;
@@ -1672,7 +1675,7 @@ export default function App() {
     const hourTotals = new Map<number, number>();
     const weekdayTotals = new Map<number, number>();
 
-    function getBillVisitAt(bill: Bill) {
+    function getBillVisitAt(bill: ProfileBill) {
       if (normalizedCustomerHistoryReadsEnabled) {
         return normalizedCustomerHistoryState.billVisitAt[bill.id] ?? bill.issuedAt;
       }
@@ -1704,21 +1707,9 @@ export default function App() {
       if (!bill.customerId) {
         continue;
       }
-      const customer = customerAnalyticsCustomers.find((entry) => entry.id === bill.customerId);
-      if (!customer) {
-        continue;
-      }
+      const current = statsMap.get(bill.customerId);
+      if (!current) continue;
       const visitAt = getBillVisitAt(bill);
-      const current =
-        statsMap.get(customer.id) ??
-        {
-          customer,
-          bills: [],
-          totalSpend: 0,
-          visitCount: 0,
-          lastVisitAt: visitAt,
-          favoriteStationName: undefined
-        };
       current.bills.push(bill);
       current.totalSpend += bill.amountPaid;
       current.visitCount += 1;
@@ -1736,7 +1727,7 @@ export default function App() {
       const visitDate = new Date(visitAt);
       hourTotals.set(visitDate.getHours(), (hourTotals.get(visitDate.getHours()) ?? 0) + 1);
       weekdayTotals.set(visitDate.getDay(), (weekdayTotals.get(visitDate.getDay()) ?? 0) + 1);
-      statsMap.set(customer.id, current);
+
     }
 
     for (const stats of statsMap.values()) {
@@ -1839,6 +1830,13 @@ export default function App() {
   }, [openCustomerTabs, selectedCustomerTabId]);
 
   useEffect(() => {
+    setSelectedCustomerProfileId(null);
+    setCustomerProfileSearch("");
+    setEditCustomerProfileDraft(null);
+  }, [activeUserId, displayedVenue]);
+
+  useEffect(() => {
+    if (normalizedCustomerHistoryReadsEnabled && !normalizedCustomerHistoryReady) return;
     if (selectedCustomerProfileId && !customerAnalyticsCustomers.some((customer) => customer.id === selectedCustomerProfileId)) {
       setSelectedCustomerProfileId(customerAnalytics.stats[0]?.customer.id ?? null);
       return;
@@ -1846,7 +1844,7 @@ export default function App() {
     if (!selectedCustomerProfileId && customerAnalytics.stats[0]) {
       setSelectedCustomerProfileId(customerAnalytics.stats[0].customer.id);
     }
-  }, [customerAnalyticsCustomers, customerAnalytics.stats, selectedCustomerProfileId]);
+  }, [customerAnalyticsCustomers, customerAnalytics.stats, selectedCustomerProfileId, normalizedCustomerHistoryReadsEnabled, normalizedCustomerHistoryReady]);
 
   useEffect(() => {
     if (!activeUser) {
@@ -1881,23 +1879,26 @@ export default function App() {
     if (!normalizedCustomerHistoryReadsEnabled || activeTab !== "customers" || !activeUserId || !canAccessTab("customers")) {
       return;
     }
-    let cancelled = false;
-    setNormalizedCustomerHistoryState((previous) => ({ ...previous, loading: true, error: "" }));
-    runQaControlledNormalizedRead("customers", () => loadNormalizedCustomerHistoryData())
+    if (hostedOrders && !displayedVenue) return;
+    const controller = new AbortController();
+    setNormalizedCustomerHistoryState({ ...createEmptyNormalizedCustomerHistoryState(), loading: true });
+    runQaControlledNormalizedRead("customers", async () => {
+      if (hostedOrders && displayedVenue) return loadProfileSnapshot(displayedVenue, controller.signal);
+      return loadNormalizedCustomerHistoryData();
+    })
       .then((data) => {
-        if (!cancelled) setNormalizedCustomerHistoryState({ ...data, loading: false, error: "", loaded: true });
+        if (!controller.signal.aborted) setNormalizedCustomerHistoryState({ ...data, scope: profileScope, loading: false, error: "", loaded: true });
       })
       .catch((error: unknown) => {
-        if (!cancelled) {
+        if (!controller.signal.aborted) {
           setNormalizedCustomerHistoryState({
-            customers: [], bills: [], payments: [], billVisitAt: {}, loading: false,
-            error: error instanceof Error ? error.message : "Unable to load normalized customer history.",
-            loaded: false
+            ...createEmptyNormalizedCustomerHistoryState(),
+            error: error instanceof Error ? error.message : "Unable to load normalized customer history."
           });
         }
       });
-    return () => { cancelled = true; };
-  }, [activeTab, activeUserId, canAccessTab, normalizedCustomerHistoryReadsEnabled, normalizedCustomerHistoryRefreshSignal]);
+    return () => controller.abort();
+  }, [activeTab, activeUserId, canAccessTab, normalizedCustomerHistoryReadsEnabled, normalizedCustomerHistoryRefreshSignal, hostedOrders, displayedVenue, profileScope]);
 
   useEffect(() => {
     if (!normalizedCustomerSearchReadsEnabled || !activeUserId) {
@@ -1972,7 +1973,7 @@ export default function App() {
       return;
     }
 
-    let cancelled = false;
+    const controller = new AbortController();
     setAnalyticsSummaryState((previous) => ({
       ...previous,
       loading: true,
@@ -1981,13 +1982,14 @@ export default function App() {
     }));
 
     runQaControlledNormalizedRead("reports", () => loadAnalyticsSummaryData({
+      signal: controller.signal,
       fromDate: reportFromDate,
       toDate: reportToDate,
       previousFromDate: previousRange.from,
       previousToDate: previousRange.to
     }))
       .then((data) => {
-        if (cancelled) {
+        if (controller.signal.aborted) {
           return;
         }
         setAnalyticsSummaryState({
@@ -2000,7 +2002,7 @@ export default function App() {
         });
       })
       .catch((error: unknown) => {
-        if (cancelled) {
+        if (controller.signal.aborted) {
           return;
         }
         setAnalyticsSummaryState((previous) => ({
@@ -2014,7 +2016,7 @@ export default function App() {
       });
 
     return () => {
-      cancelled = true;
+      controller.abort();
     };
   }, [
     activeTab,
@@ -5299,6 +5301,7 @@ export default function App() {
             snapshot.organizationId === displayedVenue) {
           applyRemoteSnapshotWithPending(snapshot);
           setEditCustomerProfileDraft(null);
+          setNormalizedCustomerHistoryRefreshSignal(value => value + 1);
         }
       }).catch(error => setRemoteError(getOperationalErrorMessage(error)));
       return;

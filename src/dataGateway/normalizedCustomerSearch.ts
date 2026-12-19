@@ -2,7 +2,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { getSupabaseClient } from "../backend";
 import type { Bill, Customer, Payment } from "../types";
 import { loadNormalizedActiveOrganization } from "./normalizedReads";
-import { loadNormalizedBillRegisterPage, type NormalizedBillRegisterCursor } from "./normalizedBillRegister";
+import { mapProfileBill, type ProfileBill, type ProfileBillRow, loadNormalizedBillRegisterPage, type NormalizedBillRegisterCursor } from "./normalizedBillRegister";
 
 const CUSTOMER_SEARCH_READ_TIMEOUT_MS = 15_000;
 const DEFAULT_CUSTOMER_SEARCH_LIMIT = 8;
@@ -215,7 +215,7 @@ export function dedupeNormalizedCustomerHistoryPayments(payments: Payment[]): Pa
 }
 
 export function buildNormalizedCustomerBillVisitAt(
-  bills: Bill[],
+  bills: ProfileBill[],
   sessionRows: CustomerHistorySessionActivityRow[],
   tabRows: CustomerHistoryTabActivityRow[]
 ): Record<string, string> {
@@ -319,4 +319,37 @@ export async function loadNormalizedCustomerHistoryData(
       Array.from(tabActivityByBillId.values())
     )
   };
+}
+
+export interface ProfileSnapshot {
+  organization: string;
+  customers: CustomerRow[];
+  bills: ProfileBillRow[];
+  sessions: CustomerHistorySessionActivityRow[];
+  tabs: CustomerHistoryTabActivityRow[];
+}
+
+export function mapProfileSnapshot(snapshot: ProfileSnapshot, org: string) {
+  if (snapshot?.organization !== org ||
+      ![snapshot.customers, snapshot.bills, snapshot.sessions, snapshot.tabs].every(Array.isArray) ||
+      snapshot.customers.length >= MAX_CUSTOMER_DIRECTORY_ROWS) {
+    throw new Error("Could not verify the complete customer history.");
+  }
+  const bills = snapshot.bills.map(mapProfileBill);
+  return {
+    customers: snapshot.customers.map(mapNormalizedCustomer),
+    bills,
+    billVisitAt: buildNormalizedCustomerBillVisitAt(bills, snapshot.sessions, snapshot.tabs)
+  };
+}
+
+export async function loadProfileSnapshot(org: string, signal: AbortSignal, client = getSupabaseClient()) {
+  const { data, error } = await withCustomerSearchTimeout(
+    client.rpc("read_customer_profile_history", { p_org: org }).abortSignal(
+      typeof AbortSignal.any === "function" ? AbortSignal.any([signal, AbortSignal.timeout(CUSTOMER_SEARCH_READ_TIMEOUT_MS)]) : signal
+    ),
+    "loading customer profiles"
+  );
+  if (error) throw error;
+  return mapProfileSnapshot(data, org);
 }

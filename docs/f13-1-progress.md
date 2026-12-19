@@ -1,5 +1,7 @@
 # F13.1 | Implementation and launch tracker
 
+**Analytics and Customer Profiles follow-up** — [Staging](https://gp-management-staging-pages.breakperfectgaminglounge.workers.dev/) verified on 20 December. These two fixes are not in production. See [test results](#report-repair-verification).
+
 **Live in [production](https://management.breakperfectgaminglounge.workers.dev/) as of 19 December 2026.** F13.1, F17 and F18 deployed. See [release evidence](#production-release) and [closeout](#production-closeout). Earlier milestones and dated checklists preserve the scope and status at the time. The latest closeout supersedes earlier holds. [Design and interview decisions](f13-1-transaction-design.md).
 
 Checked tasks have the evidence recorded below. Local implementation, hosted verification and physical checks are separate. Append discoveries and decisions to the log and add new work to the appropriate checklist. Keep earlier evidence even if a decision changes.
@@ -327,3 +329,35 @@ Times come from individual observations, not a latency guarantee. The Chrome and
 - **Open** — Production Analytics summary returned HTTP 500 at 23:44 IST (11,441 ms origin, SQLSTATE 57014). PostgreSQL logged statement timeout in refresh_analytics_for_business_dates line 42 called by load_analytics_summary line 44. Analytics waits for both the summary and the detailed range. Later Chrome checks loaded Today twice, This Month and Last Month. Restored Today. The specific slow query plan or resource bottleneck remains unverified. Inspect the refresh plan on staging, preserve business-day attribution, and avoid blocking report access on a full refresh.
 - **Open** — Customer Profiles withheld the directory and search until full billing history completed. Production logs from 23:46:27.591 to 23:47:26.806 IST showed 194 GET requests to the relevant tables including 20 bill-page reads (200 records plus one lookahead). Counts are project-wide in the observed window. Search eventually appeared in Chrome. src/dataGateway/normalizedCustomerSearch.ts loads register pages sequentially including related records, then visits. src/panels/CustomersPanel.tsx gates the whole screen. Separate directory/search from profile history and server totals without exposing partial financial figures. Verify results against the full dataset on staging.
 - Both paths use normalized reads. No application changes or deployment during investigation. The separate app_state backlog was recorded as F13.2 through F13.4 in the main project wiki.
+
+### Analytics and Customer Profiles repair | staging only
+- [x] Capture the existing staging report and customer results, inspect the refresh plan and profile read paths.
+- [x] Remove unnecessary history requests, preserve visit attribution and display only verified totals. Optimize report refresh without changing calculation rules or invalidation.
+- [x] Independent code and architecture reviews, address findings and verify locally.
+- [x] Deploy only to staging. Compare existing data and results, verify loading, errors and navigation in browsers. Record limitations. No production deployment.
+- Initial staging baseline 2,971 bills and 2,862 payments across venues. Captured financial, inventory and customer fingerprints. Pre-change Chrome Analytics 1,505 ms, Customer Profiles 14,408 ms (154 backend requests including background reads). First navigation timed out before login. Corrected login harness and reran.
+- Architecture review flagged the directory ceiling and bulk access. Added fail-closed server and client limits, membership and tab checks. Code review flagged lost selection during refresh and stale edit state. Guarded selection until history loads, scoped data to viewer and venue, clear drafts on identity change and explicitly refresh after edits. Added request cancellation. Reused existing financial field mapping and removed repeated linear customer searches.
+- In rolled-back staging comparisons all four analytics cache tables matched exactly excluding refresh timestamps. Two-day run 1,152 to 41 ms, noncontiguous dates 111 to 40 ms. All recorded bill, expense and payment dates 255 to 364 ms (slower on this broad rebuild). No universal timing claim.
+- Staging database installed only on tkbdyzxwwbhkpztgjjxh. All bill fields used by Customer Profiles and all visits matched. Initial parity found four customers with equal last-visit timestamps sorted by ascending instead of descending ID. Corrected the tie order on staging. Rerun compared 2,068 customers, 2,929 bills and every visit timestamp in the primary venue, zero differences. RPC 896 ms, decoded JSON 2,739,349 bytes. Cashier without permission and unrelated venue both denied (42501). Added one bounded retry only for cancelled analytics statements and cancellation on navigation.
+- Independent architecture and code re-reviews found no staging blockers. Added a compatibility fallback when AbortSignal.any is unavailable. Local suite passed 816 tests in 98 files after fixing an incomplete test fixture caught by TypeScript. Validate the final compatibility edit and hosted bundle next.
+
+### Report repair verification
+
+20 Dec 2026 IST. Staging only. Worker 9be2bcd4-ad5b-45d8-abef-efaf78644ae9 verified serving 100%. Initial edge response still referenced the prior build. Confirmed public index and SHA-256 of index-CImjTEXA.js matched the final local build d1ff9e30b710cf5d52e8aa168888f4e6acc7ec92ad156846a50a60a6c7abd7f8 before browser testing. TypeScript, Vite and 816 tests across 98 files passed. Existing large bundle warning remains.
+
+| Hosted scenario | Chrome | WebKit |
+| --- | ---: | ---: |
+| Analytics first open | 1,817 ms | 2,351 ms |
+| Customer Profiles first open | 1,805 ms | 1,319 ms |
+| Customer Profiles return | 1,381 ms | 1,446 ms |
+| Yesterday | 800 ms | 1,330 ms |
+| Last 7 Days | 2,809 ms | 2,333 ms |
+| This Month | 2,823 ms | 3,355 ms |
+| Last Month | 1,805 ms | 2,322 ms |
+| Today on return | 797 ms | 814 ms |
+
+- scripts/f131-history-check.mjs ran against staging with restricted network routes. First attempts completed loading but the test did not find the sort control by its exact label. Fixed the locator in the test. Both final runs passed with zero page errors or blocked routes. One profile snapshot plus up to one background read replaced the old sequence. Verified profile count, search, sort, selected customer after navigating away and back, automatic recovery after one simulated 57014, manual Retry after two failures, hidden results on profile failure, profile retry and POS return.
+- scripts/f131-history-parity.mjs compared the previous and new readers with real staging credentials. No anonymous execution privilege. Explicit unrelated venue, cashier without tab access and disabled user were denied. The disabled-user check used a separate rolled-back read-only transaction.
+- Final comparison with pre-change fingerprints across staging matched all rows of customers, bills, payments, bill lines, both discount tables, inventory items, stock movements, expenses and financial mutations. 2,971 bills, 2,862 payments, zero uncommitted financial or operational commands. Analytics refreshes update derived caches as designed. No business records edited.
+- Scope limits include a single machine, WebKit rather than native Safari, and the existing staging data volume. The compact read still grows with history. It has a 20,000-customer fail-closed limit. Aggregate refresh and full-range report times vary. The second summary attempt can extend the total wait and detail requests can finish after navigation. No guaranteed latency threshold.
+- For any separately authorized release, verify the installed F07 analytics baseline and apply the final supabase/f131-report-reads.sql in one migration before the matching frontend. The file includes the corrected descending ID tie order. The staging database received that correction in a second migration. No production change or public push during this repair.

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isAnalyticsSummaryDataReady, mapAnalyticsSummaryData } from "./analyticsSummary";
+import { loadAnalyticsSummaryData, isAnalyticsSummaryDataReady, mapAnalyticsSummaryData } from "./analyticsSummary";
 
 describe("analytics summary mapping", () => {
   it("maps compact summary payloads and pending receivables", () => {
@@ -87,5 +87,32 @@ describe("analytics summary readiness", () => {
       loaded: true,
       dataQueryKey: "today"
     }, "today")).toBe(false);
+  });
+});
+
+describe("summary recovery", () => {
+  const range = { organizationId:"test", fromDate:"2026-12-19", toDate:"2026-12-19",
+    previousFromDate:"2026-12-18", previousToDate:"2026-12-18" };
+  function fixture(codes: string[]) {
+    let calls = 0;
+    const rpc = () => ({ abortSignal: async () => {
+      const code = codes[calls++];
+      return code ? {error:{code}, data:null} : {error:null, data:{summary:{gross_revenue:"175.55"}}};
+    }});
+    return { count: () => calls, client: {rpc} as unknown as Parameters<typeof loadAnalyticsSummaryData>[1] };
+  }
+  it("recovers a cancelled refresh once", async () => {
+    const f=fixture(["57014"]);
+    expect((await loadAnalyticsSummaryData(range,f.client)).summary.grossRevenue).toBe(175.55);
+    expect(f.count()).toBe(2);
+  });
+  it("bounds repeated failures and never retries permissions or abandoned views", async () => {
+    for(const [code,abort,calls] of [["57014",false,2],["42501",false,1],["57014",true,1]] as const) {
+      const f=fixture([code,code]);
+      const controller=new AbortController();
+      if(abort)controller.abort();
+      await expect(loadAnalyticsSummaryData({...range,signal:controller.signal},f.client)).rejects.toMatchObject({code});
+      expect(f.count()).toBe(calls);
+    }
   });
 });

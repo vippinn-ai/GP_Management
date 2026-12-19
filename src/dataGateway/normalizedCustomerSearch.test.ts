@@ -1,6 +1,8 @@
+import { mapNormalizedBill } from "./normalizedBillRegister";
 import { createClient } from "@supabase/supabase-js";
 import { describe, expect, it } from "vitest";
 import {
+  mapProfileSnapshot, type ProfileSnapshot,
   buildCustomerSearchFilter,
   buildNormalizedCustomerBillVisitAt,
   dedupeNormalizedCustomerHistoryPayments,
@@ -150,5 +152,35 @@ describe("normalized customer directory paging", () => {
   it("refuses the existing directory size limit and an incomplete response that cannot advance", async () => {
     await expect(loadNormalizedCustomerDirectory("org-primary", directory(20000, 1000).client)).rejects.toThrow("safe");
     await expect(loadNormalizedCustomerDirectory("org-primary", directory(20, 0).client)).rejects.toThrow("complete");
+  });
+});
+
+
+describe("compact customer profiles", () => {
+  const row = {
+    id: "b1", bill_number: "1", customer_id: "client", amount_paid: "13.45", total: "20",
+    issued_at: "2026-12-03T03:00:00Z", created_at_source: null, status: "issued", station_id: null,
+    session_id: "s", raw_data: { status: "pending", amountPaid: "12.40", stationId: "pool", total: "invalid" }
+  };
+  const snapshot: ProfileSnapshot = { organization:"test", customers:[], bills:[row], tabs:[],
+    sessions:[{id:"s",started_at:"2026-12-02T23:00:00Z",closed_bill_id:"b1"}] };
+  it("preserves the register amounts, status, attribution and visit date", () => {
+    const result = mapProfileSnapshot(snapshot,"test");
+    const full = mapNormalizedBill({
+      ...row, issued_by_user_id: null, customer_name: null, customer_phone: null, payment_mode: null,
+      amount_due: 0, subtotal: 20, total_discount_amount: 0, bill_discount_amount: 0, round_off_enabled: false,
+      round_off_amount: 0, receipt_type: null, replacement_of_bill_id: null, replaced_by_bill_id: null,
+      replaced_at: null, replaced_by_user_id: null, replace_reason: null, voided_at: null, voided_by_user_id: null,
+      void_reason: null, settled_at: null, settled_by_user_id: null
+    });
+    expect(full).toMatchObject(result.bills[0]);
+    expect(result.bills[0]).toMatchObject({ amountPaid:12.40, total:20, status:"pending",stationId:"pool" });
+    expect(result.billVisitAt.b1).toBe(snapshot.sessions[0].started_at);
+  });
+  it("withholds incomplete, wrong-venue and orphaned results", () => {
+    expect(() => mapProfileSnapshot(snapshot,"other")).toThrow();
+    expect(() => mapProfileSnapshot({...snapshot,customers:Array(20000)},"test")).toThrow();
+    expect(() => mapProfileSnapshot({...snapshot,sessions:[]},"test")).toThrow();
+    expect(() => mapProfileSnapshot({...snapshot,tabs:null} as never,"test")).toThrow();
   });
 });

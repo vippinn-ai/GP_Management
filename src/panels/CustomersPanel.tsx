@@ -1,11 +1,12 @@
 import { type FormEvent } from "react";
-import type { Bill, Customer, CustomerProfileEditDraft, Station } from "../types";
+import type { ProfileBill } from "../dataGateway/normalizedBillRegister";
+import type { Customer, CustomerProfileEditDraft, Station } from "../types";
 import { currency, formatDateTime } from "../utils";
 import { Modal } from "../components/Modal";
 
 interface CustomerStatEntry {
   customer: Customer;
-  bills: Bill[];
+  bills: ProfileBill[];
   totalSpend: number;
   visitCount: number;
   lastVisitAt: string;

@@ -12,6 +12,7 @@ interface RpcResult<T> {
 
 export interface AnalyticsSummaryQuery {
   organizationId?: string;
+  signal?: AbortSignal;
   fromDate: string;
   toDate: string;
   previousFromDate: string;
@@ -195,18 +196,26 @@ export async function loadAnalyticsSummaryData(
   client = getSupabaseClient()
 ): Promise<AnalyticsSummaryData> {
   const organizationId = query.organizationId ?? (await loadNormalizedActiveOrganization(client)).id;
-  const result = await withAnalyticsSummaryTimeout(
-    client.rpc(ANALYTICS_SUMMARY_RPC_NAME, {
+  // A database cancellation rolls back the refresh. Retry just that error
+  // once, never a permission failure, an abandoned view or an unknown reply.
+  const read = () => {
+    const request = client.rpc(ANALYTICS_SUMMARY_RPC_NAME, {
       p_organization_id: organizationId,
       p_from_date: query.fromDate,
       p_to_date: query.toDate,
       p_previous_from_date: query.previousFromDate,
       p_previous_to_date: query.previousToDate
-    }) as unknown as PromiseLike<RpcResult<unknown>>
-  );
-
-  if (result.error) {
-    throw result.error;
+    });
+    const timeout = AbortSignal.timeout(ANALYTICS_SUMMARY_TIMEOUT_MS);
+    return withAnalyticsSummaryTimeout(request.abortSignal(
+      query.signal && typeof AbortSignal.any === "function" ? AbortSignal.any([query.signal, timeout]) : query.signal ?? timeout
+    ) as unknown as PromiseLike<RpcResult<unknown>>);
+  };
+  let result = await read();
+  if (!query.signal?.aborted && result.error && "code" in result.error && result.error.code === "57014") {
+    result = await read();
   }
-  return mapAnalyticsSummaryData(result.data ?? {});
+  if (result.error) throw result.error;
+  if (!result.data || !toRecord(result.data).summary) throw new Error("Incomplete analytics summary.");
+  return mapAnalyticsSummaryData(result.data);
 }

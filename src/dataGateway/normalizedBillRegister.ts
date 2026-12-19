@@ -342,6 +342,27 @@ export function mapNormalizedBillDiscount(row: BillDiscountRow | BillLineDiscoun
   };
 }
 
+export type ProfileBill = Pick<Bill, "id" | "billNumber" | "status" | "issuedAt" | "customerId" |
+  "stationId" | "sessionId" | "amountPaid" | "total">;
+export type ProfileBillRow = Pick<BillRow, "id" | "bill_number" | "status" | "issued_at" | "created_at_source" |
+  "customer_id" | "station_id" | "session_id" | "amount_paid" | "total" | "raw_data">;
+
+// The profile read and full receipts must use identical legacy-value precedence.
+export function mapProfileBill(row: ProfileBillRow): ProfileBill {
+  const raw = toRecord(row.raw_data);
+  return {
+    id: row.id,
+    billNumber: row.bill_number,
+    status: toStringValue(raw.status, row.status) as BillStatus,
+    issuedAt: toStringValue(raw.issuedAt, row.issued_at ?? row.created_at_source ?? ""),
+    customerId: toOptionalString(raw.customerId) ?? toOptionalString(row.customer_id),
+    stationId: toOptionalString(raw.stationId) ?? toOptionalString(row.station_id),
+    sessionId: toOptionalString(raw.sessionId) ?? toOptionalString(row.session_id),
+    amountPaid: toNumberValue(raw.amountPaid, row.amount_paid),
+    total: toNumberValue(raw.total, row.total),
+  };
+}
+
 export function mapNormalizedBill(row: BillRow, params: {
   lines?: BillLine[];
   lineDiscounts?: AppliedDiscount[];
@@ -349,35 +370,27 @@ export function mapNormalizedBill(row: BillRow, params: {
 } = {}): Bill {
   const raw = toRecord(row.raw_data);
   const bill: Bill = {
-    id: row.id,
-    billNumber: row.bill_number,
-    status: toStringValue(raw.status, row.status) as BillStatus,
+    ...mapProfileBill(row),
     createdAt: toStringValue(raw.createdAt, row.created_at_source ?? row.issued_at ?? ""),
-    issuedAt: toStringValue(raw.issuedAt, row.issued_at ?? row.created_at_source ?? ""),
     issuedByUserId: toStringValue(raw.issuedByUserId, row.issued_by_user_id ?? ""),
-    customerId: toOptionalString(raw.customerId) ?? toOptionalString(row.customer_id),
     customerName: toOptionalString(raw.customerName) ?? toOptionalString(row.customer_name),
     customerPhone: toOptionalString(raw.customerPhone) ?? toOptionalString(row.customer_phone),
     paymentMode: toStringValue(raw.paymentMode, row.payment_mode ?? "cash") as BillPaymentMode,
     ...(!toOptionalString(raw.paymentMode) && !toOptionalString(row.payment_mode) || raw.receiptPaymentModeUnverified === true
       ? { receiptPaymentModeUnverified: true as const }
       : {}),
-    stationId: toOptionalString(raw.stationId) ?? toOptionalString(row.station_id),
-    sessionId: toOptionalString(raw.sessionId) ?? toOptionalString(row.session_id),
     ...(raw.receiptBalanceUnverified === true ||
         unverifiedReceiptValue(raw.amountPaid, row.amount_paid) ||
         unverifiedReceiptValue(raw.amountDue, row.amount_due) ||
         unverifiedReceiptValue(raw.total, row.total)
       ? { receiptBalanceUnverified: true as const }
       : {}),
-    amountPaid: toNumberValue(raw.amountPaid, row.amount_paid),
     amountDue: toNumberValue(raw.amountDue, row.amount_due),
     subtotal: toNumberValue(raw.subtotal, row.subtotal),
     totalDiscountAmount: toNumberValue(raw.totalDiscountAmount, row.total_discount_amount),
     billDiscountAmount: toNumberValue(raw.billDiscountAmount, row.bill_discount_amount),
     roundOffEnabled: toBooleanValue(raw.roundOffEnabled, row.round_off_enabled),
     roundOffAmount: toNumberValue(raw.roundOffAmount, row.round_off_amount),
-    total: toNumberValue(raw.total, row.total),
     lineDiscounts: params.lineDiscounts ?? [],
     billDiscount: params.billDiscount,
     lines: params.lines ?? [],
