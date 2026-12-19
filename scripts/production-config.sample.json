@@ -20,11 +20,11 @@
     }
   ],
   "businessProfile": {
-    "name": "BreakPerfect Gaming Lounge",
-    "logoText": "BP",
-    "address": "H2/17, 1st Floor, Rohini, Sec-11, Delhi -110085 (ABOVE CRISPY BITES)",
-    "primaryPhone": "+91 7011287542",
-    "secondaryPhone": "+91 9354898048",
+    "name": "Break Perfect Billiards and Bar",
+    "logoText": "Break Perfect",
+    "address": "Unit No. 103, Plot No. 3, G3s Garg Trade Centre, Sector-11, Rohini",
+    "primaryPhone": "",
+    "secondaryPhone": "",
     "receiptFooter": "Thank you for visiting."
   },
   "inventoryCategories": ["Beverages", "Food", "Refill Sheesha", "Arcade"],

@@ -32,7 +32,7 @@ export function UsersPanel(props: {
 
   return (
     <>
-      <section className="section-grid">
+      <section className="section-grid users-layout">
         <div className="panel">
           <div className="panel-header">
             <div><h2>Create User</h2><p>Create accounts for admin, manager, and reception users.</p></div>

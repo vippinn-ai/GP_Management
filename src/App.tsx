@@ -1,8 +1,14 @@
+import { financialIntents, finishFinancialIntent, isDefinitiveFinancialFailure, requireFinancialRows,
+  reserveFinancialIntent, sameBalances, verifiedFinancialRows, type FinancialIntent } from "./financialRecovery";
+import { FinancialCheckoutRpcError, lookupFinancialMutationResult } from "./dataGateway/financialRpcClient";
 import { receiptQuery } from "./dataGateway/orderRecovery";
 import { nextWrites, orderKey } from "./orderDispatch";
 import { ShiftTransfer } from "./components/ShiftTransfer";
 import { transactionProfileEnabled } from "./dataGateway/featureFlags";
 import { createRejectionDispatcher, isScopedRejection, rejectionFor } from "./rejectionDispatch";
+import { NavigationIcon } from "./components/NavigationIcon";
+import { brand, displayProfile } from "./brand";
+import { SidebarAppearance, useAppearance } from "./Appearance";
 import { billPriceDisclosure } from "./billPriceDisclosure";
 import { FrameCheckoutReconciliation } from "./components/FrameCheckoutReconciliation";
 import { reconcileFrame } from "./dataGateway/frameReceipt";
@@ -42,7 +48,7 @@ import { BillRegisterPanel } from "./panels/BillRegisterPanel";
 import { ActivityPanel } from "./panels/ActivityPanel";
 import { useActivityFeed } from "./hooks/useActivityFeed";
 import { useReceiptPrinter } from "./hooks/useReceiptPrinter";
-import brandLogo from "../Branding/Logo.png";
+import brandLogo from "../Branding/wordmark.png";
 import {
   buildReceiptPreviewModel,
   receiptCopies,
@@ -1348,6 +1354,7 @@ export default function App() {
   }, []);
 
   const activeUser = appData.users.find((user) => user.id === activeUserId && user.active) ?? null;
+  const appearance = useAppearance(activeUser?.id, displayedVenue);
   const { taxConfig, taxCatalogReady, taxCatalogError, refreshTaxCatalog, saveTaxCatalog } =
     useTaxCatalog(backendConfigured, activeUser?.id, displayedOrganizationRef.current);
   const inventoryTaxRevision = useRef(0);
@@ -1474,7 +1481,7 @@ export default function App() {
   const pageTitle =
     activeTab === "sale"
       ? "Consumables Tab"
-      : visibleTabs.find((tab) => tab.id === activeTab)?.label ?? "Game Parlour";
+      : visibleTabs.find((tab) => tab.id === activeTab)?.label ?? brand.name;
   const stations = [...appData.stations.filter((station) => station.active)].sort((a, b) =>
     (getActiveSessionForStation(b.id) ? 1 : 0) - (getActiveSessionForStation(a.id) ? 1 : 0)
   );
@@ -2425,6 +2432,82 @@ export default function App() {
     return hasPendingOperationalMutationForEntity(pendingOperationalMutations, "customer_tab", customerTabId, operationalViewer());
   }
 
+  const inFlightPayments = useRef(new Set<string>());
+  const [paymentCheck, requestPaymentCheck] = useState(0);
+  const [paymentNotice, setPaymentNotice] = useState("");
+  const currentOperator = () => activeUserIdRef.current === activeUserId &&
+    displayedOrganizationRef.current === displayedVenue;
+  useEffect(() => {
+    setPaymentNotice("");
+    if (!hostedOrders || !activeUserId || !displayedVenue || !online) return;
+    let cancelled = false;
+    let timer: number | undefined;
+    const current = () => !cancelled && currentOperator();
+    let delay = 3000;
+    async function verify() {
+      if (!current()) return;
+      const unresolved: string[] = [];
+      let notice = "";
+      try {
+        const intents = financialIntents(localStorage, displayedVenue!, activeUserId!);
+        for (const intent of intents) {
+          if (!current()) return;
+          if (inFlightPayments.current.has(intent.id)) { unresolved.push(intent.id); continue; }
+          try {
+            const row = await lookupFinancialMutationResult({client:getSupabaseClient(), organizationId:intent.venue,
+              mutationId:intent.id, mutationKind:intent.kind});
+            if (!current()) return;
+            if (!row) { unresolved.push(intent.id); continue; }
+            const query = verifiedFinancialRows(intent, row);
+            const delta = await defaultRemoteDataGateway.refreshFinancial!(intent.venue, query, snapshot => {
+              if (current()) applyRemoteSnapshotWithPending(snapshot);
+            });
+            if (!current()) return;
+            requireFinancialRows(query.billIds, delta.bills);
+            requireFinancialRows(query.paymentIds, delta.payments);
+            const bill = delta.bills.find(b => b.id === intent.primaryBillId) ?? delta.bills[0];
+            finishFinancialIntent(localStorage, intent);
+            financialAdjustmentMutationIdsRef.current.forEach((id, key) => {
+              if (id === intent.id) financialAdjustmentMutationIdsRef.current.delete(key);
+            });
+            setCheckoutState(old => old?.mutationId === intent.id ? null : old);
+            setSettlementDraft(old => old && (old.billIds ?? [old.billId]).some(id => query.billIds.includes(id ?? "")) ? null : old);
+            notice = "Server confirmed " + (query.billIds.length > 1 ? query.billIds.length + " bills" : bill.billNumber) +
+              ". Check Bill Register before collecting.";
+          } catch {
+            unresolved.push(intent.id);
+          }
+        }
+      } catch {
+        unresolved.push("local receipt storage unavailable");
+      }
+      if (!current()) return;
+      if (unresolved.length) {
+        notice += " Payment verification pending. Do not collect again. Check Bill Register with a manager. Reference " + unresolved.join(", ");
+        timer = window.setTimeout(verify, delay);
+        delay = Math.min(60000, delay * 2);
+      }
+      setPaymentNotice(notice);
+    }
+    void verify();
+    return () => { cancelled = true; window.clearTimeout(timer); };
+  }, [hostedOrders, activeUserId, displayedVenue, online, paymentCheck, applyRemoteSnapshotWithPending]);
+
+  async function checkBalances(ids: string[]) {
+    if (!hostedOrders) return true;
+    if (!displayedVenue || !guardRemoteWrite()) return false;
+    try {
+      const delta = await runBlockingAction("Checking balances…", () =>
+        defaultRemoteDataGateway.refreshFinancial!(displayedVenue, {billIds:ids}, snapshot => {
+          if (currentOperator()) applyRemoteSnapshotWithPending(snapshot);
+        }));
+      if (!currentOperator()) return false;
+      if (sameBalances(ids, appData.bills, delta.bills)) return true;
+    } catch { /* A failed read must never enable a collection. */ }
+    window.alert("Balances changed or could not be verified. Review the register before proceeding.");
+    return false;
+  }
+
   async function hydrateNormalizedFinancialDelta(
     patch: FinancialCheckoutPatch | FinancialAdjustmentPatch,
     result?: FinancialCheckoutCommitResult | FinancialAdjustmentCommitResult
@@ -2435,7 +2518,7 @@ export default function App() {
       Array.isArray(changedRows[key])
         ? (changedRows[key] as unknown[]).filter((value): value is string => typeof value === "string" && Boolean(value))
         : [];
-    const delta = await loadNormalizedFinancialDelta({
+    const query = {
       billIds: Array.from(new Set([
         ...patch.bills.map((bill) => bill.id),
         ...changedIds("bills"),
@@ -2449,7 +2532,19 @@ export default function App() {
       customerIds: Array.from(new Set([...(checkoutPatch?.customers ?? []).map((customer) => customer.id), ...changedIds("customers")])),
       stockMovementIds: Array.from(new Set([...patch.stockMovements.map((movement) => movement.id), ...changedIds("stock_movements")])),
       auditLogIds: Array.from(new Set([...patch.auditLogs.map((audit) => audit.id), ...changedIds("audit_logs")]))
-    });
+    };
+    if (hostedOrders && displayedVenue) {
+      const delta = await defaultRemoteDataGateway.refreshFinancial!(displayedVenue, query, snapshot => {
+        if (currentOperator()) applyRemoteSnapshotWithPending(snapshot);
+      });
+      if (!currentOperator()) throw new Error("Restore the original operator to verify the receipt.");
+      if (result) {
+        requireFinancialRows(query.billIds, delta.bills);
+        requireFinancialRows(query.paymentIds, delta.payments);
+      }
+      return delta;
+    }
+    const delta = await loadNormalizedFinancialDelta(query);
     setAppData((previous) => ({
       ...previous,
       bills: mergeBillsById(delta.bills, previous.bills),
@@ -2474,8 +2569,19 @@ export default function App() {
       throw new Error(remoteReadOnlyMessage);
     }
     setRemoteSaving(true);
+    let intent: FinancialIntent | undefined;
+    let acknowledged = false;
     try {
+      if (hostedOrders) {
+        if (!displayedVenue || patch.userId !== activeUserId) throw new Error("Verify your venue and account.");
+        intent = await reserveFinancialIntent(displayedVenue, patch, currentOperator);
+        inFlightPayments.current.add(intent.id);
+      }
       const result = await defaultRemoteDataGateway.commitFinancialCheckout(patch);
+      acknowledged = true;
+      if (intent && (!currentOperator() || result.organizationId !== intent.venue || result.mutationId !== intent.id))
+        throw new Error("Verify this payment with the original cashier.");
+      if (intent) verifiedFinancialRows(intent, result.raw);
       setNormalizedReportRefreshSignal(previous => previous + 1);
       if (patch.stockMovements.length) setInventoryReportRefreshSignal(previous => previous + 1);
       const nextVersion =
@@ -2489,10 +2595,20 @@ export default function App() {
       setPendingRetryData(null);
       if (BACKEND_FEATURE_FLAGS.financialRpcV2) {
         const delta = await hydrateNormalizedFinancialDelta(patch, result);
+        if (intent) finishFinancialIntent(localStorage, intent);
         return { ...result, confirmedBills: delta.bills, confirmedPayments: delta.payments };
       }
       return result;
     } catch (error) {
+      if (intent && !acknowledged && error instanceof FinancialCheckoutRpcError && isDefinitiveFinancialFailure(error.code)) {
+        finishFinancialIntent(localStorage, intent);
+      } else if (intent && currentOperator()) {
+        requestPaymentCheck(n => n + 1);
+      }
+      if (hostedOrders && (!currentOperator() || !intent)) {
+        if (currentOperator()) setPaymentNotice(error instanceof Error ? error.message : "Verify payment before retrying.");
+        throw error;
+      }
       if (!BACKEND_FEATURE_FLAGS.financialRpcV2) {
         await refreshRemoteState({ keepUser: true });
       } else {
@@ -2506,6 +2622,7 @@ export default function App() {
       setPendingRetryData(null);
       throw error;
     } finally {
+      if (intent) inFlightPayments.current.delete(intent.id);
       setRemoteSaving(false);
     }
   }
@@ -2519,8 +2636,19 @@ export default function App() {
       throw new Error(remoteReadOnlyMessage);
     }
     setRemoteSaving(true);
+    let intent: FinancialIntent | undefined;
+    let acknowledged = false;
     try {
+      if (hostedOrders) {
+        if (!displayedVenue || patch.userId !== activeUserId) throw new Error("Verify your venue and account.");
+        intent = await reserveFinancialIntent(displayedVenue, patch, currentOperator);
+        inFlightPayments.current.add(intent.id);
+      }
       const result = await defaultRemoteDataGateway.commitFinancialAdjustment(patch);
+      acknowledged = true;
+      if (intent && (!currentOperator() || result.organizationId !== intent.venue || result.mutationId !== intent.id))
+        throw new Error("Verify this payment with the original cashier.");
+      if (intent) verifiedFinancialRows(intent, result.raw);
       setNormalizedReportRefreshSignal(previous => previous + 1);
       if (patch.stockMovements.length) setInventoryReportRefreshSignal(previous => previous + 1);
       const nextVersion =
@@ -2534,10 +2662,20 @@ export default function App() {
       setPendingRetryData(null);
       if (BACKEND_FEATURE_FLAGS.financialRpcV2) {
         const delta = await hydrateNormalizedFinancialDelta(patch, result);
+        if (intent) finishFinancialIntent(localStorage, intent);
         return { ...result, confirmedBills: delta.bills, confirmedPayments: delta.payments };
       }
       return result;
     } catch (error) {
+      if (intent && !acknowledged && error instanceof FinancialCheckoutRpcError && isDefinitiveFinancialFailure(error.code)) {
+        finishFinancialIntent(localStorage, intent);
+      } else if (intent && currentOperator()) {
+        requestPaymentCheck(n => n + 1);
+      }
+      if (hostedOrders && (!currentOperator() || !intent)) {
+        if (currentOperator()) setPaymentNotice(error instanceof Error ? error.message : "Verify payment before retrying.");
+        throw error;
+      }
       if (!BACKEND_FEATURE_FLAGS.financialRpcV2) {
         await refreshRemoteState({ keepUser: true });
       } else {
@@ -2551,6 +2689,7 @@ export default function App() {
       setPendingRetryData(null);
       throw error;
     } finally {
+      if (intent) inFlightPayments.current.delete(intent.id);
       setRemoteSaving(false);
     }
   }
@@ -6929,6 +7068,7 @@ export default function App() {
     const selectedBills = billIds
       .map((billId) => appData.bills.find((b) => b.id === billId))
       .filter((bill): bill is Bill => Boolean(bill && bill.status === "pending" && bill.amountDue > 0));
+    if (!await checkBalances(billIds)) return false;
     if (selectedBills.length === 0) {
       window.alert("No selected bills are pending.");
       return false;
@@ -6989,6 +7129,7 @@ export default function App() {
       return false;
     }
     const billIds = Array.from(new Set(draft.billIds));
+    if (!await checkBalances(billIds)) return false;
     const pendingBillsToVoid = billIds
       .map((billId) => appData.bills.find((b) => b.id === billId))
       .filter((bill): bill is Bill => Boolean(bill && bill.status === "pending"));
@@ -8686,10 +8827,10 @@ export default function App() {
         <div className="login-page">
           <div className="login-card restore-card">
             <div className="restore-card-logo">
-              <img src={brandLogo} alt={`${appData.businessProfile.name || "BreakPerfect"} logo`} />
+              <img src={brandLogo} alt={brand.name} />
             </div>
             <div>
-              <div className="eyebrow">BreakPerfect Gaming Lounge</div>
+              <div className="eyebrow">{brand.name}</div>
               <h1>{restoreRecoveryTitle}</h1>
               <p>{getRestoreRecoveryMessage()}</p>
             </div>
@@ -8738,21 +8879,23 @@ export default function App() {
       <aside className="sidebar">
         <div className="brand app-brand">
           <div className="brand-mark image-mark">
-            <img src={brandLogo} alt={`${appData.businessProfile.name} logo`} />
+            <img src={brandLogo} alt={brand.name} />
           </div>
         </div>
-        <nav className="nav-list">
+        <nav className="nav-list" aria-label="Main navigation">
           {visibleTabs.map((tab) => (
             <button
               key={tab.id}
               type="button"
               className={`nav-button ${activeTab === tab.id ? "is-active" : ""}`}
+              aria-current={activeTab === tab.id ? "page" : undefined}
               onClick={() => setActiveTab(tab.id)}
             >
-              {tab.label}
+              <NavigationIcon tab={tab.id} />{tab.label}
             </button>
           ))}
         </nav>
+        {!canAccessTab("settings") && <SidebarAppearance {...appearance} />}
         <div className="sidebar-footer">
           <div className={`status-pill ${remoteReadOnly || remoteRestoreState === "retrying" ? "is-warning" : online ? "is-online" : "is-offline"}`}>
             {restoreStatusLabel}
@@ -8762,6 +8905,10 @@ export default function App() {
               <strong>Live actions</strong>
               <span>{operationalStatusLabel}</span>
             </div>
+            {hostedOrders && paymentNotice && <div role="status" style={{overflowWrap:"anywhere"}}>
+              {paymentNotice}
+              <button type="button" onClick={() => requestPaymentCheck(n => n + 1)}>Check payment</button>
+            </div>}
             {hostedOrders && visibleOperationalMutations.filter(entry => entry.status === "failed" || entry.status === "conflict").map(entry => (
               <details key={entry.id} style={{overflowWrap:"anywhere"}}>
                 <summary>{entry.label} · {entry.requiresReview ? "Review required" : "Check result"}</summary>
@@ -9174,7 +9321,7 @@ export default function App() {
             billBusinessDates={billRegisterBusinessDates}
             billPaymentBusinessDates={billRegisterPaymentBusinessDates}
             stations={appData.stations}
-            businessProfile={appData.businessProfile}
+            businessProfile={displayProfile(appData.businessProfile)}
             selectedReceiptBillId={selectedReceiptBillId}
             selectedReceiptBill={selectedReceiptBill}
             receiptPreviewModel={receiptPreviewModel}
@@ -9215,7 +9362,7 @@ export default function App() {
         {activeTab === "reports" && canAccessTab("reports") && (
           <ReportsPanel
             stations={appData.stations}
-            businessProfile={appData.businessProfile}
+            businessProfile={displayProfile(appData.businessProfile)}
             reportFilter={reportFilter}
             reportFromDate={reportFromDate}
             reportToDate={reportToDate}
@@ -9346,9 +9493,10 @@ export default function App() {
         )}
         {activeTab === "settings" && canAccessTab("settings") && (
           <SettingsPanel
+            appearance={appearance}
             stations={appData.stations}
             pricingRules={appData.pricingRules}
-            businessProfile={appData.businessProfile}
+            businessProfile={displayProfile(appData.businessProfile)}
             stationForm={stationForm}
             editStationDraft={editStationDraft}
             pricingDraft={pricingDraft}

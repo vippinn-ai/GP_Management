@@ -64,6 +64,7 @@ try {
   await install("f131-order-ownership.sql");
   await install("f131-order-ownership.sql");
   await install('f131-order-recovery.sql');
+  await install('f131-pos-notifications.sql');
   await db.exec('grant select on sessions,customer_tabs to authenticated;');
   const session = async id => (await rows('select order_owner,status,updated_at::text revision from sessions where id=$1',[id]))[0];
   const tab = async id => (await rows('select order_owner,status,updated_at::text revision from customer_tabs where id=$1',[id]))[0];
@@ -285,6 +286,16 @@ try {
   await assert.rejects(rpc("update_customer_profile",{...change,mutation_id:randomUUID()}),/Customer changed/);
   for(const table of ["sessions","customer_tabs","bills"]) assert.equal((await rows("select bool_and(customer_name='Updated' and raw_data->>'customerPhone'='123') ok from "+table))[0].ok,true);
   console.log("PASS profile edit authorization, stale version, linked orders and bills without full app_state");
+  const versions=async()=> (await rows("select public.read_pos_versions($1) as v",[org]))[0].v;
+  await actor(admin);
+  const recent=(await versions()).recent;
+  assert.ok(recent.length>0 && recent.length<=16);
+  await actor(disabled);
+  assert.equal(await versions(),null);
+  await actor(admin);
+  assert.equal((await rows("select public.read_pos_versions('not-your-venue') v"))[0].v,null);
+  assert.equal((await rows("select has_function_privilege('anon','public.read_pos_versions(text)','execute') v"))[0].v,false);
+  console.log("PASS scoped POS change history and inactive user denial");
   const ledger=()=>rows("select (select jsonb_agg(b order by id) from bills b) bills,(select jsonb_agg(p order by id) from payments p) payments,(select jsonb_agg(i order by id) from inventory_items i) items,(select jsonb_agg(s order by id) from sessions s) games,(select jsonb_agg(t order by id) from customer_tabs t) tabs");
   const posted=await ledger();
   assert.ok(posted[0].bills.length && posted[0].payments.length);

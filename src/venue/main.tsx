@@ -1,3 +1,7 @@
+import { AppearancePanel, SidebarAppearance, useAppearance } from "../Appearance";
+import { brand } from "../brand";
+import brandLogo from "../../Branding/wordmark.png";
+import "../identity.css";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import QRCode from "qrcode";
@@ -32,6 +36,7 @@ function Login({ signed }: { signed: (s: Session) => void }) {
   const [busy, setBusy] = useState(false);
   return (
     <main className="signin">
+      <img width="180" src={brandLogo} alt={brand.name} />
       <h1>Venue till</h1>
       <form
         onSubmit={async (e) => {
@@ -514,6 +519,7 @@ function TabView({
   );
 }
 function Till({ session, logout }: { session: Session; logout: () => void }) {
+  const appearance = useAppearance(session.user.username, "venue:" + location.origin);
   const [state, setState] = useState<State | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -592,7 +598,9 @@ function Till({ session, logout }: { session: Session; logout: () => void }) {
   return (
     <>
       <header>
-        <strong>BreakPerfect · Venue till</strong>
+        <img width="96" src={brandLogo} alt={brand.name} />
+        <strong>Venue till</strong>
+        {session.user.role !== "admin" && <SidebarAppearance {...appearance} />}
         <span>
           {session.user.username} · {session.till}
         </span>
@@ -684,6 +692,7 @@ function Till({ session, logout }: { session: Session; logout: () => void }) {
             </div>
           ) : page === "Settings" ? (
             <section>
+              <AppearancePanel {...appearance} />
               <h2>New tab settings</h2>
               <label>
                 Printing workflow

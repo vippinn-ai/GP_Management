@@ -378,12 +378,12 @@ export function BillRegisterPanel(props: {
                         <td>
                           <div className="button-row dense">
                             {props.canSettlePendingBills && (
-                              <button className="ghost-button" type="button" disabled={selectedIds.length === 0} onClick={() => props.onSettlePendingBills(selectedIds)}>
+                              <button className="ghost-button" type="button" disabled={!normalizedRowsActionable || selectedIds.length === 0} onClick={() => props.onSettlePendingBills(selectedIds)}>
                                 Settle
                               </button>
                             )}
                             {props.canVoidRefundBills && (
-                              <button className="ghost-button danger" type="button" disabled={selectedIds.length === 0} onClick={() => props.onVoidPendingBills(selectedIds, group.label)}>
+                              <button className="ghost-button danger" type="button" disabled={!normalizedRowsActionable || selectedIds.length === 0} onClick={() => props.onVoidPendingBills(selectedIds, group.label)}>
                                 Write Off
                               </button>
                             )}
@@ -545,7 +545,7 @@ export function BillRegisterPanel(props: {
                 {filteredBills.map((bill) => (
                   <tr
                     key={bill.id}
-                    style={{ cursor: "pointer", background: props.selectedReceiptBillId === bill.id ? "#edf5ef" : undefined }}
+                    style={{ cursor: "pointer", background: props.selectedReceiptBillId === bill.id ? "var(--tint)" : undefined }}
                     onClick={() => props.onSelectReceiptBill(bill.id === props.selectedReceiptBillId ? null : bill.id)}
                   >
                     <td><strong>{bill.billNumber}</strong></td>

@@ -416,7 +416,7 @@ export function mapFinancialAdjustmentRpcResult(params: {
   };
 }
 
-async function lookupFinancialMutationResult(params: {
+export async function lookupFinancialMutationResult(params: {
   client: SupabaseClient;
   organizationId: string;
   mutationId: string;

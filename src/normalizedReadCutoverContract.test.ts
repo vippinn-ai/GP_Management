@@ -30,9 +30,11 @@ describe("normalized Release A read-path contract", () => {
 
   it("invalidates the current report generation on financial commit and cross-till bill updates", () => {
     for (const command of ["commitFinancialCheckout", "commitFinancialAdjustment"]) {
-      expect(appSource).toContain(
-        `await defaultRemoteDataGateway.${command}(patch);\n      setNormalizedReportRefreshSignal(previous => previous + 1);`
-      );
+      const start = appSource.indexOf(`await defaultRemoteDataGateway.${command}(patch);`);
+      expect(start).toBeGreaterThan(-1);
+      const success = appSource.slice(start, appSource.indexOf("} catch", start));
+      expect(success).toContain("verifiedFinancialRows(intent, result.raw)");
+      expect(success).toContain("setNormalizedReportRefreshSignal(previous => previous + 1);");
     }
     expect(appSource).toMatch(
       /snapshot\.refreshedSlices\?\.some\(slice =>\s*slice === "bills" \|\| slice === "expenses" \|\| slice === "full_app_state"\s*\)\) \{\s*setNormalizedReportRefreshSignal/

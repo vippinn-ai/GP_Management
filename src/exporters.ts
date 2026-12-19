@@ -1,3 +1,4 @@
+import { brand as venueBrand, displayProfile, isBreakPerfect } from "./brand";
 import { billPriceDisclosure } from "./billPriceDisclosure";
 import { receiptTaxTable } from "./receiptTaxTable";
 import { validatedSectionPricing } from "./sectionSnapshot";
@@ -209,7 +210,7 @@ function wrapReceiptSheets(billNumber: string, copies: string): string {
     .receipt-brand {text-align:center;font-family:Arial,sans-serif;margin:1mm 0 2mm}
     .receipt-brand-title {font-size:16px;font-weight:800;letter-spacing:.08em}
     .receipt-brand-subtitle {font-size:10px;margin-top:1mm}
-    .receipt-info {margin-top:2.5mm;font-size:11px;line-height:1.45;white-space:pre-line}
+    .receipt-info {overflow-wrap:anywhere;margin-top:2.5mm;font-size:11px;line-height:1.45;white-space:pre-line}
     .meta {margin-top:1em}
     hr {border:0;border-top:1px dashed black;margin:.45em 0}
     .receipt-items {width:100%;border-collapse:collapse;margin:.55em 0 .4em;border-block:1px solid black}
@@ -259,6 +260,7 @@ export function receiptCopies(business: BusinessProfile, bill: Bill, allBills: B
 }
 
 export function buildReceiptPreviewModel(business: BusinessProfile, bill: Bill, allBills?: Bill[], allPayments?: Payment[], includePaymentDetails = true): ReceiptPreviewModel {
+  business = displayProfile(business);
   const brand = getReceiptBrandHeader(business);
   const replacementOfBill = bill.replacementOfBillId
     ? allBills?.find((entry) => entry.id === bill.replacementOfBillId)
@@ -266,7 +268,7 @@ export function buildReceiptPreviewModel(business: BusinessProfile, bill: Bill, 
   const replacedByBill = bill.replacedByBillId
     ? allBills?.find((entry) => entry.id === bill.replacedByBillId)
     : undefined;
-  const infoLines = [business.address, business.primaryPhone, business.secondaryPhone].filter(Boolean) as string[];
+  const infoLines = [business.address, business.primaryPhone, business.secondaryPhone, isBreakPerfect(business.name) && venueBrand.website].filter(Boolean) as string[];
   const previousDuePayments = (allPayments ?? []).filter(
     (payment) => payment.relatedCheckoutBillId === bill.id && payment.billId !== bill.id
   );
@@ -380,6 +382,7 @@ export function receiptBalanceRows(bill: ReceiptBalance) {
 
 function getReceiptBrandHeader(business: BusinessProfile) {
   const normalizedName = business.name.replace(/\s+/g, " ").trim();
+  if (isBreakPerfect(normalizedName)) return { title: "BREAK PERFECT", subtitle: "Billiards and Bar" };
   const match = normalizedName.match(/(.+?)\s+gaming lounge$/i);
   const rawTitle = match ? match[1] : normalizedName;
   return {

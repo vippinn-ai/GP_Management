@@ -64,7 +64,7 @@ async function smoke(engine){
   phase="reconnect";
   await page.context().setOffline(false);
   await expect(warning).not.toBeVisible();
-  await page.waitForResponse(r=>r.url().endsWith("/read_floor_versions") && r.ok());
+  await page.waitForResponse(r=>r.url().endsWith("/read_pos_versions") && r.ok());
   phase="reload";
   await page.reload();
   await pos.waitFor();

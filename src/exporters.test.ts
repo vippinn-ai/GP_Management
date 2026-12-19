@@ -109,6 +109,23 @@ describe("section-priced thermal copies", () => {
   };
   const parse = (html: string) => new DOMParser().parseFromString(html, "text/html");
   const cells = (element: Element) => Array.from(element.children, child => child.textContent);
+  it("updates legacy contact lines on both copies without editing the saved profile", () => {
+    const saved = Object.freeze({ ...venue, address: "H2/17, 1st Floor", primaryPhone: "+91 7011287542", secondaryPhone: "Custom number" });
+    const copies = receiptCopies(saved, bill, [], []);
+    expect(copies).toHaveLength(2);
+    for (const { html } of copies) {
+      const header = parse(html).querySelector(".receipt-brand")!.textContent;
+      expect(header).toContain("Billiards and Bar");
+      expect(header).toContain("G3s Garg Trade Centre");
+      expect(header).toContain("www.breakperfectbilliardsandbar.com");
+      expect(header).toContain("Custom number");
+      expect(header).not.toMatch(/Gaming Lounge|H2\/17|7011287542/);
+    }
+    const other = receiptCopies({ ...saved, name: "Other Club" }, bill, [], [])[0];
+    expect(other.html).toContain("OTHER CLUB");
+    expect(other.html).not.toContain("breakperfectbilliardsandbar.com");
+  });
+
   it("prints saved item prices, billed time and category amounts on both copies", () => {
     const copies = receiptCopies(venue, bill, [], []);
     expect(copies.map(copy => copy.copy)).toEqual(["CUSTOMER", "VENUE"]);

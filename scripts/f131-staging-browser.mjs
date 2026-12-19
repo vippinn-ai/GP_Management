@@ -16,6 +16,7 @@ export async function checkScreens({users,org,config,url,prepare}){
         const station=[...document.querySelectorAll(".station-card")].find(el=>el.textContent.includes("QA Floor"));
         const button=name=>[...station?.querySelectorAll("button")??[]].find(el=>el.textContent.trim()===name);
         const observed=test==="free"?button("Start")?.disabled===false:
+          test==="cleared"?![...document.querySelectorAll(".pos-card small")].some(el=>el.textContent.trim()==="Food tab"):
           test==="pos"?[...document.querySelectorAll(".pos-free")].some(el=>el.textContent.includes("QA Floor")):
           test==="confirmed"?document.body.textContent.includes("Transfer confirmed."):
           button("Reject")?.disabled===(test==="disabled");
@@ -38,6 +39,9 @@ export async function checkScreens({users,org,config,url,prepare}){
     }}]});
   let browser,apple;
   const six=process.argv[5]==="six", faults=new Set(), probes=[];
+  const partial=process.argv[6]==="partial";
+  const outage=process.argv[6]==="outage" || partial;
+  const deniedLookup=new Set();
   let lookups=0, mark=0;
   const reload=process.argv[6]==="reload";
   let acknowledge;
@@ -55,7 +59,7 @@ export async function checkScreens({users,org,config,url,prepare}){
     await context.addInitScript(({origin,k,session})=>{if(location.origin===origin)localStorage.setItem(k,JSON.stringify(session));},
       {origin,k:"sb-"+STAGING_PROJECT_REF+"-auth-token",session});
     const p=await context.newPage();
-    if(((recovery || process.argv[6]==="interrupt") && index===2) || (six && process.argv[6]==="fallback" && index===4))
+    if(((recovery || process.argv[6]==="interrupt") && index===2) || (six && ((process.argv[6]==="settle" && index===1) || (process.argv[6]==="fallback" && index===4) || (outage && [1,4].includes(index)))))
       await p.routeWebSocket("**/realtime/v1/websocket**",ws=>{misses++;ws.close()});
     p.on("websocket",ws=>ws.on("framereceived",({payload})=>{
       if(!six && typeof payload==="string" && payload.includes("postgres_changes") && payload.includes(org))console.log("QA live event",index);
@@ -95,8 +99,11 @@ export async function checkScreens({users,org,config,url,prepare}){
       }
       if(six && req.method()==="POST"){
         const op=u.pathname.split("/").pop();
-        if(op==="read_floor_versions")probes.push(Date.now());
-        if(op==="get_financial_mutation_result")lookups++;
+        if(op==="read_pos_versions")probes.push(Date.now());
+        if(op==="get_financial_mutation_result"){
+          lookups++;
+          if(outage && !deniedLookup.has(index)){deniedLookup.add(index);return route.abort("failed");}
+        }
         if(((index===0 && op==="commit_checkout_bill_v2") || (index===2 && op==="commit_financial_adjustment_v2")) && !faults.has(op)){
           const result=await route.fetch();
           if(!result.ok())console.log("Failed QA command",(await result.json()).message?.slice(0,220));
@@ -121,11 +128,11 @@ export async function checkScreens({users,org,config,url,prepare}){
       }
       return route.continue();
     });
-    p.on("response",r=>{if(r.status()>=400 || r.url().includes("/rpc/") && !r.url().includes("read_floor_versions"))console.log(r.status(),new URL(r.url()).pathname)});
+    p.on("response",r=>{if(r.status()>=400 || r.url().includes("/rpc/") && !r.url().includes("read_pos_versions"))console.log(r.status(),new URL(r.url()).pathname)});
     if(six)p.on("response",r=>{
       if(!mark || r.request().method()==="OPTIONS")return;
       const path=new URL(r.url()).pathname.split("/").pop();
-      if((index===4 && ["read_floor_versions","customer_tabs","sessions","bills","audit_logs"].includes(path)) || path.startsWith("commit_"))
+      if((index===4 && ["read_pos_versions","customer_tabs","sessions","bills","audit_logs"].includes(path)) || path.startsWith("commit_"))
         console.log(index,path,Date.now()-mark);
     });
     await p.goto(origin);
@@ -145,6 +152,16 @@ export async function checkScreens({users,org,config,url,prepare}){
       for(const p of pages)p.setDefaultTimeout(9000);
       const button=(p,name)=>p.getByRole("button",{name,exact:true});
       const mode=process.argv[6];
+      async function recover(p,index){
+        await expect.poll(()=>deniedLookup.has(index),{timeout:9000}).toBe(true);
+        const stored=()=>p.evaluate(()=>Object.keys(localStorage).filter(k=>k.startsWith("gp/financial-recovery/v1/")).length);
+        assert.equal(await stored(),1);
+        await p.reload();
+        await p.getByText(/Server confirmed .*Check Bill Register/).first().waitFor({state:"attached",timeout:18000});
+        assert.equal(await stored(),0);
+        if(partial && index===0)await expect(p.locator("html")).toHaveAttribute("data-theme","ocean");
+        console.log("Recovered after reload",index);
+      }
       if(mode==="linked"){
         await button(b,"POS").click();
         await b.locator(".pos-card").filter({has:b.getByText("Food tab",{exact:true})}).click();
@@ -152,11 +169,16 @@ export async function checkScreens({users,org,config,url,prepare}){
         await button(b,"Issue Bill").click();
         await b.getByRole("dialog",{name:/Saved bill/}).waitFor();
       }else if(mode!=="settle"){
+        if(partial){
+          await b.locator(".sidebar-appearance select").selectOption("ocean");
+          await expect(b.locator("html")).toHaveAttribute("data-theme","ocean");
+          await expect(o.locator("html")).toHaveAttribute("data-theme","brand");
+        }
         await prepare();
         for(const p of [o,b,c])await button(p,"POS").click();
         const tab=p=>p.locator(".pos-card").filter({has:p.getByText("Food tab",{exact:true})});
         await tab(b).first().click();
-        if(mode==="normal" || mode==="fallback"){
+        if(mode==="normal" || mode==="fallback" || outage){
           await c.getByRole("button",{name:/New food tab/}).click();
           const form=c.getByRole("dialog",{name:"New food tab"});
           await form.locator("input").first().fill("QA Guest "+process.argv[4]);
@@ -186,25 +208,77 @@ export async function checkScreens({users,org,config,url,prepare}){
         mark=epoch;
         async function issue(p){
           await button(p,"Issue Bill").click();
+          if(outage && p===b)return recover(p,0);
           await p.getByRole("dialog",{name:/Saved bill/}).waitFor();
           console.log("Saved",p===b?"linked":"deferred",Date.now()-epoch);
         }
-        await Promise.all([issue(b),issue(c),reject(a).click(),...[a,m,o,d].map((p,i)=>instant(p,p===o?"pos":"free","free "+i,epoch))]);
+        await Promise.all([instant(o,"cleared","POS tabs cleared",epoch),issue(b),issue(c),reject(a).click(),...[a,m,o,d].map((p,i)=>instant(p,p===o?"pos":"free","free "+i,epoch))]);
         await expect(tab(o)).toHaveCount(0,{timeout:20000});
         console.log("Observer both tabs cleared by",Date.now()-epoch);
       }
       const {data}=await users[1].client.from("bills").select("bill_number").eq("organization_id",org).eq("status","pending").single();
       assert.ok(data);
+      const observe=mode==="fallback" || outage || mode==="settle";
+      const register=o??m;
+      const observerRow=observe?register.getByRole("row").filter({hasText:data.bill_number}):null;
+      if(observe){
+        await button(register,"Bill Register").click();
+        if(mode==="settle")await expect(observerRow.locator(".pending-amount")).toContainText("50");
+        await observerRow.locator(".bill-status-badge.pending").waitFor();
+      }
       await button(a,"Bill Register").click();
       const row=a.getByRole("row").filter({hasText:data.bill_number});
       await button(row,"Settle").click();
       const modal=a.getByRole("dialog");
-      await modal.getByRole("button",{name:/Pay Full Amount/}).click();
+      if(partial)await modal.getByLabel("Cash Amount").fill("25");
+      else await modal.getByRole("button",{name:/Pay Full Amount/}).click();
       const epoch=Date.now();
+      const seen=observe?register.evaluate(({number,partial})=>new Promise(resolve=>{
+        const check=()=>{
+          const row=[...document.querySelectorAll("tr")].find(r=>r.textContent.includes(number));
+          if(partial?row?.querySelector(".pending-amount")?.textContent.includes("50"):row?.querySelector(".bill-status-badge.issued")){
+            watch.disconnect();resolve(Date.now());
+          }
+        };
+        const watch=new MutationObserver(check);
+        watch.observe(document.body,{subtree:true,childList:true,attributes:true,characterData:true});
+        check();
+        setTimeout(()=>{watch.disconnect();resolve(null);},12000);
+      }),{number:data.bill_number,partial}):null;
       await button(modal,"Confirm Settlement").click();
-      await a.getByRole("dialog",{name:/Saved bill/}).waitFor();
+      if(outage)await recover(a,2);
+      else await a.getByRole("dialog",{name:/Saved bill/}).waitFor();
       console.log("Settlement",Date.now()-epoch);
-      if(mode==="fallback")assert.ok(misses>0);
+      if(observe){
+        assert.ok(misses>0);
+        const time=await seen;
+        assert.ok(time,"Observer register failed to update");
+        console.log("Observer register updated",time-epoch);
+        if(partial){
+          await button(o,"POS").click();
+          await button(a,"Bill Register").click();
+          await button(row,"Settle").click();
+          await modal.getByRole("button",{name:/Pay Full Amount/}).click();
+          await button(modal,"Confirm Settlement").click();
+          await a.getByRole("dialog",{name:/Saved bill/}).waitFor();
+          console.log("Remaining balance settled after partial recovery");
+        }
+      }
+      if(outage){
+        assert.equal(deniedLookup.size,2);
+        await button(m,"Inventory").click();
+        const cell=m.locator(".inventory-table-wrap tbody tr").filter({hasText:"Water"}).locator("td").nth(4);
+        const {data:item}=await users[1].client.from("inventory_items").select("stock_qty,catalog_revision").eq("organization_id",org).eq("id","drink").single();
+        await expect(cell).toHaveText(String(item.stock_qty));
+        const id=process.argv[4]+"-delivery", t=Date.now();
+        const payload={organization_id:org,mutation_id:id,mutation_kind:"recordInventoryStockMovement",
+          entity_type:"inventory_item",entity_id:"drink",payload:{quantity:2,movement_type:"restock",reason:"Delivery",
+          stock_movement_id:id+"-stock",audit_log_id:id+"-audit",expected_catalog_revision:item.catalog_revision}};
+        const result=await users[1].client.rpc("commit_inventory_stock_movement",{payload});
+        assert.ifError(result.error);
+        await expect(cell).toHaveText(String(item.stock_qty+2),{timeout:10000});
+        console.log("Missed restock recovered in",Date.now()-t);
+      }
       assert.equal(faults.size,mode==="settle"?1:2);assert.ok(lookups>=faults.size);
       assert.deepEqual(errors,[]);assert.deepEqual(blocked,[]);
       return;

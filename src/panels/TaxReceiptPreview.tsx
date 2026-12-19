@@ -1,3 +1,4 @@
+import { brand } from "../brand";
 import { useState } from "react";
 import { receiptCopies } from "../exporters";
 import { receiptTaxComponents, receiptTaxTable } from "../receiptTaxTable";
@@ -8,7 +9,7 @@ import type { Bill, BusinessProfile, DraftBillLine, Session } from "../types";
 
 const issuedAt = "2026-11-30T10:30:00+05:30";
 const business: BusinessProfile = {
-  name: "Break Perfect Gaming Lounge", logoText: "", address: "", primaryPhone: "",
+  name: brand.name, logoText: "", address: brand.address, primaryPhone: "",
   receiptFooter: "Thank you for visiting Break Perfect."
 };
 
@@ -71,7 +72,7 @@ function ExampleRates() {
   return <>
     <p>Each section uses a ₹100.00 sample base. These rates illustrate the receipt layout. Checkout remains at zero tax.</p>
     <article className="tax-example-slip" aria-label="Example tax receipt">
-      <header><strong>BREAK PERFECT</strong><br />Gaming Lounge<br />Example tax receipt</header>
+      <header><strong>BREAK PERFECT</strong><br />Billiards and Bar<br />{brand.address}<br />{brand.website}<br />Example tax receipt</header>
       {sampleSections.map(({id, label, item, rateBasisPoints}) => <section key={id}>
         <h2>{label}</h2>
         <div className="tax-example-line"><span>{item}</span><span>100.00</span></div>

@@ -100,7 +100,6 @@ export function DashboardPanel(props: {
           <div className="panel-header">
             <div>
               <h2>Live Sessions</h2>
-              <p>Monitor gaming sessions and open consumables tabs so nothing is left unbilled.</p>
             </div>
           </div>
           <div className="dashboard-tile-body panel-scroll">
@@ -486,7 +485,6 @@ export function DashboardPanel(props: {
           <div className="panel-header">
             <div>
               <h2>Inventory Alerts</h2>
-              <p>Quick restock reminder for low, out-of-stock, and reusable occupied items.</p>
             </div>
           </div>
           <div className="dashboard-tile-body panel-scroll">

@@ -1,3 +1,5 @@
+import { missingEvents, recentIds } from "./posChanges";
+import { loadNormalizedFinancialDelta } from "./financialDelta";
 import { venueStaff } from "./venueStaff";
 import { transactionProfileEnabled } from "./featureFlags";
 import { changedOrders, watchFloor } from "./orderRecovery";
@@ -369,7 +371,14 @@ async function loadNormalizedBootstrapSnapshot(): Promise<RemoteAppDataSnapshot>
     };
     // Start independent reads with the same verified venue, without publishing
     // a partial directory, staff list, or incomplete floor.
-    const venue = transactionProfileEnabled ? loadNormalizedActiveOrganization(client) : undefined;
+    let posHead: string | null | undefined;
+    const venue = transactionProfileEnabled ? loadNormalizedActiveOrganization(client).then(async row => {
+      // Establish a cursor before any dependent reads, including initial subscription gaps.
+      const { data, error } = await client.rpc("read_pos_versions",{p_org:row.id}).abortSignal(AbortSignal.timeout(5000));
+      if (error || !data) throw new Error("Cannot verify the register at sign-in.");
+      posHead = recentIds(data.recent)[0] ?? null;
+      return row;
+    }) : undefined;
     async function loadFloor() {
       if (!venue) return { overlay: await loadNormalizedAppDataOverlay(options) };
       const selectedOrganization = await venue;
@@ -423,6 +432,7 @@ async function loadNormalizedBootstrapSnapshot(): Promise<RemoteAppDataSnapshot>
     });
     return {
       appData,
+      posHead,
       organizationId: overlay.organizationId,
       version: metadata.version,
       source: "normalized_bootstrap"
@@ -599,6 +609,7 @@ export function createNormalizedRemoteDataGateway(_flags: BackendFeatureFlags): 
         const client = getSupabaseClient();
         let active = true;
         let joined = false;
+        const processed = new Set<string>();
         function enqueue(work: () => Promise<void>) {
           return inSnapshotOrder(async () => { if (active) await work(); })
             .catch((error) => {
@@ -623,7 +634,7 @@ export function createNormalizedRemoteDataGateway(_flags: BackendFeatureFlags): 
             if (overlay.requiresFullRefresh) {
               lastSnapshot = {
                 ...(await loadDirectSnapshot()),
-                refreshedSlices: overlay.refreshedSlices
+                refreshedSlices: _flags.normalizedBootstrap ? [...overlay.refreshedSlices,"bills"] : overlay.refreshedSlices
               };
             } else {
               let appData = mergeNormalizedAppDataOverlay(lastSnapshot.appData, overlay.appData, overlay.editedCatalogItem, overlay.savedCombo);
@@ -655,6 +666,8 @@ export function createNormalizedRemoteDataGateway(_flags: BackendFeatureFlags): 
             });
             const published = await withAcknowledgedDefinitions(lastSnapshot);
             if (active) onChange(published);
+            processed.add(event.id);
+            if (processed.size > 64) processed.delete(processed.values().next().value!);
           } catch (error) {
             recordCompactRealtimeTelemetry({
               eventPayload: event,
@@ -710,7 +723,8 @@ export function createNormalizedRemoteDataGateway(_flags: BackendFeatureFlags): 
               ) };
             } else {
               snapshot = await loadNormalizedBootstrapSnapshot();
-              if (_flags.normalizedCatalogEdit) snapshot = { ...snapshot, refreshedSlices: ["catalog", ...(_flags.normalizedStockMovement ? ["stock_movements"] : [])] };
+              snapshot = {...snapshot, refreshedSlices:["bills"]};
+              if (_flags.normalizedCatalogEdit) snapshot = { ...snapshot, refreshedSlices: ["bills","catalog", ...(_flags.normalizedStockMovement ? ["stock_movements"] : [])] };
             }
             if (_flags.normalizedOneOffExpenses) snapshot = { ...snapshot, refreshedSlices: [...(snapshot.refreshedSlices ?? []), "expenses"] };
             joined = true;
@@ -728,10 +742,35 @@ export function createNormalizedRemoteDataGateway(_flags: BackendFeatureFlags): 
         const stopWatch = watchFloor(async () => {
           const org = lastSnapshot?.organizationId;
           if (!active || !org) return;
-          const {data,error} = await client.rpc("read_floor_versions",{p_org:org}).abortSignal(AbortSignal.timeout(4000));
+          const baseline = lastSnapshot?.posHead;
+          const {data,error} = await client.rpc("read_pos_versions",{p_org:org}).abortSignal(AbortSignal.timeout(4000));
           if (error || !data) throw new Error("Floor check failed.");
           await enqueue(async () => {
             if (!lastSnapshot || lastSnapshot.organizationId !== org) return;
+            if (baseline !== lastSnapshot.posHead) return;
+            const recent = recentIds(data.recent);
+            const missed = baseline === undefined ? null : missingEvents(baseline, recent, processed);
+            if (missed === null) {
+              const rebuilt = await loadNormalizedBootstrapSnapshot();
+              if (!active || rebuilt.organizationId !== org) return;
+              lastSnapshot = {...rebuilt, refreshedSlices:["live","bills","catalog","stock_movements","combos"]};
+              const published = await withAcknowledgedDefinitions(lastSnapshot);
+              if (active) onChange(published);
+              return;
+            }
+            if (missed.length) {
+              const result = await client.from("operational_events").select("*")
+                .eq("organization_id",org).in("id",missed).abortSignal(AbortSignal.timeout(5000));
+              if (result.error || !result.data) throw new Error("Cannot verify missing register changes.");
+              for (const id of missed) {
+                const event = result.data.find(row => row.id === id);
+                if (!event) throw new Error("Register history changed. Refresh before continuing.");
+                if (!active) return;
+                await applyEvent(event);
+              }
+            }
+            if (!active || lastSnapshot.organizationId !== org || lastSnapshot.posHead !== baseline) return;
+            lastSnapshot = {...lastSnapshot, posHead: recent[0] ?? null};
             const ids = changedOrders(lastSnapshot.appData, data);
             if (!ids.sessionIds.length && !ids.customerTabIds.length) return;
             const patch = await loadNormalizedLiveDataByIds(org,ids,client);
@@ -766,6 +805,18 @@ export function createNormalizedRemoteDataGateway(_flags: BackendFeatureFlags): 
       if (!signal.aborted) return gateway.getRecurringExpenseData!(org);
     });
   }
+  gateway.refreshFinancial = (org, query, publish) => inSnapshotOrder(async () => {
+    if (!lastSnapshot || org !== lastSnapshot.organizationId || org !== await resolveNormalizedOrganizationId())
+      throw new Error("Restore the original venue to confirm payment.");
+    const delta = await loadNormalizedFinancialDelta(query);
+    const {inventoryItems, ...rows} = delta;
+    const appData = mergeNormalizedAppDataOverlay(lastSnapshot.appData, rows);
+    appData.inventoryItems = mergeRecordsById(appData.inventoryItems, inventoryItems);
+    lastSnapshot = {...lastSnapshot, appData, sourceEventId: undefined, sourceMutationId: undefined,
+      refreshedSlices: ["bills", "live", ...(inventoryItems.length ? ["catalog"] : [])]};
+    publish(await withAcknowledgedDefinitions(lastSnapshot));
+    return delta;
+  });
   gateway.refreshOrders = (org, ids) => inSnapshotOrder(async () => {
     if (lastSnapshot?.organizationId !== org) throw new Error("Refresh the current venue before continuing.");
     const patch = await loadNormalizedLiveDataByIds(org, ids);

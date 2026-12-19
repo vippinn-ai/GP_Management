@@ -62,6 +62,7 @@ export interface RemoteAppDataSnapshot {
   source: RemoteAppDataSnapshotSource;
   sourceMutationId?: string;
   sourceEventId?: string;
+  posHead?: string | null;
   refreshedSlices?: string[];
 }
 

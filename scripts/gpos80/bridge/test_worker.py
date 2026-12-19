@@ -98,8 +98,8 @@ class WorkerTests(unittest.TestCase):
         self.assertEqual(rows[1], {"text": "BREAK PERFECT", "style": "brand"})
         self.assertEqual(rows[2:7], [
             {"text": line, "style": "contact"}
-            for line in ("Gaming Lounge", "H2/17, 1st Floor, Rohini, Sec-11",
-                         "Delhi -110085 (ABOVE CRISPY BITES)", "+91 7011287542", "+91 9354898048")
+            for line in ("Billiards and Bar", "Unit No. 103, Plot No. 3,",
+                         "G3s Garg Trade Centre,", "Sector-11, Rohini", "www.breakperfectbilliardsandbar.com")
         ])
         self.assertEqual(receipt(job("venue"))["rows"][1:7], rows[1:7])
         self.assertFalse(any(row["text"] in ("Payment: CASH", "Paid", "Balance due", "PART PAID", "Received now") for row in rows))

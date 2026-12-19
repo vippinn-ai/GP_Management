@@ -1,3 +1,5 @@
+import { brand, isBreakPerfect } from "../brand";
+import { AppearancePanel, type Appearance } from "../Appearance";
 import { type FormEvent } from "react";
 import type { BusinessProfile, PricingRule, Station, StationEditDraft, StationMode } from "../types";
 import { currency, minuteToTimeLabel } from "../utils";
@@ -13,6 +15,7 @@ interface PricingDraft {
 }
 
 export function SettingsPanel(props: {
+  appearance: Appearance;
   stations: Station[];
   pricingRules: PricingRule[];
   businessProfile: BusinessProfile;
@@ -39,13 +42,22 @@ export function SettingsPanel(props: {
   return (
     <>
       <section className="section-grid settings-layout">
+        <AppearancePanel {...props.appearance} />
         {isManagerReadOnly && (
-          <div className="read-only-banner field-span-full">Manager view: read-only access on this page.</div>
+          <div className="read-only-banner field-span-full">Managers can view the business settings below. Only an administrator can edit them.</div>
         )}
         <div className="panel field-span-full">
           <div className="panel-header">
             <div><h2>Business Profile</h2><p>Receipt identity and customer-facing contact details.</p></div>
           </div>
+          {isBreakPerfect(props.businessProfile.name) && (
+            <div className="business-contacts">
+              <a href={`https://${brand.website}`} target="_blank" rel="noopener noreferrer"><strong>Website</strong>{brand.website}</a>
+              {Object.entries(brand.contacts).map(([purpose, email]) =>
+                <a key={purpose} href={`mailto:${email}`}><strong>{purpose}</strong>{email}</a>
+              )}
+            </div>
+          )}
           {canEditSettings ? (
             <form className="form-grid" onSubmit={props.onSaveBusinessProfile}>
               <label>

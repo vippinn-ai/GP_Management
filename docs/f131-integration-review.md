@@ -1,6 +1,6 @@
 # Production readiness review · 19 December 2026
 
-**Decision — proceed to combined testing after resolving the findings below. Hold production.** Vipin accepts occasional 3–4.5 second sign-in. Keep timing cashier actions and other screens separately.
+**Updated decision — the combined release is on staging. Hold production.** Vipin accepts occasional 3–4.5 second sign-in. Keep timing cashier actions and other screens separately.
 
 ## Version and review boundary
 
@@ -11,7 +11,13 @@
 | F18 7870fc02 | Descends from F17 precisely. Review used only the 29-file delta from F17 in an isolated copy. Dashboard changes applied cleanly. Kept both sets of imports in App.tsx. |
 | Prior F13 e0f1dac0 | Comparison only. Do not bring its competing sync implementation into F13.1. Two capabilities below merit focused coverage. |
 
-This is a targeted code and architecture review by the implementing assistant. There has been no independent reviewer sign-off. The three-way combination has not been deployed or exercised against the hosted database. No production access.
+The original assessment below preceded implementation. A separate Codex reviewer subsequently reviewed the baseline and revised candidate. The reviewer found that a delayed read could overwrite newer payments, one unresolved payment could block later recoveries and a full reconnect could leave the Bill Register stale. After corrections, the independent reviewer found no remaining blocker for staging. An independent Codex agent performed the review. Human release approval remains separate. See the [staging test record](f13-1-progress.md#combined-implementation--19-dec-ist). No production access.
+
+### Resolution of findings
+
+1. The original operator and venue now retain a minimal reference across reloads. Conflicting receipts are held until verification. Financial reads publish in order. A status check never makes a new payment. Missing evidence stays visible for manager reconciliation, with rechecks backing off to once per minute. A command that never reached the server cannot be proven absent by a single empty response.
+2. The active-floor check also reads the 16 most recent relevant event IDs, recorded in the same transaction. Missing changes are applied in order. An older gap rebuilds normalized data. Collection and grouped write-off verify balances. The new per-venue row serializes relevant event publications, so assess sustained traffic before release.
+3. The editable business profile uses the stored values. Theme and receipt display changes are separate. The patch below is retained as historical evidence and already applied in the combined branch.
 
 ## Findings in priority order
 
@@ -29,7 +35,7 @@ In src/panels/BillRegisterPanel.tsx individual bill actions check normalizedRows
 
 ### 3. Keep display branding separate from the stored profile
 
-Confirmed regression in the uncorrected combination. Changing only a footer in a legacy-profile fixture also replaced the name and address and cleared the prior phone. F18 used displayProfile to initialize and refresh businessDraft, which saveBusinessProfile writes back. [The correction](f131-f18-profile.patch) keeps stored values in the editor and leaves display branding in previews. It applied cleanly in a dry run against F18. Apply it once during integration. [The browser regression](../scripts/f131-branding-review.mjs) failed before and passed after correction. No real profile changed.
+Confirmed regression in the uncorrected combination. Changing only a footer in a legacy-profile fixture also replaced the name and address and cleared the prior phone. F18 used displayProfile to initialize and refresh businessDraft, which saveBusinessProfile writes back. [The correction](f131-f18-profile.patch) keeps stored values in the editor and leaves display branding in previews. It applied cleanly in a dry run against F18. [The browser regression](../scripts/f131-branding-review.mjs) failed before and passed after correction. No real profile changed.
 
 The physical printer bridge has its own fixed header in scripts/gpos80/bridge/receipt.py. Updating the web app does not update that installed bridge. Verify a newly issued bill, both copies, an older reprint, QR and cut on the Windows setup.
 
@@ -45,9 +51,9 @@ Per-order dispatch permits independent work. Ordered event publication protects 
 - 67 Chrome fixture scenarios across six F17 suites passed, plus the profile regression. Repeated with locally copied dependencies after a linked dependency directory prevented Vite from serving fonts. The local fixture uses local permissions, so its manager behavior cannot qualify hosted transfers.
 - Disposable PostgreSQL checks passed including ownership, settlement, receipt replay and reversible catalog permission restoration. Printer worker tests passed 12 with one QR test skipped for a missing dependency.
 
-## Release sequence
+## Release status
 
-1. Resolve findings 1 and 2 and include the tested profile correction. Review the resulting diff independently.
-2. Run combined staging end to end with the actual hosted profile, three cashiers and three viewers. Include same-table contention, immediate reuse after rejection, transfer mid-order, food and drinks, combined billing, collection, inventory and combos. Reconcile sales, stock, payments and audits. Include browser upgrade with old pending work and a realistic interruption through reload.
+1. Completed all three corrections and independent review.
+2. Completed combined hosted staging tests with three cashiers and three viewers on one machine. The test venue reconciled at ₹820 with no balance due. See the tracker for disconnect tests, reloads, timings and remaining coverage. The original local evidence above predates integration. The final suite reached 812 tests and all 13 receipt bridge tests passed.
 3. Check Windows POS and actual printers manually when available. Verify the installed bridge, browser scaling, cached frontend replacement and unresolved actions on each device.
 4. Separately authorize production preflight, verified backup and compatible recovery. Require explicit release approval. Do not roll back sales or restore old direct-write privileges on a live venue.

@@ -1,7 +1,7 @@
 :root {
-  font-family: system-ui, sans-serif;
-  color: #192b27;
-  background: #f5f6f3;
+  font-family: "Manrope Variable", system-ui, sans-serif;
+  color: var(--espresso);
+  background: var(--ivory);
 }
 * {
   box-sizing: border-box;
@@ -13,8 +13,8 @@ header {
   display: flex;
   align-items: center;
   gap: 1rem;
-  background: #163c34;
-  color: white;
+  background: var(--rail);
+  color: var(--rail-text);
   padding: 0.8rem 4vw;
 }
 header strong {
@@ -44,7 +44,7 @@ select,
 button {
   font: inherit;
   min-height: 44px;
-  border-radius: 5px;
+  border-radius: 9px;
   border: 1px solid #91a49b;
   padding: 0.55rem 0.8rem;
   background: white;
@@ -52,13 +52,13 @@ button {
 }
 button {
   cursor: pointer;
-  color: #0d493b;
+  color: var(--racing);
   font-weight: 600;
 }
 button[aria-pressed="true"],
 form button {
-  background: #155640;
-  color: white;
+  background: var(--action);
+  color: var(--on-action);
 }
 button:disabled {
   cursor: default;
@@ -83,14 +83,16 @@ nav {
 article,
 aside,
 main > section,
+fieldset > section,
 .signin {
-  background: white;
+  background: var(--paper);
+  border: 1px solid var(--line);
   padding: 1rem;
-  border-radius: 8px;
+  border-radius: 14px;
 }
 .signin {
   max-width: 26rem;
-  margin: 10vh auto;
+  margin: 3vh auto;
 }
 .tablist {
   display: grid;
@@ -168,3 +170,14 @@ dd {
     padding: 0.6rem;
   }
 }
+
+header img, .signin img { border-radius: 8px; background: #123b30; padding: 4px; }
+header .sidebar-appearance { display: flex; align-items: center; margin: 0; }
+.signin img { display: block; margin: auto; }
+.signin h1 { font: 650 36px "Cormorant Garamond Variable", Georgia, serif; text-align: center; margin: 8px 0; }
+.signin button { width: 100%; border-radius: 24px; }
+.signin label { font-size: 14px; }
+.appearance-panel { padding-bottom: 16px; border-bottom: 1px solid var(--line); }
+.appearance-panel h2 { margin-top: 0; }
+.appearance-panel p { color: var(--muted); }
+.appearance-options label { font-size: 14px; }

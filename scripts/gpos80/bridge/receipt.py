@@ -59,11 +59,11 @@ def receipt(job):
     if job["reprint"]:
         add("REPRINT", style="heading")
     add("BREAK PERFECT", style="brand")
-    add("Gaming Lounge", style="contact")
-    add("H2/17, 1st Floor, Rohini, Sec-11", style="contact")
-    add("Delhi -110085 (ABOVE CRISPY BITES)", style="contact")
-    add("+91 7011287542", style="contact")
-    add("+91 9354898048", style="contact")
+    add("Billiards and Bar", style="contact")
+    add("Unit No. 103, Plot No. 3,", style="contact")
+    add("G3s Garg Trade Centre,", style="contact")
+    add("Sector-11, Rohini", style="contact")
+    add("www.breakperfectbilliardsandbar.com", style="contact")
     rows.append({"text": "", "style": "space"})
     fiscal = doc.get("fiscal") if kind in ("bill", "paid_bill") else None
     if fiscal or kind != "bill":
