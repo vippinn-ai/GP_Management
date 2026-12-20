@@ -40,28 +40,43 @@ export interface ReceivableSettlementResult {
 /**
  * Returns a validation error message, or null if the payment inputs are valid.
  */
+export const missingMethod = "Choose a payment method";
+
+function splitError(cash: number, upi: number, total: number) {
+  if (!(total > 0)) return "Enter a positive amount to collect.";
+  const c = settlementPaise(cash);
+  const u = settlementPaise(upi);
+  if (!(c > 0 && u > 0)) return "Enter positive Cash and UPI amounts.";
+  if (c + u !== settlementPaise(total)) return `Split amounts (₹${((c + u) / 100).toFixed(2)}) must equal the collection total (₹${total.toFixed(2)}).`;
+  return null;
+}
+
+function settlementError(draft: SettlementDraft) {
+  if (draft.paymentMode === "split") {
+    return splitError(draft.cashAmount, draft.upiAmount, draft.splitTotal ?? 0);
+  }
+  return draft.paymentMode === "cash" || draft.paymentMode === "upi" ? null : missingMethod;
+}
+
 export function validateCheckoutPayment(
-  paymentMode: BillPaymentMode,
+  paymentMode: BillPaymentMode | "",
   splitCashAmount: number,
   splitUpiAmount: number,
   collectAmount: number,
-  total: number
+  total: number,
+  collectMode: SettlementDraft["paymentMode"] = ""
 ): string | null {
-  if (paymentMode === "split") {
-    const splitTotal = splitCashAmount + splitUpiAmount;
-    if (Math.abs(splitTotal - total) > PAYMENT_TOLERANCE) {
-      return `Split amounts (₹${splitTotal.toFixed(2)}) must equal the bill total (₹${total.toFixed(2)}).`;
-    }
-  }
+  if (paymentMode === "cash" || paymentMode === "upi") return null;
+  if (total === 0 && paymentMode === "split" && splitCashAmount === 0 && splitUpiAmount === 0) return null;
   if (paymentMode === "deferred") {
-    if (collectAmount < 0) {
-      return "Upfront amount cannot be negative.";
-    }
-    if (collectAmount > total + PAYMENT_TOLERANCE) {
-      return "Upfront amount cannot exceed the bill total.";
-    }
+    if (!Number.isFinite(collectAmount)) return "Enter a valid upfront amount.";
+    if (collectAmount < 0) return "Upfront amount cannot be negative.";
+    if (settlementPaise(collectAmount) > settlementPaise(total)) return "Upfront amount cannot exceed the bill total.";
+    if (!collectAmount || collectMode === "cash" || collectMode === "upi") return null;
+    if (collectMode !== "split") return missingMethod;
+    return splitError(splitCashAmount, splitUpiAmount, collectAmount);
   }
-  return null;
+  return paymentMode === "split" ? splitError(splitCashAmount, splitUpiAmount, total) : missingMethod;
 }
 
 /**
@@ -73,20 +88,23 @@ export function buildCheckoutPaymentResult(
   splitCashAmount: number,
   splitUpiAmount: number,
   collectAmount: number,
-  collectMode: PaymentMode,
+  collectMode: SettlementDraft["paymentMode"],
   total: number
 ): CheckoutPaymentResult {
+  const error = validateCheckoutPayment(paymentMode, splitCashAmount, splitUpiAmount, collectAmount, total, collectMode);
+  if (total === 0 && !error) return { amountPaid: 0, amountDue: 0, status: "issued", paymentRecords: [] };
+  if (error) throw new Error(error);
   const isDeferred = paymentMode === "deferred";
   const amountPaid = isDeferred ? collectAmount : total;
   const amountDue = Math.max(0, total - amountPaid);
   const status: BillStatus = amountDue > PAYMENT_TOLERANCE ? "pending" : "issued";
 
   const paymentRecords: PaymentRecord[] = [];
-  if (paymentMode === "split") {
+  if (paymentMode === "split" || (isDeferred && amountPaid > 0 && collectMode === "split")) {
     if (splitCashAmount > 0) paymentRecords.push({ mode: "cash", amount: splitCashAmount });
     if (splitUpiAmount > 0) paymentRecords.push({ mode: "upi", amount: splitUpiAmount });
   } else if (paymentMode === "deferred") {
-    if (amountPaid > 0) paymentRecords.push({ mode: collectMode, amount: amountPaid });
+    if (amountPaid > 0 && (collectMode === "cash" || collectMode === "upi")) paymentRecords.push({ mode: collectMode, amount: amountPaid });
   } else {
     if (total > 0) paymentRecords.push({ mode: paymentMode as PaymentMode, amount: total });
   }
@@ -110,6 +128,7 @@ export function getSettlementDue(bills: Pick<Bill, "amountDue">[]): number {
 }
 
 export function getSettlementAmount(draft: SettlementDraft): number {
+  if (!draft.paymentMode) return 0;
   const cash = draft.paymentMode === "upi" ? 0 : settlementPaise(draft.cashAmount);
   const upi = draft.paymentMode === "cash" ? 0 : settlementPaise(draft.upiAmount);
   return (cash + upi) / 100;
@@ -136,7 +155,9 @@ export function computeSettlement(
     paymentRecords: [] as PaymentRecord[],
   };
 
-  if (settlementAmount <= 0) {
+  const error = settlementError(draft);
+  if (error) return { ...noChange, error };
+  if (!Number.isFinite(settlementAmount) || settlementAmount <= 0) {
     return { ...noChange, error: "Settlement amount must be greater than zero." };
   }
   if (settlementAmount > currentAmountDue + PAYMENT_TOLERANCE) {
@@ -180,6 +201,8 @@ export function computeReceivableSettlement(
     });
   const totalDue = getSettlementDue(pendingBills);
 
+  const error = settlementError(draft);
+  if (error) return { allocations: [], settlementAmount, error };
   if (pendingBills.length === 0) {
     return { allocations: [], settlementAmount, error: "No pending bills were selected." };
   }

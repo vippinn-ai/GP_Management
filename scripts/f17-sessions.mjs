@@ -41,7 +41,7 @@ async function candidates(page) {
   await expect(possible).not.toBeChecked();
   page.once("dialog", (d) => d.accept());
   await possible.check();
-  await button(page, "Deselect all").click();
+  await page.getByLabel("Payment Mode", { exact: true }).selectOption("cash");
   await button(page, "Issue Bill").click();
   await expect.poll(async () => (await data(page)).bills.length).toBe(3);
   const { sessions } = await data(page);
@@ -122,7 +122,7 @@ async function billAndDone(page) {
   await expect(button(review, "Game hop")).toHaveCount(0);
   await button(review, "Start New Game Instead").click();
   await button(page, "Bill & Done").click();
-  await button(review, "Deselect all").click();
+  await review.getByLabel("Payment Mode", { exact: true }).selectOption("cash");
   await button(review, "Issue Bill").click();
   await expect.poll(async () => (await data(page)).bills.length).toBe(3);
   const session = await sampleGame(page);
@@ -194,7 +194,7 @@ async function timing(page) {
   const end = localMinute(anchor, -10);
   await review.getByLabel("Session Start Time").fill(start);
   await endInput.fill(end);
-  await button(review, "Deselect all").click();
+  await review.getByLabel("Payment Mode", { exact: true }).selectOption("cash");
   await button(review, "Issue Bill").click();
   await expect.poll(async () => (await sampleGame(page)).status).toBe("closed");
   const session = await sampleGame(page);
@@ -216,7 +216,7 @@ async function soloIssue(page, won) {
   await button(review, "Save Result & Hop").click();
   await expect(review).toContainText("Select the LTP result before saving");
   await button(review, "Close bill").click();
-  await button(review, "Deselect all").click();
+  await review.getByLabel("Payment Mode", { exact: true }).selectOption("cash");
   await button(review, "Issue Bill").click();
   await expect(review).toContainText("Select the LTP result before issuing");
   expect((await data(page)).bills).toHaveLength(2);
@@ -237,7 +237,7 @@ async function soloIssue(page, won) {
     await button(page, "POS").click();
     if (await page.locator(".pos-floor").count()) await card(page, "Aman").click();
     await button(page, "Close bill").click();
-    await button(review, "Deselect all").click();
+    await review.getByLabel("Payment Mode", { exact: true }).selectOption("cash");
   }
   await button(review, "Issue Bill").click();
   await expect.poll(async () => (await data(page)).bills.length).toBe(3);
@@ -273,7 +273,7 @@ async function chain(page) {
   }
   await button(page, "Close bill").tap();
   await expect(page.getByRole("checkbox", { name: /linked continuation/ })).toHaveCount(2);
-  await button(page, "Deselect all").click();
+  await page.getByLabel("Payment Mode", { exact: true }).selectOption("cash");
   await button(page, "Issue Bill").click();
   await expect.poll(async () => (await data(page)).bills.length).toBe(3);
   const { sessions, bills } = await data(page);
@@ -288,7 +288,7 @@ async function separatedHop(page) {
   await button(page, "Close bill").click();
   page.once("dialog", (d) => d.accept());
   await page.getByRole("checkbox", { name: /Linked table.*linked continuation/ }).uncheck();
-  await button(page, "Deselect all").click();
+  await page.getByLabel("Payment Mode", { exact: true }).selectOption("cash");
   await button(page, "Issue Bill").click();
   await expect.poll(async () => (await data(page)).bills.length).toBe(3);
   const first = (await sampleGame(page)).closedBillId;
@@ -303,7 +303,7 @@ async function separatedHop(page) {
   await button(page.getByRole("dialog", { name: /Saved bill/ }), "Close").click();
   await button(page, "Continue").click();
   await button(page, "Bill & Done").click();
-  await button(page, "Deselect all").click();
+  await page.getByLabel("Payment Mode", { exact: true }).selectOption("cash");
   await button(page, "Issue Bill").click();
   await expect.poll(async () => (await source()).closedBillId).toBeTruthy();
   expect((await source()).closedBillId).not.toEqual(first);

@@ -18,7 +18,11 @@ async function foodOrder(page, withDues = false) {
   if (withDues) await button(page, "Continue Anyway").click();
   for (let i = 0; i < (withDues ? 5 : 1); i++) await item(page, "Fries").click();
   await button(page, "Close bill").click();
-  return page.locator(".pos-checkout");
+  const checkout = page.locator(".pos-checkout");
+  const method = checkout.getByLabel("Payment Mode", { exact: true });
+  await expect(method).toHaveValue("");
+  await method.selectOption("cash");
+  return checkout;
 }
 
 async function closePrinterNotice(page) {
@@ -50,10 +54,10 @@ async function rejectInvalid(page, message) {
 async function dues(page, selected) {
   const checkout = await foodOrder(page, true);
   const panel = checkout.locator(".previous-dues-panel");
-  await expect(panel).toContainText("2 of 2 selected");
-  await button(panel, "Deselect all").click();
+  await expect(panel).toContainText("0 of 2 selected");
   if (selected.length === 2) await button(panel, "Select all").click();
   else for (const index of selected) await panel.getByLabel(new RegExp("LOCAL-DUE-" + (index + 1))).check();
+  if (selected.length) await panel.getByLabel("Previous Dues Payment").selectOption("cash");
   const due = selected.reduce((sum, index) => sum + [120, 80][index], 0);
   await expect(panel).toContainText(selected.length + " of 2 selected");
   await expect(panel).toContainText("₹" + due + ".00");
@@ -116,7 +120,8 @@ async function deferred(page) {
   const checkout = await foodOrder(page);
   await checkout.getByRole("combobox", { name: "Payment Mode", exact: true }).selectOption("split");
   await checkout.getByLabel("Cash Amount").fill("150");
-  await rejectInvalid(page, /split|amounts|match/i);
+  await button(page, "Issue Bill").click();
+  await expect(checkout.getByRole("alert").first()).toContainText(/split|amounts|match|positive/i);
   await checkout.getByRole("combobox", { name: "Payment Mode", exact: true }).selectOption("deferred");
   const bill = await issue(page);
   expect(bill).toMatchObject({ status: "pending", amountPaid: 0, amountDue: 140 });
@@ -126,9 +131,12 @@ async function deferred(page) {
   await button(row, "Settle").click();
   const modal = page.getByRole("dialog");
   const confirm = button(modal, "Confirm Settlement");
-  await expect(confirm).toBeDisabled();
+  await confirm.click();
+  await expect(modal.getByRole("alert")).toContainText("Choose a payment method");
+  await modal.getByLabel("Payment Mode").selectOption("cash");
   await modal.getByLabel("Cash Amount").fill("141");
-  await expect(confirm).toBeDisabled();
+  await confirm.click();
+  await expect(modal.getByRole("alert")).toContainText(/exceeds/);
   await modal.getByLabel("Cash Amount").fill("40");
   await confirm.click();
   await expect.poll(() => lookup(page, bill.id)).toMatchObject({ status: "pending", amountPaid: 40, amountDue: 100 });
@@ -175,6 +183,7 @@ async function adjust(page, action) {
   await button(registerRow(page, bill.billNumber), action === "replace" ? "Replace" : "Void").click();
   const modal = page.getByRole("dialog");
   if (action === "replace") {
+    await modal.getByLabel("Payment Mode").selectOption("cash");
     await modal.getByLabel("Replacement Reason").fill("Local price correction");
     await modal.getByLabel("Bill Discount Value").fill("10");
     await modal.getByLabel("Bill Discount Reason").fill("Reprice");
@@ -288,11 +297,15 @@ try {
   await scenario("Prior split tender and overpayment guard", async (page) => {
     const checkout = await foodOrder(page, true);
     const panel = checkout.locator(".previous-dues-panel");
-    await panel.getByLabel(/LOCAL-DUE-2/).uncheck();
+    await panel.getByLabel(/LOCAL-DUE-1/).check();
     await panel.getByLabel("Previous Dues Payment").selectOption("split");
-    await panel.getByLabel("Previous UPI").fill("30");
-    await rejectInvalid(page, /exceeds selected amount due/);
-    await panel.getByLabel("Previous Cash").fill("20");
+    await panel.getByLabel("Amount to Collect").fill("150");
+    await panel.getByLabel("Cash Amount").fill("120");
+    await panel.getByLabel("UPI Amount").fill("30");
+    await button(page, "Issue Bill").click();
+    await expect(panel.getByRole("alert")).toContainText(/exceeds selected amount due/);
+    await panel.getByLabel("Amount to Collect").fill("50");
+    await panel.getByLabel("Cash Amount").fill("20");
     const bill = await issue(page);
     expect(bill).toMatchObject({ total: 700, amountPaid: 700, amountDue: 0 });
     expect(await lookup(page, "prior0")).toMatchObject({ status: "pending", amountPaid: 50, amountDue: 70 });

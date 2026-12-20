@@ -19,17 +19,18 @@ describe("previous dues checkout draft", () => {
     // Select all while all are selected must preserve a manually entered partial tender.
     expect(updatePendingDueSelection(initial, dues, "all")).toEqual(initial);
     const cleared = updatePendingDueSelection(initial, dues, "none");
-    expect(cleared).toEqual({ ...initial, billIds: [], cashAmount: 0, upiAmount: 0 });
+    expect(cleared).toEqual({ ...initial, billIds: [], paymentMode: "", cashAmount: 0, upiAmount: 0 });
     const single = updatePendingDueSelection(cleared, dues, { billId: "newest", checked: true });
     const pair = updatePendingDueSelection(single, dues, { billId: "oldest", checked: true });
     expect([...pair.billIds].sort()).toEqual(["newest", "oldest"]);
-    expect(pair.cashAmount).toBe(mode === "upi" ? 0 : 3.02);
-    expect(pair.upiAmount).toBe(mode === "upi" ? 3.02 : 0);
+    expect(pair.paymentMode).toBe("");
+    expect(pair.cashAmount).toBe(0);
+    expect(pair.upiAmount).toBe(0);
     const restored = updatePendingDueSelection(pair, dues, "all");
     expect(restored.billIds).toEqual(allIds);
     const removed = updatePendingDueSelection(restored, dues, { billId: "middle", checked: false });
     expect([...removed.billIds].sort()).toEqual(["newest", "oldest"]);
-    expect(removed.cashAmount + removed.upiAmount).toBe(3.02);
+    expect(removed.cashAmount + removed.upiAmount).toBe(0);
     expect(initial.billIds).toEqual(allIds);
     expect(cleared.billIds).toEqual([]);
   });
@@ -37,14 +38,14 @@ describe("previous dues checkout draft", () => {
   it("clears a manually entered amount even if Deselect all is pressed with no bills checked", () => {
     const empty = { ...draft(), billIds: [], cashAmount: 2, upiAmount: 3 };
     const cleared = updatePendingDueSelection(empty, dues, "none");
-    expect(cleared).toEqual({ ...empty, cashAmount: 0, upiAmount: 0 });
+    expect(cleared).toEqual({ ...empty, paymentMode: "", cashAmount: 0, upiAmount: 0 });
   });
 
   it("selects only currently eligible bills when an available bill has since been settled", () => {
     const current = dues.filter((bill) => bill.id !== "oldest");
     const next = updatePendingDueSelection(draft(), current, "all");
     expect(next.billIds).toEqual(["middle", "newest"]);
-    expect(next.cashAmount).toBe(23);
+    expect(next.cashAmount).toBe(0);
     expect(next.upiAmount).toBe(0);
   });
 

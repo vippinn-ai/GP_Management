@@ -105,6 +105,7 @@ async function inventory(page) {
     ])
   );
   await button(page, "Close bill").click();
+  await page.getByLabel("Payment Mode", { exact: true }).selectOption("cash");
   await button(page, "Issue Bill").click();
   await expect.poll(() => stock(page, "pack")).toBe(0);
   expect(await stock(page, "momos")).toBe(6);
@@ -126,6 +127,7 @@ async function reusable(page) {
   await card(page, "Second order").click();
   await item(page, "Water flask").click();
   await button(page, "Close bill").click();
+  await page.getByLabel("Payment Mode", { exact: true }).selectOption("cash");
   await button(page, "Issue Bill").click();
   await expect.poll(async () => (await data(page)).payments.map((p) => p.amount)).toEqual([25]);
   expect(await stock(page, "flask")).toBe(1);
@@ -195,7 +197,7 @@ async function foodCombos(page) {
   await expect(row(page, "Snack box")).toHaveCount(2);
   await expect(button(lines(page), "Remove")).toHaveCount(0);
   await button(page, "Close bill").click();
-  await button(page, "Deselect all").click();
+  await page.getByLabel("Payment Mode", { exact: true }).selectOption("cash");
   await button(page, "Issue Bill").click();
   await expect.poll(() => stock(page, "item1")).toBe(98);
   expect(await stock(page, "item2")).toBe(98);
@@ -236,7 +238,7 @@ async function carriedStock(page) {
   await button(page, "Continue Anyway").click();
   await expect(item(page, "Fries")).toBeDisabled();
   await button(page, "Close bill").click();
-  await button(page, "Deselect all").click();
+  await page.getByLabel("Payment Mode", { exact: true }).selectOption("cash");
   await button(page, "Issue Bill").click();
   await expect.poll(async () => (await data(page)).bills.length).toBe(3);
   expect(await stock(page, "item1")).toBe(0);
@@ -245,13 +247,14 @@ async function carriedStock(page) {
 async function invalidLegacyStock(page) {
   await card(page, "Pool 03").click();
   await button(page, "Close bill").click();
+  await page.getByLabel("Payment Mode", { exact: true }).selectOption("cash");
   await button(page, "Issue Bill").click();
   await expect(page.locator(".pos-checkout")).toContainText("Not enough stock for Fries");
   expect((await data(page)).bills).toHaveLength(2);
   await button(page, "Cancel").click();
   await row(page, "Fries").first().getByRole("button", { name: "Remove" }).click();
   await button(page, "Close bill").click();
-  await button(page, "Deselect all").click();
+  await page.getByLabel("Payment Mode", { exact: true }).selectOption("cash");
   await button(page, "Issue Bill").click();
   await expect.poll(async () => await stock(page, "item1")).toBe(0);
 }

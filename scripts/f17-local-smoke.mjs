@@ -56,7 +56,7 @@ async function frameAndCheckout(page) {
   await expect(page.getByRole("heading", { name: "Frames", exact: true })).toBeVisible();
   await button(page.getByRole("dialog"), "Back to order").click();
   await page.getByRole("button", { name: "Review & issue bill" }).click();
-  await button(page, "Deselect all").click();
+  await page.getByLabel("Payment Mode", { exact: true }).selectOption("cash");
   await button(page, "Issue Bill").click();
   await expect.poll(async () => (await data(page)).bills.length).toBe(3);
   const { bills, payments } = await data(page);
@@ -90,6 +90,9 @@ async function hop(page) {
   });
   await page.getByRole("button", { name: "Review & issue bill" }).click();
   await expect(page.getByRole("dialog")).toContainText("linked continuation");
+  await page.getByLabel("Payment Mode", { exact: true }).selectOption("cash");
+  await button(page.locator(".previous-dues-panel"), "Select all").click();
+  await page.getByLabel("Previous Dues Payment").selectOption("cash");
   await button(page, "Issue Bill").click();
   await expect.poll(async () => (await data(page)).bills.filter((b) => b.amountDue > 0)).toHaveLength(0);
   expect((await data(page)).bills).toHaveLength(3);
@@ -249,6 +252,7 @@ try {
         await page
           .getByLabel(mode === "split" ? "Cash Amount" : "Collect Upfront (optional)", { exact: true })
           .fill("40");
+        if (mode === "deferred") await page.getByLabel("Upfront Mode").selectOption("cash");
         await button(page, "Issue Bill").tap();
         await expect.poll(async () => (await data(page)).bills.length).toBe(3);
         const { bills, payments } = await data(page);
@@ -288,6 +292,7 @@ try {
     await button(page, "Bill Register").click();
     const row = page.getByRole("row").filter({ hasText: "LOCAL-DUE-1" });
     await button(row, "Settle").click();
+    await page.getByLabel("Payment Mode", { exact: true }).selectOption("cash");
     await page.getByRole("button", { name: /Pay Full Amount/ }).click();
     await button(page, "Confirm Settlement").click();
     await expect.poll(async () => (await data(page)).bills.find((b) => b.id === "prior0").amountDue).toBe(0);

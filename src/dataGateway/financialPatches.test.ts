@@ -479,6 +479,7 @@ describe("financial patch helpers", () => {
         billId: "pending-1",
         billIds: ["pending-1"],
         paymentMode: "split",
+        splitTotal: 400,
         cashAmount: 250,
         upiAmount: 150
       },

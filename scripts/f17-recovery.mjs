@@ -15,7 +15,7 @@ async function secondTill(page) {
 async function checkout(page) {
   await card(page, "Pool 03").tap();
   await button(page, "Close bill").tap();
-  await button(page, "Deselect all").tap();
+  await page.getByLabel("Payment Mode", { exact: true }).selectOption("cash");
 }
 
 async function overlappingIssues(page) {
@@ -41,6 +41,7 @@ async function overlappingSettlements(page) {
   for (const p of [page, peer]) {
     await button(p, "Bill Register").tap();
     await button(p.getByRole("row").filter({ hasText: "LOCAL-DUE-1" }), "Settle").click();
+    await p.getByLabel("Payment Mode", { exact: true }).selectOption("cash");
     await p.getByRole("button", { name: /Pay Full Amount/ }).tap();
   }
   await button(page, "Confirm Settlement").click();

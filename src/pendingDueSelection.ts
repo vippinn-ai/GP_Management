@@ -1,12 +1,6 @@
-import { getSettlementDue } from "./billing";
 import type { Bill, PendingSettlementDraft } from "./types";
 
 export type PendingDueSelectionAction = "all" | "none" | { billId: string; checked: boolean };
-
-export function applyPendingSettlementAmount(draft: PendingSettlementDraft, amount: number): PendingSettlementDraft {
-  const upiOnly = draft.paymentMode === "upi";
-  return { ...draft, cashAmount: upiOnly ? 0 : amount, upiAmount: upiOnly ? amount : 0 };
-}
 
 export function updatePendingDueSelection(
   draft: PendingSettlementDraft,
@@ -28,7 +22,7 @@ export function updatePendingDueSelection(
   const needsTenderCleared = !billIds.length && (draft.cashAmount !== 0 || draft.upiAmount !== 0);
   if (sameSelection && !needsTenderCleared) return draft;
   return {
-    ...applyPendingSettlementAmount(draft, getSettlementDue(bills)),
+    ...draft, paymentMode: "", cashAmount: 0, upiAmount: 0, splitTotal: undefined,
     availableBillIds: draft.availableBillIds ?? draft.billIds,
     billIds
   };

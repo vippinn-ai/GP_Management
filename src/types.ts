@@ -514,6 +514,8 @@ export interface DraftLineDiscountMap {
   [lineId: string]: DraftDiscountInput | undefined;
 }
 
+export type CollectionMode = PaymentMode | "split" | "";
+
 export interface CheckoutState {
   sectionDiscounts?: SectionDiscounts;
   receiptSectionOverrides?: Record<string, ReceiptSection>;
@@ -529,11 +531,11 @@ export interface CheckoutState {
   customerId?: string;
   customerName: string;
   customerPhone: string;
-  paymentMode: BillPaymentMode;
+  paymentMode: BillPaymentMode | "";
   splitCashAmount: number;
   splitUpiAmount: number;
   collectAmount: number;
-  collectMode: PaymentMode;
+  collectMode: CollectionMode;
   roundOffEnabled: boolean;
   lineDiscounts: DraftLineDiscountMap;
   billDiscount?: DraftDiscountInput;
@@ -661,7 +663,8 @@ export interface InventoryReportModel {
 export interface SettlementDraft {
   billId?: string;
   billIds?: string[];
-  paymentMode: PaymentMode | "split";
+  paymentMode: CollectionMode;
+  splitTotal?: number;
   cashAmount: number;
   upiAmount: number;
 }
@@ -674,7 +677,8 @@ export interface VoidPendingDraft {
 export interface PendingSettlementDraft {
   availableBillIds?: string[];
   billIds: string[];
-  paymentMode: PaymentMode | "split";
+  paymentMode: CollectionMode;
+  splitTotal?: number;
   cashAmount: number;
   upiAmount: number;
 }

@@ -42,12 +42,12 @@ describe("validateCheckoutPayment — split", () => {
     expect(error).not.toBeNull();
   });
 
-  it("accepts split when cash is 0 (full UPI)", () => {
-    expect(validateCheckoutPayment("split", 0, 500, 0, 500)).toBeNull();
+  it("rejects split when cash is 0 (full UPI)", () => {
+    expect(validateCheckoutPayment("split", 0, 500, 0, 500)).not.toBeNull();
   });
 
-  it("accepts split when upi is 0 (full cash)", () => {
-    expect(validateCheckoutPayment("split", 500, 0, 0, 500)).toBeNull();
+  it("rejects split when upi is 0 (full cash)", () => {
+    expect(validateCheckoutPayment("split", 500, 0, 0, 500)).not.toBeNull();
   });
 });
 
@@ -57,11 +57,11 @@ describe("validateCheckoutPayment — deferred", () => {
   });
 
   it("accepts partial upfront collection", () => {
-    expect(validateCheckoutPayment("deferred", 0, 0, 200, 500)).toBeNull();
+    expect(validateCheckoutPayment("deferred", 0, 0, 200, 500, "upi")).toBeNull();
   });
 
   it("accepts upfront equal to total (fully collected at checkout)", () => {
-    expect(validateCheckoutPayment("deferred", 0, 0, 500, 500)).toBeNull();
+    expect(validateCheckoutPayment("deferred", 0, 0, 500, 500, "upi")).toBeNull();
   });
 
   it("rejects negative collectAmount", () => {
@@ -76,8 +76,8 @@ describe("validateCheckoutPayment — deferred", () => {
     expect(error).toMatch(/exceed/i);
   });
 
-  it("accepts collectAmount within tolerance of total", () => {
-    expect(validateCheckoutPayment("deferred", 0, 0, 500.005, 500)).toBeNull();
+  it("rejects overpayment rounded to one extra paisa", () => {
+    expect(validateCheckoutPayment("deferred", 0, 0, 500.005, 500, "upi")).toMatch(/exceed/);
   });
 });
 
@@ -115,16 +115,8 @@ describe("buildCheckoutPaymentResult — split", () => {
     expect(result.amountDue).toBe(0);
   });
 
-  it("omits cash record when splitCashAmount is 0", () => {
-    const result = buildCheckoutPaymentResult("split", 0, 500, 0, "cash", 500);
-    expect(result.paymentRecords).toHaveLength(1);
-    expect(result.paymentRecords[0].mode).toBe("upi");
-  });
-
-  it("omits upi record when splitUpiAmount is 0", () => {
-    const result = buildCheckoutPaymentResult("split", 500, 0, 0, "cash", 500);
-    expect(result.paymentRecords).toHaveLength(1);
-    expect(result.paymentRecords[0].mode).toBe("cash");
+  it.each([[0, 500], [500, 0]])("rejects one-sided splits", (cash, upi) => {
+    expect(() => buildCheckoutPaymentResult("split", cash, upi, 0, "", 500)).toThrow(/positive/);
   });
 });
 
@@ -211,7 +203,7 @@ describe("getSettlementAmount", () => {
   });
 
   it("returns cash + upi for split mode", () => {
-    expect(getSettlementAmount(makeDraft({ paymentMode: "split", cashAmount: 300, upiAmount: 200 }))).toBe(500);
+    expect(getSettlementAmount(makeDraft({ paymentMode: "split", splitTotal: 500, cashAmount: 300, upiAmount: 200 }))).toBe(500);
   });
 
   it("returns 0 for split with both amounts at 0", () => {
@@ -290,17 +282,17 @@ describe("computeSettlement — partial settlement", () => {
 
 describe("computeSettlement — split settlement", () => {
   it("creates two payment records for split mode", () => {
-    const result = computeSettlement(0, 500, 500, makeDraft({ paymentMode: "split", cashAmount: 300, upiAmount: 200 }));
+    const result = computeSettlement(0, 500, 500, makeDraft({ paymentMode: "split", splitTotal: 500, cashAmount: 300, upiAmount: 200 }));
     expect(result.error).toBeNull();
     expect(result.paymentRecords).toContainEqual({ mode: "cash", amount: 300 });
     expect(result.paymentRecords).toContainEqual({ mode: "upi", amount: 200 });
     expect(result.paymentRecords).toHaveLength(2);
   });
 
-  it("omits zero-amount records in split", () => {
+  it("rejects one-sided split settlements", () => {
     const result = computeSettlement(0, 500, 500, makeDraft({ paymentMode: "split", cashAmount: 500, upiAmount: 0 }));
-    expect(result.paymentRecords).toHaveLength(1);
-    expect(result.paymentRecords[0].mode).toBe("cash");
+    expect(result.error).toMatch(/positive/);
+    expect(result.paymentRecords).toEqual([]);
   });
 });
 
@@ -362,7 +354,7 @@ describe("computeReceivableSettlement", () => {
 
   it("sums each displayed due and allocates a one-paise split without losing money", () => {
     const bills = ["first", "second"].map((id, index) => makePendingBill(id, 1.005, `2026-11-${20 + index}`));
-    const draft = makeDraft({ paymentMode: "split", cashAmount: 2.01, upiAmount: 0.01 });
+    const draft = makeDraft({ paymentMode: "split", splitTotal: 2.02, cashAmount: 2.01, upiAmount: 0.01 });
     expect(getSettlementDue(bills)).toBe(2.02);
     const { allocations, error } = computeReceivableSettlement(bills, draft);
     expect(error).toBeNull();
@@ -390,7 +382,7 @@ describe("computeReceivableSettlement", () => {
     const second = makePendingBill("b2", 300, "2026-06-02T10:00:00.000Z");
     const result = computeReceivableSettlement(
       [second, first],
-      { billIds: ["b1", "b2"], paymentMode: "split", cashAmount: 400, upiAmount: 100 },
+      { billIds: ["b1", "b2"], paymentMode: "split", splitTotal: 500, cashAmount: 400, upiAmount: 100 },
       { b1: "2026-06-01", b2: "2026-06-02" }
     );
 
@@ -412,4 +404,35 @@ describe("computeReceivableSettlement", () => {
     expect(result.error).toMatch(/exceeds selected amount due/i);
     expect(result.allocations).toHaveLength(0);
   });
+});
+
+describe("explicit collection methods", () => {
+  it("rejects blank methods even with amounts left in a draft", () => {
+    expect(validateCheckoutPayment("", 0, 0, 0, 500)).toBe("Choose a payment method");
+    expect(validateCheckoutPayment("deferred", 0, 0, 100, 500, "")).toBe("Choose a payment method");
+    const draft = makeDraft({ paymentMode: "", cashAmount: 50, upiAmount: 20 });
+    expect(getSettlementAmount(draft)).toBe(0);
+    expect(computeSettlement(0, 500, 500, draft).paymentRecords).toEqual([]);
+    expect(computeReceivableSettlement([], draft).error).toBe("Choose a payment method");
+  });
+
+  it("records two upfront payments and preserves the balance", () => {
+    expect(buildCheckoutPaymentResult("deferred", 40, 60, 100, "split", 500)).toEqual({
+      amountPaid: 100, amountDue: 400, status: "pending",
+      paymentRecords: [{ mode: "cash", amount: 40 }, { mode: "upi", amount: 60 }]
+    });
+    expect(buildCheckoutPaymentResult("deferred", 40, 60, 0, "", 500).paymentRecords).toEqual([]);
+  });
+
+  it.each([[0, 100], [101, -1], [NaN, 60], [40, 59.99], [40, 60.01]])(
+    "rejects invalid upfront and later splits (%s, %s)", (cashAmount, upiAmount) => {
+      expect(validateCheckoutPayment("deferred", cashAmount, upiAmount, 100, 500, "split")).toBeTruthy();
+      const draft = makeDraft({ paymentMode: "split", splitTotal: 100, cashAmount, upiAmount });
+      expect(computeSettlement(0, 500, 500, draft).error).toBeTruthy();
+    });
+});
+
+it("rejects overpaid upfront splits and positive payments on a zero bill", () => {
+  expect(() => buildCheckoutPaymentResult("deferred", 50, 50.01, 100.01, "split", 100)).toThrow(/exceed/);
+  expect(() => buildCheckoutPaymentResult("split", 50, 50, 0, "", 0)).toThrow();
 });

@@ -122,7 +122,7 @@ import type {
   AppData,
   AppliedDiscount,
   Bill,
-  BillPaymentMode,
+  CollectionMode,
   BusinessProfile,
   CheckoutState,
   Customer,
@@ -145,7 +145,7 @@ import type {
   SellableInventoryOption,
   PendingSettlementDraft,
   Payment,
-  PaymentMode,
+
   PlayMode,
   ReportFilterState,
   Role,
@@ -243,7 +243,9 @@ import {
   getSettlementDue,
   validateCheckoutPayment
 } from "./billing";
-import { applyPendingSettlementAmount, updatePendingDueSelection, type PendingDueSelectionAction } from "./pendingDueSelection";
+import { updatePendingDueSelection, type PendingDueSelectionAction } from "./pendingDueSelection";
+import { PaymentMethod, PaymentAmount, SettlementFields, focusPaymentField, settlementField } from "./components/PaymentFields";
+
 import {
   applyOperationalMutation,
   canRetryFromSyncPanel,
@@ -300,6 +302,14 @@ interface PostHopTabLinkDraft {
   candidateTabIds: string[];
   selectedTabId: string;
 }
+
+function splitRemainder(total: number, amount: number) {
+  return Number.isFinite(amount) ? Math.max(0, Math.round(total * 100) - Math.round(amount * 100)) / 100 : 0;
+}
+
+const blankPayment = {
+  paymentMode: "", collectMode: "", splitCashAmount: 0, splitUpiAmount: 0, collectAmount: 0
+} as const;
 
 function createBlankStartSessionDraft(): StartSessionDraft {
   return {
@@ -562,6 +572,15 @@ export default function App() {
   const [manageSessionId, setManageSessionId] = useState<string | null>(null);
   const [checkoutState, setCheckoutState] = useState<CheckoutState | null>(null);
   const [checkoutSubmissionError, setCheckoutSubmissionError] = useState("");
+  const [checkoutAttempted, setCheckoutAttempted] = useState(false);
+  const [settlementAttempted, setSettlementAttempted] = useState(false);
+  const collecting = useRef(false);
+  const [settling, setSettling] = useState(false);
+
+  function openSettlement(ids: Pick<SettlementDraft, "billId" | "billIds">) {
+    setSettlementAttempted(false);
+    setSettlementDraft({ ...ids, paymentMode: "", cashAmount: 0, upiAmount: 0 });
+  }
   const [isHopMode, setIsHopMode] = useState(false);
   const [lastHoppedSessionId, setLastHoppedSessionIdState] = useState<string | null>(null);
   const lastHoppedSessionIdRef = useRef<string | null>(null);
@@ -4196,17 +4215,20 @@ export default function App() {
   }
 
   function createPendingSettlementDraftForCustomer(customerId?: string, name?: string, phone?: string) {
-    const pendingBillsForCustomer = getPendingBillsForCustomerDetails(customerId, name, phone);
+    const pendingBillsForCustomer = getPendingBillsForCustomerDetails(customerId, name, phone).filter(bill => {
+      if (customerId && bill.customerId) return customerId === bill.customerId;
+      return !phone || !bill.customerPhone || normalizeCustomerPhone(phone) === normalizeCustomerPhone(bill.customerPhone);
+    });
     if (pendingBillsForCustomer.length === 0) return undefined;
     const billIds = pendingBillsForCustomer.map((bill) => bill.id);
     const draft: PendingSettlementDraft = {
       availableBillIds: billIds,
-      billIds,
-      paymentMode: "cash" as const,
+      billIds: [],
+      paymentMode: "",
       cashAmount: 0,
       upiAmount: 0
     };
-    return applyPendingSettlementAmount(draft, getSettlementDue(pendingBillsForCustomer));
+    return draft;
   }
 
   function getPendingBillFocusSearch(pendingBillsForCustomer: Bill[], fallbackLabel: string): string {
@@ -4913,6 +4935,7 @@ export default function App() {
     const directlyLinkedHops = getUnbilledHoppedSessionsForSession(session);
     setIsHopMode(hop);
     setCheckoutSubmissionError("");
+    setCheckoutAttempted(false);
     setCheckoutState({
       mode: "session",
       mutationId: createId("financial"),
@@ -4924,11 +4947,7 @@ export default function App() {
       customerId: session.customerId,
       customerName: session.customerName || "",
       customerPhone: checkoutCustomerPhone(appData.customers, session.customerId, session.customerPhone),
-      paymentMode: "cash",
-      splitCashAmount: 0,
-      splitUpiAmount: 0,
-      collectAmount: 0,
-      collectMode: "cash" as const,
+      ...blankPayment,
       roundOffEnabled: true,
       lineDiscounts: {},
       hoppedSessionIds: directlyLinkedHops.map((s) => s.id),
@@ -5546,6 +5565,7 @@ export default function App() {
       return;
     }
     setCheckoutSubmissionError("");
+    setCheckoutAttempted(false);
     setCheckoutState({
       mode: "customer_tab",
       mutationId: createId("financial"),
@@ -5553,11 +5573,7 @@ export default function App() {
       customerId: selectedCustomerTab.customerId,
       customerName: selectedCustomerTab.customerName,
       customerPhone: checkoutCustomerPhone(appData.customers, selectedCustomerTab.customerId, selectedCustomerTab.customerPhone),
-      paymentMode: "cash",
-      splitCashAmount: 0,
-      splitUpiAmount: 0,
-      collectAmount: 0,
-      collectMode: "cash" as const,
+      ...blankPayment,
       roundOffEnabled: true,
       lineDiscounts: {},
       hoppedSessionIds: previousHops.map((session) => session.id),
@@ -5633,6 +5649,7 @@ export default function App() {
       customerPhone: tab.customerPhone ?? ""
     });
     setCheckoutSubmissionError("");
+    setCheckoutAttempted(false);
     setCheckoutState({
       mode: "customer_tab",
       mutationId: createId("financial"),
@@ -5640,11 +5657,7 @@ export default function App() {
       customerId: tab.customerId,
       customerName: tab.customerName,
       customerPhone: checkoutCustomerPhone(appData.customers, tab.customerId, tab.customerPhone),
-      paymentMode: "cash",
-      splitCashAmount: 0,
-      splitUpiAmount: 0,
-      collectAmount: 0,
-      collectMode: "cash" as const,
+      ...blankPayment,
       roundOffEnabled: true,
       lineDiscounts: {},
       hoppedSessionIds: previousHops.map((session) => session.id),
@@ -6184,6 +6197,7 @@ export default function App() {
       }
     }
     setReplacementItemForm({ sellableOptionId: "", quantity: 1 });
+    setCheckoutAttempted(false);
     setCheckoutState({
       mode: "bill_replacement",
       mutationId: createId("financial"),
@@ -6191,11 +6205,7 @@ export default function App() {
       customerId: bill.customerId,
       customerName: bill.customerName ?? "",
       customerPhone: bill.customerPhone ?? "",
-      paymentMode: bill.paymentMode === "deferred" ? "cash" : bill.paymentMode,
-      splitCashAmount: 0,
-      splitUpiAmount: 0,
-      collectAmount: 0,
-      collectMode: "cash" as const,
+      ...blankPayment,
       roundOffEnabled: bill.roundOffEnabled,
       lineDiscounts: replacementLineDiscounts,
       sectionDiscounts: bill.sectionPricing?.sectionDiscounts,
@@ -6623,20 +6633,19 @@ export default function App() {
       return;
     }
     const paymentValidationError = validateCheckoutPayment(
-      checkoutState.paymentMode,
-      checkoutState.splitCashAmount,
-      checkoutState.splitUpiAmount,
-      checkoutState.collectAmount,
-      preview.total
+      checkoutState.paymentMode, checkoutState.splitCashAmount, checkoutState.splitUpiAmount,
+      checkoutState.collectAmount, preview.total, checkoutState.collectMode
     );
-    if (paymentValidationError) {
-      window.alert(paymentValidationError);
+    const paymentMode = checkoutState.paymentMode;
+    if (!paymentMode || paymentValidationError) {
+      setCheckoutSubmissionError(paymentValidationError || "Choose a payment method");
+      focusPaymentField(paymentField);
       return;
     }
     const pendingSettlementDraft = checkoutState.pendingSettlement;
-    const pendingSettlementAmount = pendingSettlementDraft ? getSettlementAmount(pendingSettlementDraft) : 0;
+
     const pendingSettlementResult =
-      pendingSettlementDraft && pendingSettlementAmount > 0
+      pendingSettlementDraft?.billIds.length
         ? computeReceivableSettlement(
             pendingSettlementDraft.billIds
               .map((billId) => baseAppData.bills.find((bill) => bill.id === billId))
@@ -6645,13 +6654,15 @@ export default function App() {
             billBusinessDates
           )
         : null;
-    if (pendingSettlementResult?.error) {
-      window.alert(pendingSettlementResult.error);
+    if (pendingSettlementResult && (pendingSettlementResult.error ||
+        pendingSettlementResult.allocations.length === 0 ||
+        pendingSettlementDraft?.billIds.some(id => !baseAppData.bills.some(b => b.id === id && b.status === "pending" && b.amountDue > 0)))) {
+      setCheckoutSubmissionError(pendingSettlementResult.error || "Previous dues changed. Reopen checkout.");
       return;
     }
     const { amountPaid: billAmountPaid, amountDue: billAmountDue, status: billStatus, paymentRecords: checkoutPaymentRecords } =
       buildCheckoutPaymentResult(
-        checkoutState.paymentMode,
+        paymentMode,
         checkoutState.splitCashAmount,
         checkoutState.splitUpiAmount,
         checkoutState.collectAmount,
@@ -6729,7 +6740,7 @@ export default function App() {
         customerId: billCustomerId,
         customerName: checkoutState.customerName.trim() || undefined,
         customerPhone: billingPhone || undefined,
-        paymentMode: checkoutState.paymentMode,
+        paymentMode,
         stationId: previewSession?.stationId ?? replacementBill?.stationId,
         sessionId: previewSession?.id ?? replacementBill?.sessionId,
         amountPaid: billAmountPaid,
@@ -7047,7 +7058,18 @@ export default function App() {
   }
 
   async function submitCheckout() {
+    if (collecting.current) return;
     setCheckoutSubmissionError("");
+    setCheckoutAttempted(true);
+    if (missingLtp || paymentError || duesError) {
+      const firstError = missingLtp ? "checkout-ltp"
+        : paymentError ? paymentField
+        : staleDues ? "previous-stale"
+        : settlementField("previous-method", checkoutState?.pendingSettlement);
+      focusPaymentField(firstError);
+      return;
+    }
+    collecting.current = true;
     try {
       await runBlockingAction(
         checkoutState?.mode === "bill_replacement" ? "Issuing replacement bill..." : "Issuing bill...",
@@ -7060,6 +7082,8 @@ export default function App() {
           ? `Replacement unconfirmed. Check the register before retrying. ${message}`
           : `Bill unconfirmed. Check the register before retrying. ${message}`
       );
+    } finally {
+      collecting.current = false;
     }
   }
 
@@ -7072,8 +7096,8 @@ export default function App() {
       .map((billId) => appData.bills.find((b) => b.id === billId))
       .filter((bill): bill is Bill => Boolean(bill && bill.status === "pending" && bill.amountDue > 0));
     if (!await checkBalances(billIds)) return false;
-    if (selectedBills.length === 0) {
-      window.alert("No selected bills are pending.");
+    if (!selectedBills.length || selectedBills.length !== billIds.length) {
+      window.alert("Pending bills changed. Review the selection.");
       return false;
     }
     const result = computeReceivableSettlement(selectedBills, draft, billBusinessDates, backendConfigured && BACKEND_FEATURE_FLAGS.financialRpcV2);
@@ -8626,8 +8650,27 @@ export default function App() {
   const checkoutPendingSettlementAmount = checkoutState?.pendingSettlement
     ? getSettlementAmount(checkoutState.pendingSettlement)
     : 0;
+  const missingLtp = !!(checkoutSession && requiresLtpResult(checkoutSession) && !isLtpOutcome(checkoutState?.ltpOutcome));
+  const upfront = checkoutState?.paymentMode === "deferred" && checkoutState.collectAmount > 0;
+  const methodId = upfront ? "upfront-method" : "checkout-method";
+  const paymentField = checkoutState?.paymentMode === "deferred" &&
+    (!Number.isFinite(checkoutState.collectAmount) || Math.round(checkoutState.collectAmount * 100) > Math.round((checkoutPreview?.total ?? 0) * 100))
+    ? "upfront-amount"
+    : checkoutState?.paymentMode === "split" || (upfront && checkoutState.collectMode === "split")
+      ? checkoutState.splitCashAmount > 0 && !(checkoutState.splitUpiAmount > 0) ? "split-upi" : "split-cash"
+      : methodId;
+  const paymentError = checkoutState && checkoutPreview && validateCheckoutPayment(
+    checkoutState.paymentMode, checkoutState.splitCashAmount, checkoutState.splitUpiAmount,
+    checkoutState.collectAmount, checkoutPreview.total, checkoutState.collectMode
+  );
+  const staleDues = checkoutPendingSettlementBills.length !== (checkoutState?.pendingSettlement?.billIds.length ?? 0);
+  const duesError = checkoutState?.pendingSettlement?.billIds.length
+    ? staleDues
+      ? "Previous dues changed. Reopen checkout."
+      : computeReceivableSettlement(checkoutPendingSettlementBills, checkoutState.pendingSettlement, billBusinessDates).error
+    : null;
   const checkoutSummaryCurrency = (value: number) =>
-    checkoutState?.roundOffEnabled
+    !Number.isFinite(value) ? "—" : checkoutState?.roundOffEnabled
       ? new Intl.NumberFormat("en-IN", {
           style: "currency",
           currency: "INR",
@@ -9353,8 +9396,8 @@ export default function App() {
                 : undefined
             }
             onSelectReceiptBill={setSelectedReceiptBillId}
-            onSettlePendingBill={(billId) => setSettlementDraft({ billId, paymentMode: "cash", cashAmount: 0, upiAmount: 0 })}
-            onSettlePendingBills={(billIds) => setSettlementDraft({ billIds, paymentMode: "cash", cashAmount: 0, upiAmount: 0 })}
+            onSettlePendingBill={(billId) => openSettlement({ billId })}
+            onSettlePendingBills={(billIds) => openSettlement({ billIds })}
             onVoidPendingBill={(billId) => setVoidPendingDraft({ billId, reason: "" })}
             onVoidPendingBills={(billIds, customerLabel) => setVoidPendingGroupDraft({ billIds, customerLabel, reason: "" })}
             onOpenBillReplacement={openBillReplacement}
@@ -9440,7 +9483,7 @@ export default function App() {
             onCreateOrUpdateOverrideForFutureMonths={createOrUpdateOverrideForFutureMonths}
             onDeleteOverride={deleteOverride}
             onResolveBackfillPrompt={resolveBackfillPrompt}
-            onSettlePendingBill={(billId) => setSettlementDraft({ billId, paymentMode: "cash", cashAmount: 0, upiAmount: 0 })}
+            onSettlePendingBill={(billId) => openSettlement({ billId })}
           />
         )}
 
@@ -10288,9 +10331,24 @@ export default function App() {
               customerPhone={checkoutState.customerPhone}
               disabled={!canEditSessionCustomerDetails && checkoutState.mode !== "bill_replacement"}
               {...customerAutocompleteSuggestions}
-              onChange={(next) => setCheckoutState((p) => (p ? { ...p, ...next } : p))}
+              onChange={next => setCheckoutState(p => {
+                if (!p) return p;
+                const source = checkoutSession ?? (p.customerTabId ? getCustomerTabById(p.customerTabId) : undefined);
+                const previousId = checkoutCustomerId(source, p);
+                const nextId = checkoutCustomerId(source, next);
+                const changed = previousId !== nextId || (!nextId && (
+                  normalizeCustomerPhone(p.customerPhone) !== normalizeCustomerPhone(next.customerPhone) ||
+                  normalizeCustomerName(p.customerName) !== normalizeCustomerName(next.customerName)
+                ));
+                if (!changed) return { ...p, ...next };
+                return { ...p, ...next, ...blankPayment, pendingSettlement: p.mode === "bill_replacement" ? undefined :
+                  createPendingSettlementDraftForCustomer(nextId, next.customerName, next.customerPhone) };
+              })}
             />
-            {!isHopMode && <label><span>Payment Mode</span><select value={checkoutState.paymentMode} onChange={(event) => setCheckoutState((p) => p ? { ...p, paymentMode: event.target.value as BillPaymentMode, splitCashAmount: 0, splitUpiAmount: 0, collectAmount: 0 } : p)}><option value="cash">Cash</option><option value="upi">UPI</option><option value="split">Split (Cash + UPI)</option>{checkoutState.mode !== "bill_replacement" && <option value="deferred">Pay Later</option>}</select></label>}
+            {!isHopMode && <PaymentMethod id="checkout-method" label="Payment Mode" value={checkoutState.paymentMode}
+              allowDeferred={checkoutState.mode !== "bill_replacement"}
+              error={checkoutAttempted && paymentField === "checkout-method" ? paymentError : null}
+              onChange={paymentMode => setCheckoutState(p => p ? { ...p, ...blankPayment, paymentMode } : p)} />}
           </div>
           {!posCheckout && checkoutState.mode === "session" && checkoutSession?.status !== "closed" && (
             <div className="form-grid">
@@ -10366,30 +10424,39 @@ export default function App() {
               })}
             </div>
           )}
-          {!isHopMode && checkoutState.paymentMode === "split" && (
-            <div className="form-grid">
-              <label>
-                <span>Cash Amount</span>
-                <NumericInput mode="decimal" min={0} value={checkoutState.splitCashAmount} onValueChange={(value) => setCheckoutState((p) => p ? { ...p, splitCashAmount: value, splitUpiAmount: Math.max(0, (checkoutPreview?.total ?? 0) - value) } : p)} />
-              </label>
-              <label>
-                <span>UPI Amount</span>
-                <NumericInput mode="decimal" min={0} value={checkoutState.splitUpiAmount} onValueChange={(value) => setCheckoutState((p) => p ? { ...p, splitUpiAmount: value, splitCashAmount: Math.max(0, (checkoutPreview?.total ?? 0) - value) } : p)} />
-              </label>
-            </div>
-          )}
           {!isHopMode && checkoutState.paymentMode === "deferred" && (
             <div className="form-grid">
               <label>
                 <span>Collect Upfront (optional)</span>
-                <NumericInput mode="decimal" min={0} value={checkoutState.collectAmount} onValueChange={(value) => setCheckoutState((p) => p ? { ...p, collectAmount: value } : p)} />
+                <PaymentAmount id="upfront-amount" error={checkoutAttempted && paymentField === "upfront-amount" ? paymentError : null}
+                  value={checkoutState.collectAmount} onValueChange={(value) => setCheckoutState((p) => p ? { ...p, collectAmount: value } : p)} />
+              </label>
+              {upfront && <PaymentMethod id="upfront-method" label="Upfront Mode" value={checkoutState.collectMode}
+                error={checkoutAttempted && paymentField === "upfront-method" ? paymentError : null}
+                onChange={mode => setCheckoutState(p => p ? { ...p, collectMode: mode as CollectionMode,
+                  splitCashAmount: 0, splitUpiAmount: 0 } : p)} />}
+            </div>
+          )}
+          {!isHopMode && (checkoutState.paymentMode === "split" || (upfront && checkoutState.collectMode === "split")) && (
+            <div className="form-grid">
+              <label>
+                <span>Cash Amount</span>
+                <PaymentAmount id="split-cash" error={checkoutAttempted && paymentField === "split-cash" ? paymentError : null}
+                  value={checkoutState.splitCashAmount} onValueChange={(value) => setCheckoutState((p) => p ? { ...p, splitCashAmount: value, splitUpiAmount: Number.isNaN(p.splitUpiAmount) ? NaN : splitRemainder(upfront ? p.collectAmount : checkoutPreview.total, value) } : p)} />
               </label>
               <label>
-                <span>Upfront Mode</span>
-                <select value={checkoutState.collectMode} onChange={(event) => setCheckoutState((p) => p ? { ...p, collectMode: event.target.value as PaymentMode } : p)} disabled={checkoutState.collectAmount === 0}><option value="cash">Cash</option><option value="upi">UPI</option></select>
+                <span>UPI Amount</span>
+                <PaymentAmount id="split-upi" error={checkoutAttempted && paymentField === "split-upi" ? paymentError : null}
+                  value={checkoutState.splitUpiAmount} onValueChange={(value) => setCheckoutState((p) => p ? { ...p, splitUpiAmount: value, splitCashAmount: Number.isNaN(p.splitCashAmount) ? NaN : splitRemainder(upfront ? p.collectAmount : checkoutPreview.total, value) } : p)} />
               </label>
             </div>
           )}
+          {!isHopMode && staleDues && <div id="previous-stale" tabIndex={-1} role="alert" className="error-text">
+            Previous dues changed. Review the selection before issuing this bill.
+            <button type="button" className="secondary-button" onClick={() => changePendingDueSelection("none")}>
+              Clear previous dues selection
+            </button>
+          </div>}
           {!isHopMode && checkoutState.mode !== "bill_replacement" && checkoutState.pendingSettlement && checkoutAvailablePendingSettlementBills.length > 0 && (
             <div className="section-block previous-dues-panel">
               <div className="section-block-header">
@@ -10420,76 +10487,11 @@ export default function App() {
                   );
                 })}
               </div>
-              <div className="form-grid">
-                <label>
-                  <span>Previous Dues Payment</span>
-                  <select
-                    value={checkoutState.pendingSettlement.paymentMode}
-                    onChange={(event) =>
-                      setCheckoutState((previous) =>
-                        previous?.pendingSettlement
-                          ? {
-                              ...previous,
-                              pendingSettlement: {
-                                ...previous.pendingSettlement,
-                                paymentMode: event.target.value as PaymentMode | "split",
-                                cashAmount: event.target.value === "upi" ? 0 : checkoutPendingSettlementDue,
-                                upiAmount: event.target.value === "upi" ? checkoutPendingSettlementDue : 0
-                              }
-                            }
-                          : previous
-                      )
-                    }
-                  >
-                    <option value="cash">Cash</option>
-                    <option value="upi">UPI</option>
-                    <option value="split">Split</option>
-                  </select>
-                </label>
-                {checkoutState.pendingSettlement.paymentMode === "split" ? (
-                  <>
-                    <label>
-                      <span>Previous Cash</span>
-                      <NumericInput mode="decimal" min={0} disabled={checkoutPendingSettlementBills.length === 0} value={checkoutState.pendingSettlement.cashAmount} onValueChange={(value) => setCheckoutState((previous) => previous?.pendingSettlement ? { ...previous, pendingSettlement: { ...previous.pendingSettlement, cashAmount: value } } : previous)} />
-                    </label>
-                    <label>
-                      <span>Previous UPI</span>
-                      <NumericInput mode="decimal" min={0} disabled={checkoutPendingSettlementBills.length === 0} value={checkoutState.pendingSettlement.upiAmount} onValueChange={(value) => setCheckoutState((previous) => previous?.pendingSettlement ? { ...previous, pendingSettlement: { ...previous.pendingSettlement, upiAmount: value } } : previous)} />
-                    </label>
-                  </>
-                ) : checkoutState.pendingSettlement.paymentMode === "cash" ? (
-                  <label>
-                    <span>Previous Cash Amount</span>
-                    <NumericInput mode="decimal" min={0} disabled={checkoutPendingSettlementBills.length === 0} value={checkoutState.pendingSettlement.cashAmount} onValueChange={(value) => setCheckoutState((previous) => previous?.pendingSettlement ? { ...previous, pendingSettlement: { ...previous.pendingSettlement, cashAmount: value } } : previous)} />
-                  </label>
-                ) : (
-                  <label>
-                    <span>Previous UPI Amount</span>
-                    <NumericInput mode="decimal" min={0} disabled={checkoutPendingSettlementBills.length === 0} value={checkoutState.pendingSettlement.upiAmount} onValueChange={(value) => setCheckoutState((previous) => previous?.pendingSettlement ? { ...previous, pendingSettlement: { ...previous.pendingSettlement, upiAmount: value } } : previous)} />
-                  </label>
-                )}
-                <div className="field-span-full button-row">
-                  <button
-                    className="ghost-button"
-                    type="button"
-                    disabled={checkoutPendingSettlementDue <= 0}
-                    onClick={() =>
-                      setCheckoutState((previous) => {
-                        if (!previous?.pendingSettlement) return previous;
-                        return {
-                          ...previous,
-                          pendingSettlement: applyPendingSettlementAmount(previous.pendingSettlement, checkoutPendingSettlementDue)
-                        };
-                      })
-                    }
-                  >
-                    Collect Selected Due ({currency(checkoutPendingSettlementDue)})
-                  </button>
-                  {checkoutPendingSettlementAmount > checkoutPendingSettlementDue && (
-                    <span className="pending-amount">Previous dues payment exceeds selected due.</span>
-                  )}
-                </div>
-              </div>
+              {!staleDues && checkoutPendingSettlementBills.length > 0 && <div className="form-grid">
+                <SettlementFields previous id="previous-method" draft={checkoutState.pendingSettlement}
+                  due={checkoutPendingSettlementDue} error={checkoutAttempted ? duesError : null}
+                  onChange={pendingSettlement => setCheckoutState(p => p ? { ...p, pendingSettlement } : p)} />
+              </div>}
             </div>
           )}
           {checkoutState && checkoutSession && checkoutSession.mode === "timed" && canEditSessionTiming && (
@@ -10598,6 +10600,9 @@ export default function App() {
                   <label>
                     <span>LTP Result</span>
                     <select
+                      id="checkout-ltp"
+                      aria-invalid={checkoutAttempted && missingLtp}
+                      aria-describedby={checkoutAttempted && missingLtp ? "ltp-error" : undefined}
                       value={checkoutState.ltpOutcome ?? ""}
                       onChange={(event) =>
                         setCheckoutState((previous) =>
@@ -10609,6 +10614,7 @@ export default function App() {
                       <option value="lost">Customer lost - full bill payable</option>
                       <option value="won">Customer won - waive game charge</option>
                     </select>
+                    {checkoutAttempted && missingLtp && <span className="error-text" id="ltp-error" role="alert">Select the LTP result before issuing the bill.</span>}
                   </label>
                 </div>
               )}
@@ -11022,7 +11028,12 @@ export default function App() {
         const pendingBillsToSettle = settlementBillIds
           .map((billId) => appData.bills.find((b) => b.id === billId))
           .filter((bill): bill is Bill => Boolean(bill && bill.status === "pending" && bill.amountDue > 0));
-        if (pendingBillsToSettle.length === 0) return null;
+        if (!pendingBillsToSettle.length || pendingBillsToSettle.length !== settlementBillIds.length) {
+          return <Modal title="Pending bills changed" onClose={() => setSettlementDraft(null)}>
+            <p role="alert" className="error-text">Review the outstanding bills and select them again.</p>
+            <button type="button" className="secondary-button" onClick={() => setSettlementDraft(null)}>Close</button>
+          </Modal>;
+        }
         const settlementDue = getSettlementDue(pendingBillsToSettle);
         const settlementPaid = sumBy(pendingBillsToSettle, (bill) => bill.amountPaid);
         const settlementBillValue = sumBy(pendingBillsToSettle, (bill) => bill.total);
@@ -11048,41 +11059,31 @@ export default function App() {
                   ))}
                 </div>
               )}
-              <label><span>Payment Mode</span><select value={settlementDraft.paymentMode} onChange={(event) => setSettlementDraft((p) => p ? { ...p, paymentMode: event.target.value as PaymentMode | "split", cashAmount: 0, upiAmount: 0 } : p)}><option value="cash">Cash</option><option value="upi">UPI</option><option value="split">Split</option></select></label>
-              {settlementDraft.paymentMode === "split" ? (
-                <>
-                  <label><span>Cash Amount</span><NumericInput mode="decimal" min={0} value={settlementDraft.cashAmount} onValueChange={(value) => setSettlementDraft((p) => p ? { ...p, cashAmount: value } : p)} /></label>
-                  <label><span>UPI Amount</span><NumericInput mode="decimal" min={0} value={settlementDraft.upiAmount} onValueChange={(value) => setSettlementDraft((p) => p ? { ...p, upiAmount: value } : p)} /></label>
-                </>
-              ) : settlementDraft.paymentMode === "cash" ? (
-                <label><span>Cash Amount</span><NumericInput mode="decimal" min={0} value={settlementDraft.cashAmount} onValueChange={(value) => setSettlementDraft((p) => p ? { ...p, cashAmount: value } : p)} /></label>
-              ) : (
-                <label><span>UPI Amount</span><NumericInput mode="decimal" min={0} value={settlementDraft.upiAmount} onValueChange={(value) => setSettlementDraft((p) => p ? { ...p, upiAmount: value } : p)} /></label>
-              )}
-              {settlementDraft.paymentMode !== "split" && (
-                <div className="field-span-full">
-                  <button
-                    className="ghost-button"
-                    type="button"
-                    onClick={() => setSettlementDraft((p) => p ? (p.paymentMode === "cash" ? { ...p, cashAmount: settlementDue } : { ...p, upiAmount: settlementDue }) : p)}
-                  >
-                    Pay Full Amount ({currency(settlementDue)})
-                  </button>
-                </div>
-              )}
-              {settlementPreview.error && settlementPreview.settlementAmount > 0 && <div className="error-text field-span-full">{settlementPreview.error}</div>}
+              <SettlementFields id="settlement-method" draft={settlementDraft} due={settlementDue}
+                error={settlementAttempted ? settlementPreview.error : null} onChange={setSettlementDraft} />
             </div>
             <div className="button-row">
               <button className="secondary-button" type="button" onClick={() => setSettlementDraft(null)}>Cancel</button>
               <button
                 className="primary-button"
                 type="button"
-                onClick={() => {
-                  void settlePayment(settlementDraft).then((saved) => {
-                    if (saved) setSettlementDraft(null);
-                  });
+                onClick={async () => {
+                  if (collecting.current) return;
+                  setSettlementAttempted(true);
+                  if (settlementPreview.error) {
+                    focusPaymentField(settlementField("settlement-method", settlementDraft));
+                    return;
+                  }
+                  collecting.current = true;
+                  setSettling(true);
+                  try {
+                    if (await settlePayment(settlementDraft)) setSettlementDraft(null);
+                  } finally {
+                    collecting.current = false;
+                    setSettling(false);
+                  }
                 }}
-                disabled={Boolean(settlementPreview.error)}
+                disabled={settling}
               >
                 Confirm Settlement
               </button>
