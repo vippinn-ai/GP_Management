@@ -3407,3 +3407,17 @@ span.catalog-card-icon-large {
 .frame-slip-preview th:first-child { width: 28%; text-align: left; }
 .frame-slip-preview tfoot { border-top: 1px solid #777; font-weight: bold; }
 .frame-slip-preview td:not(:first-child) { text-align: right; }
+
+.checkout-ltp {
+  display: grid;
+  gap: 6px;
+}
+
+.modal-card .checkout-ltp select[aria-invalid="true"] {
+  border: 2px solid #ab3434;
+  outline-offset: 2px;
+}
+
+.checkout-ltp .error-text {
+  font-weight: 600;
+}

@@ -541,6 +541,7 @@ export interface CheckoutState {
   billDiscount?: DraftDiscountInput;
   ltpOutcome?: LtpOutcome;
   hoppedSessionIds?: string[];
+  hoppedLtpOutcomes?: Partial<Record<string, LtpOutcome>>;
   replacementLines?: DraftBillLine[];
   replaceReason?: string;
   pendingSettlement?: PendingSettlementDraft;

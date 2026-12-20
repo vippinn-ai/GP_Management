@@ -17,7 +17,7 @@ import { reconcileFrame } from "./dataGateway/frameReceipt";
 import { frameEligible, type FrameCommand } from "./frames";
 import { FramePanel } from "./components/FramePanel";
 import { reconcileSessionCombo } from "./dataGateway/sessionComboReceipt";
-import { applyLtpWinDiscounts, isLtpOutcome, requiresLtpResult, LTP_WIN_REASON } from "./ltp";
+import { applyLtpWinDiscounts, checkoutLtpOutcome, checkoutLtpSources, isLtpOutcome, requiresLtpResult, LTP_WIN_REASON } from "./ltp";
 import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { applyRecurringReportCheck, canBackfillReviewedStart, dismissBackfillOffer, offeredJanuary, readBackfillOffers, reconcileLegacyRecurringPatch, rememberBackfillOffer, replaceExpenseTemplate } from "./recurringTemplate";
 import { watchVisibleRecurringReport } from "./hooks/watchVisibleRecurringReport";
@@ -6320,14 +6320,20 @@ export default function App() {
     );
   }
 
+  function ownsCheckout(checkout: CheckoutState) {
+    return (checkout.mode !== "session" || canOperate("session", checkout.sessionId)) &&
+      (checkout.mode !== "customer_tab" || canOperate("customer_tab", checkout.customerTabId)) &&
+      ownsSources(checkout.hoppedSessionIds);
+  }
+
+  const checkoutOwnerWarning = "Only the opening cashier can bill this order and its selected games.";
+
   async function finalizeCheckout() {
     if (!activeUser || !checkoutState) {
       return;
     }
-    if ((checkoutState.mode === "session" && !canOperate("session", checkoutState.sessionId)) ||
-        (checkoutState.mode === "customer_tab" && !canOperate("customer_tab", checkoutState.customerTabId)) ||
-        !ownsSources(checkoutState.hoppedSessionIds)) {
-      setCheckoutSubmissionError("Only the opening cashier can bill this order and its selected games.");
+    if (!ownsCheckout(checkoutState)) {
+      setCheckoutSubmissionError(checkoutOwnerWarning);
       return;
     }
     if (backendConfigured && !guardRemoteWrite()) {
@@ -6583,18 +6589,13 @@ export default function App() {
         }
       }
     }
-    if (session && requiresLtpResult(session) && !isLtpOutcome(checkoutState.ltpOutcome)) {
+    const billingSessions = checkoutLtpSources(checkoutState, baseAppData.sessions);
+    if (billingSessions.some(source => !isLtpOutcome(source.ltpOutcome))) {
       setCheckoutSubmissionError("Select the LTP result before issuing the bill.");
       return;
     }
-    const ltpWinningSession = Boolean(session && requiresLtpResult(session) && checkoutState.ltpOutcome === "won");
-    const effectiveLineDiscounts = applyLtpWinDiscounts(sourceLines, checkoutState.lineDiscounts, [
-      ...(session ? [{ ...session, ltpOutcome: checkoutState.ltpOutcome }] : []),
-      ...(checkoutState.hoppedSessionIds ?? []).flatMap(id => {
-        const carried = baseAppData.sessions.find(entry => entry.id === id);
-        return carried ? [carried] : [];
-      })
-    ]);
+    const ltpWinningSession = Boolean(session && checkoutLtpOutcome(session, checkoutState) === "won");
+    const effectiveLineDiscounts = applyLtpWinDiscounts(sourceLines, checkoutState.lineDiscounts, billingSessions);
     // Audit query for zero-price bills: SELECT data->'bills' FROM app_data WHERE (data->'bills') @> '[{"total":0}]'::jsonb;
     const currentTaxCatalog = await refreshTaxCatalog();
     if (!taxCatalogReady || currentTaxCatalog.revision !== taxConfig.revision) {
@@ -6621,10 +6622,11 @@ export default function App() {
       window.alert("Enter a reason for each section discount.");
       return;
     }
-    const discountEntries = Object.values(checkoutState.lineDiscounts).filter(
-      (discount) => discount && discount.value > 0
-    );
-    if (discountEntries.some((discount) => !discount?.reason.trim())) {
+    // Keep manual drafts for re-selection, but only validate discounts actually billed.
+    if (sourceLines.some(line => {
+      const discount = effectiveLineDiscounts[line.id];
+      return discount && discount.value > 0 && !discount.reason.trim();
+    })) {
       window.alert("Every applied line discount needs a reason.");
       return;
     }
@@ -6873,7 +6875,7 @@ export default function App() {
           targetSession.closedBillId = billId;
           targetSession.closeDisposition = "billed";
           targetSession.closeReason = undefined;
-          targetSession.ltpOutcome = checkoutState.ltpOutcome;
+          targetSession.ltpOutcome = checkoutLtpOutcome(targetSession, checkoutState);
           targetSession.ltpDiscountApplied = ltpWinningSession;
         }
       }
@@ -6895,6 +6897,7 @@ export default function App() {
         if (hoppedSession && hoppedSession.closeDisposition === "hopped" && !hoppedSession.closedBillId) {
           hoppedSession.closedBillId = billId;
           hoppedSession.closeDisposition = "billed";
+          hoppedSession.ltpOutcome = checkoutLtpOutcome(hoppedSession, checkoutState);
           hoppedSession.ltpDiscountApplied = requiresLtpResult(hoppedSession) && hoppedSession.ltpOutcome === "won";
           addAuditLog(draft, activeUser.id, "session_hop_billed", "session", hoppedSessionId, `Included in combined bill ${billNumber} (${hoppedSession.stationNameSnapshot}).`);
         }
@@ -7060,9 +7063,13 @@ export default function App() {
   async function submitCheckout() {
     if (collecting.current) return;
     setCheckoutSubmissionError("");
+    if (checkoutOwnerBlocked) {
+      focusPaymentField("checkout-owner-warning");
+      return;
+    }
     setCheckoutAttempted(true);
     if (missingLtp || paymentError || duesError) {
-      const firstError = missingLtp ? "checkout-ltp"
+      const firstError = missingLtp ? missingLtp.id
         : paymentError ? paymentField
         : staleDues ? "previous-stale"
         : settlementField("previous-method", checkoutState?.pendingSettlement);
@@ -8620,13 +8627,8 @@ export default function App() {
         ...checkoutPossibleHoppedSessions
       ]
     : [];
-  const checkoutLineDiscounts = checkoutState ? applyLtpWinDiscounts(checkoutLines, checkoutState.lineDiscounts, [
-    ...(checkoutSession ? [{ ...checkoutSession, ltpOutcome: checkoutState.ltpOutcome }] : []),
-    ...(checkoutState.hoppedSessionIds ?? []).flatMap(id => {
-      const carried = getSessionById(id);
-      return carried ? [carried] : [];
-    })
-  ]) : {};
+  const checkoutSources = checkoutState ? checkoutLtpSources(checkoutState, appData.sessions) : [];
+  const checkoutLineDiscounts = checkoutState ? applyLtpWinDiscounts(checkoutLines, checkoutState.lineDiscounts, checkoutSources) : {};
   const checkoutPreview = checkoutState
     ? sectionCheckout(
         checkoutLines,
@@ -8650,7 +8652,15 @@ export default function App() {
   const checkoutPendingSettlementAmount = checkoutState?.pendingSettlement
     ? getSettlementAmount(checkoutState.pendingSettlement)
     : 0;
-  const missingLtp = !!(checkoutSession && requiresLtpResult(checkoutSession) && !isLtpOutcome(checkoutState?.ltpOutcome));
+  const checkoutOwnerBlocked = checkoutState && !isHopMode && !ownsCheckout(checkoutState);
+  const ltpFields = checkoutSources.flatMap(source => {
+    if (!canOperate("session", source.id)) return [];
+    const primary = source.id === checkoutSession?.id;
+    const saved = source.saved;
+    if (!primary && (saved || isHopMode)) return [];
+    return [{ source, primary, saved, id: primary ? "checkout-ltp" : `checkout-ltp-${source.id}` }];
+  });
+  const missingLtp = ltpFields.find(field => !isLtpOutcome(field.source.ltpOutcome));
   const upfront = checkoutState?.paymentMode === "deferred" && checkoutState.collectAmount > 0;
   const methodId = upfront ? "upfront-method" : "checkout-method";
   const paymentField = checkoutState?.paymentMode === "deferred" &&
@@ -10389,7 +10399,7 @@ export default function App() {
               <div className="muted" style={{ marginBottom: "0.5rem", fontWeight: 600 }}>Previous unbilled sessions for this customer</div>
               {checkoutHoppedSessionCandidates.map((hSession) => {
                 const hCharge = getSessionChargeSummary(hSession, hSession.endedAt);
-                const carriedEstimate = posSessionEstimate(hSession);
+                const carriedEstimate = posSessionEstimate({ ...hSession, ltpOutcome: checkoutLtpOutcome(hSession, checkoutState) });
                 const isSelected = (checkoutState.hoppedSessionIds ?? []).includes(hSession.id);
                 const isDirectlyLinked = checkoutDirectHoppedSessionIds.includes(hSession.id);
                 return (
@@ -10590,34 +10600,43 @@ export default function App() {
               </div>
             </>
           )}
+          {ltpFields.map(({ source, primary, saved, id }) => {
+            const invalid = !isHopMode && checkoutAttempted && !isLtpOutcome(source.ltpOutcome);
+            return (
+              <div className="form-grid" key={id}>
+                <div className="checkout-ltp">
+                  <label htmlFor={id}>LTP Result{!primary && ` · ${source.stationNameSnapshot} · ${formatDateTime(source.startedAt)}`}</label>
+                  <select
+                    id={id}
+                    disabled={saved}
+                    aria-required="true"
+                    aria-invalid={invalid}
+                    aria-describedby={invalid ? `${id}-error` : undefined}
+                    value={source.ltpOutcome ?? ""}
+                    onChange={event => {
+                      const value = event.target.value;
+                      const outcome = isLtpOutcome(value) ? value : undefined;
+                      setCheckoutState(previous => {
+                        if (!previous) return previous;
+                        if (primary) return { ...previous, ltpOutcome: outcome };
+                        return { ...previous, hoppedLtpOutcomes: { ...previous.hoppedLtpOutcomes, [source.id]: outcome } };
+                      });
+                    }}
+                  >
+                    <option value="">Select LTP result</option>
+                    <option value="lost">Customer lost - full bill payable</option>
+                    <option value="won">Customer won - waive game charge</option>
+                  </select>
+                  {invalid && <span className="error-text" id={`${id}-error`} role="alert">Select the LTP result before issuing the bill.</span>}
+                </div>
+              </div>
+            );
+          })}
           {checkoutSession && (
             <>
               <div className="frozen-billing-banner">
                 Billing frozen at {formatDateTime(checkoutState.sessionEndedAt ?? checkoutState.closedAt ?? now)}. The session timer is stopped for this checkout.
               </div>
-              {checkoutSession.ltpEligible && checkoutSession.playMode === "solo" && (
-                <div className="form-grid">
-                  <label>
-                    <span>LTP Result</span>
-                    <select
-                      id="checkout-ltp"
-                      aria-invalid={checkoutAttempted && missingLtp}
-                      aria-describedby={checkoutAttempted && missingLtp ? "ltp-error" : undefined}
-                      value={checkoutState.ltpOutcome ?? ""}
-                      onChange={(event) =>
-                        setCheckoutState((previous) =>
-                          previous ? { ...previous, ltpOutcome: isLtpOutcome(event.target.value) ? event.target.value : undefined } : previous
-                        )
-                      }
-                    >
-                      <option value="">Select LTP result</option>
-                      <option value="lost">Customer lost - full bill payable</option>
-                      <option value="won">Customer won - waive game charge</option>
-                    </select>
-                    {checkoutAttempted && missingLtp && <span className="error-text" id="ltp-error" role="alert">Select the LTP result before issuing the bill.</span>}
-                  </label>
-                </div>
-              )}
               <div className="divider" />
               <div className="panel-header">
                 <div>
@@ -10923,6 +10942,15 @@ export default function App() {
             <div className="inline-sync-warning" role="status">Pending live changes are still syncing. Billing will unlock after sync completes.</div>
           )}
           <div className={posCheckout ? "button-row pos-dialog-actions" : "button-row"}>
+            {checkoutOwnerBlocked && (
+              <div className="form-error" id="checkout-owner-warning" role="alert" tabIndex={-1}>{checkoutOwnerWarning}</div>
+            )}
+            {!isHopMode && !checkoutOwnerBlocked && checkoutAttempted && missingLtp && (
+              <strong className="error-text">LTP result required</strong>
+            )}
+            {!isHopMode && ltpFields.length > 0 && checkoutPreview.isZeroTotal && !missingLtp && (
+              <span className="error-text" role="status">No billable items. Add a charge before issuing the bill.</span>
+            )}
             {posCheckout && checkoutSubmissionError && (
               <div className="form-error" role="alert">{checkoutSubmissionError}</div>
             )}
@@ -10975,11 +11003,11 @@ export default function App() {
                 className="primary-button"
                 type="button"
                 onClick={() => void submitCheckout()}
-                disabled={(remoteSaving && !hostedOrders) || Boolean(blockingActionLabel) || checkoutPreview.isZeroTotal || checkoutHasPendingOperational}
+                disabled={(remoteSaving && !hostedOrders) || Boolean(blockingActionLabel) || (checkoutPreview.isZeroTotal && !missingLtp) || checkoutHasPendingOperational}
                 title={
                   checkoutHasPendingOperational
                     ? "Pending live changes are still syncing"
-                    : checkoutPreview.isZeroTotal
+                    : checkoutPreview.isZeroTotal && !missingLtp
                       ? "Bill total is Rs 0 - add items or remove discounts"
                       : undefined
                 }
