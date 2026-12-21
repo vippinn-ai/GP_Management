@@ -244,9 +244,7 @@ export function PosPanel(p: Props) {
                 <p className="pos-readonly">Finish or discard the pending break before continuing.</p>
               ) : game?.status === "active" ? (
                 <p>Pause play to edit, remove or print saved frames.</p>
-              ) : (
-                <p>Resume play before starting another frame.</p>
-              )}
+              ) : null}
               {p.frameTools}
             </Modal>
           )}

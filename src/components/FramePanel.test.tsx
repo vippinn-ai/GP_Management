@@ -20,9 +20,62 @@ function session(): Session {
         durationMinutes: 10.5, hourlyRate: 120, amount: 21, loser: "B <script>" }
     ] } };
 }
-const props = () => ({ session: session(), enabled: true, printScope: "org/operator", submit: vi.fn() });
+const props = () => ({ session: session(), enabled: true, printScope: "org/operator", onResume: vi.fn(), submit: vi.fn() });
 beforeEach(() => { localStorage.clear(); print.mockReset(); });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+
+describe("Resuming after a saved frame", () => {
+  it("resumes explicitly and restores the frame controls when play becomes active", () => {
+    const values = props();
+    const first = session();
+    first.status = "active";
+    delete first.frameState;
+    const view = render(<FramePanel {...values} session={first} />);
+    fireEvent.click(screen.getByRole("checkbox"));
+    expect(screen.getByRole("button", { name: "Frame break" })).toBeEnabled();
+    view.rerender(<FramePanel {...values} resumeDisabled />);
+    const resume = screen.getByRole("button", { name: "Resume Game" });
+    expect(screen.getByText("Frame saved. Game paused.")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Frame break" })).toBeNull();
+    expect(resume).toBeDisabled();
+    fireEvent.click(resume);
+    expect(values.onResume).not.toHaveBeenCalled();
+    view.rerender(<FramePanel {...values} />);
+    fireEvent.click(resume);
+    expect(values.onResume).toHaveBeenCalledTimes(1);
+    expect(values.submit).not.toHaveBeenCalled();
+
+    const active = session();
+    active.status = "active";
+    active.frameState!.awaitingResume = false;
+    active.frameState!.currentStartedAt = "2026-12-01T08:15:00Z";
+    view.rerender(<FramePanel {...values} session={active} />);
+    expect(screen.queryByRole("button", { name: "Resume Game" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Frame break" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("checkbox"));
+    expect(screen.getByRole("button", { name: "Frame break" })).toBeEnabled();
+  });
+
+  it("does not offer a saved-frame resume for pending, ordinary, disabled or removed frames", () => {
+    const values = props();
+    const view = render(<FramePanel {...values} enabled={false} />);
+    const resume = () => screen.queryByRole("button", { name: "Resume Game" });
+    expect(resume()).toBeNull();
+    const paused = session();
+    paused.frameState!.awaitingResume = false;
+    view.rerender(<FramePanel {...values} session={paused} />);
+    expect(resume()).toBeNull();
+    const pending = session();
+    pending.frameState!.pending = { ...pending.frameState!.frames[0], id: "next" };
+    view.rerender(<FramePanel {...values} session={pending} />);
+    expect(resume()).toBeNull();
+    expect(screen.getByRole("button", { name: "Finish pending frame" })).toBeEnabled();
+    const removed = session();
+    removed.frameState!.frames[0].removed = true;
+    view.rerender(<FramePanel {...values} session={removed} />);
+    expect(resume()).toBeNull();
+  });
+});
 
 describe("FramePanel printer fallback", () => {
   it.each(["unavailable", "unsupported", "unsent"] as FramePrintState[])("shows only the calculated and settlement fields when %s", async state => {

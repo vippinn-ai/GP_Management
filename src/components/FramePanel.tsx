@@ -50,18 +50,22 @@ export function FramePanel({
   enabled,
   allowDiscard = false,
   printScope,
+  onResume,
+  resumeDisabled = false,
   submit
 }: {
   session: Session;
   enabled: boolean;
   allowDiscard?: boolean;
   printScope: string;
+  onResume: () => void;
+  resumeDisabled?: boolean;
   submit: (command: Omit<FrameCommand, "sessionId" | "expectedRevision">) => Promise<string | undefined>;
 }) {
   const [editor, setEditor] = useState<{ id: string; loser: string; minutes: string } | null>(null);
   const [waiting, setWaiting] = useState(false),
     [error, setError] = useState("");
-  const [players, setPlayers] = useState(false),
+  const [confirmedStart, setConfirmedStart] = useState<string | null>(null),
     [opening, setOpening] = useState(false);
   const [printMessage, setPrintMessage] = useState("");
   const busy = useRef(false),
@@ -75,6 +79,8 @@ export function FramePanel({
   const savedAllocations = tryAllocateFrames(frames);
   const allocations = savedAllocations ?? [];
   const pending = session.frameState?.pending;
+  const frameStart = session.frameState?.currentStartedAt ?? session.startedAt;
+  const players = confirmedStart === frameStart;
   useEffect(() => {
     if (opening && pending) {
       setEditor({ id: pending.id, loser: pending.loser, minutes: String(pending.durationMinutes) });
@@ -122,7 +128,7 @@ export function FramePanel({
     if (await run({action: "discard", frameId: pending.id, at: new Date().toISOString()})) {
       setEditor(null);
       setOpening(false);
-      setPlayers(false);
+      setConfirmedStart(null);
     }
   }
   const discardButton = pending && allowDiscard && <button type="button" disabled={waiting} onClick={() => void discardPending()}>Discard frame break</button>;
@@ -216,10 +222,25 @@ export function FramePanel({
     <section aria-label="Frames" className="panel">
       <h3>Frames</h3>
       {!savedAllocations && <p role="alert">Frame settlement unavailable. Check the saved frame prices.</p>}
+      {session.status === "paused" && enabled && !pending && (
+        session.frameState?.awaitingResume && frames.length > 0 ? (
+          <div>
+            <p aria-live="polite">
+              <strong>Frame saved. Game paused.</strong> Resume the game when players start their next frame.
+            </p>
+            <button type="button" className="secondary-button session-action-button is-resume"
+              disabled={resumeDisabled || waiting || printing || !!editor} onClick={onResume}>
+              Resume Game
+            </button>
+          </div>
+        ) : (
+          <p>Resume play before starting another frame.</p>
+        )
+      )}
       {session.status === "active" && enabled && (
         <>
           <label>
-            <input type="checkbox" checked={players} onChange={(e) => setPlayers(e.target.checked)} /> Two or more
+            <input type="checkbox" checked={players} onChange={(e) => setConfirmedStart(e.target.checked ? frameStart : null)} /> Two or more
             players are playing
           </label>
           <button type="button" disabled={!players || waiting} onClick={() => void begin()}>

@@ -9140,6 +9140,8 @@ export default function App() {
             frameTools={posGame && (frameEligible(posGame, stations.find(s=>s.id===posGame.stationId)) || posGame.frameState) ?
               <FramePanel allowDiscard={!backendConfigured} key={posGame.id} printScope={(displayedOrganizationRef.current ?? "local")+"/"+activeUser.id}
                session={posGame} enabled={frameEligible(posGame, stations.find(s=>s.id===posGame.stationId))}
+               onResume={() => toggleSessionPause(posGame.id, false)}
+               resumeDisabled={remoteReadOnly || !canEditOrder(posGame) || hasPendingOperationalForSession(posGame.id)}
                submit={command=>submitFrame(posGame,command)}/> : null}
             remove={id=>{if(posGame)removeItemFromSession(posGame.id,id);else if(posFood)removeItemFromCustomerTab(posFood.id,id);}}
             changeQuantity={(id,quantity)=>{if(posFood)updateCustomerTabItemQuantity(posFood.id,id,quantity);}}
@@ -9937,6 +9939,8 @@ export default function App() {
           {(frameEligible(managedSession, appData.stations.find(s => s.id === managedSession.stationId)) || managedSession.frameState) && (
             <div ref={managedFramesRef}>
             <FramePanel allowDiscard={!backendConfigured} key={JSON.stringify([displayedOrganizationRef.current, activeUser.id, managedSession.id])} printScope={(displayedOrganizationRef.current ?? "local") + "/" + activeUser.id} session={managedSession} enabled={frameEligible(managedSession, appData.stations.find(s => s.id === managedSession.stationId))}
+              onResume={() => toggleSessionPause(managedSession.id, false)}
+              resumeDisabled={remoteReadOnly || hasPendingOperationalForSession(managedSession.id)}
               submit={command => submitFrame(managedSession, command)} />
             </div>
           )}
