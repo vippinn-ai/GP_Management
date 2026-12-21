@@ -2,7 +2,7 @@ import { expect } from "@playwright/test";
 import { scenario, button, dialog, card, item, data, sampleGame, browser } from "./f17-harness.mjs";
 
 async function verifyOrderControls(page) {
-  const controls = ["Frames", "Pause", "Game hop", "Close bill", "Manage session", "Reject session"];
+  const controls = ["Frames", "Pause", "Game hop", "Review & issue bill →", "Manage session", "Reject session"];
   for (const name of controls) {
     const action = button(page, name);
     await expect(action).toBeEnabled();
@@ -22,7 +22,7 @@ async function frameAndCheckout(page) {
   await frames.getByLabel("Two or more players are playing").check();
   await button(frames, "Frame break").click();
   await button(editor, "Keep pending").click();
-  for (const action of ["Resume", "Game hop", "Close bill", "Reject session"]) {
+  for (const action of ["Resume", "Game hop", "Review & issue bill →", "Reject session"]) {
     await button(frames, "Close").click();
     await button(page, action).click();
     await expect(button(frames, "Finish pending frame")).toBeVisible();
@@ -54,7 +54,7 @@ async function frameAndCheckout(page) {
   await button(page.getByRole("dialog"), "Cancel").click();
   await button(page, "Manage session").click();
   await expect(page.getByRole("heading", { name: "Frames", exact: true })).toBeVisible();
-  await button(page.getByRole("dialog"), "Back to order").click();
+  await button(page.getByRole("dialog"), "Back to sessions").first().click();
   await page.getByRole("button", { name: "Review & issue bill" }).click();
   await page.getByLabel("Payment Mode", { exact: true }).selectOption("cash");
   await button(page, "Issue Bill").click();
@@ -155,7 +155,7 @@ try {
     await expect(page.locator(".pos-lines")).toContainText("3 × Arcade coin");
     await expect(button(page, "Frames")).toHaveCount(0);
     await expect(button(page, "Pause")).toHaveCount(0);
-    await button(page, "Close bill").click();
+    await button(page, "Review & issue bill →").click();
     await page.getByRole("combobox", { name: "Payment Mode" }).selectOption("upi");
     await button(page, "Issue Bill").click();
     await expect.poll(async () => (await data(page)).payments).toMatchObject([{ amount: 60, mode: "upi" }]);
@@ -189,7 +189,7 @@ try {
       await start.fill(localTime);
       await button(manage, "Save Session Details").click();
       await expect.poll(async () => Date.parse((await sampleGame(page)).startedAt)).toBe(timestamp.getTime());
-      await button(manage, "Back to order").tap();
+      await button(manage, "Back to sessions").first().tap();
       await button(page, "Frames").tap();
       const frames = dialog(page, "Frame breaks");
       await frames.getByLabel("Two or more players are playing").check();

@@ -9,7 +9,7 @@ function seed(state) {
 async function verifyOtherGame(page) {
   const before = await data(page);
   await card(page, "Pool 03").click();
-  for (const name of ["Manage session", "Game hop", "Close bill", "Pause"])
+  for (const name of ["Manage session", "Game hop", "Review & issue bill →", "Pause"])
     await expect(button(page, name)).toBeDisabled();
   await expect(item(page, "Fries")).toBeDisabled();
   await button(page, "Live Dashboard").click();
@@ -62,7 +62,7 @@ async function checkControls(page) {
   for (let i = 0; i < 12; i++) await item(page, "Fries").tap();
   expect(await page.locator(".pos-lines").evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
   await expect(page.locator(".pos-bill .pos-primary")).toBeInViewport({ ratio: 0.99 });
-  await button(page, "Close bill").tap();
+  await button(page, "Review & issue bill →").tap();
   expect((await button(page, "Issue Bill").boundingBox()).height).toBeGreaterThanOrEqual(48);
   await button(page, "Cancel").tap();
   expect((await data(page)).sessions[0].items).toHaveLength(12);
@@ -96,9 +96,9 @@ try {
       await expect(page.getByLabel("Session Start Time")).toHaveCount(0);
       await page.getByLabel("Customer Name").fill("Local correction");
       await button(page, "Save Session Details").click();
-      await button(page, "Back to order").click();
+      await button(page, "Back to sessions").first().click();
       await expect(page.locator(".pos-session-banner")).toContainText("Local correction");
-      await button(page, "Close bill").click();
+      await button(page, "Review & issue bill →").click();
       await expect(page.getByLabel("Session End Time")).toHaveCount(0);
     },
     "manager",

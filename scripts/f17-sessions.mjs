@@ -26,7 +26,7 @@ function seedHops(state) {
 
 async function candidates(page) {
   await card(page, "Pool 03").click();
-  await button(page, "Close bill").click();
+  await button(page, "Review & issue bill →").click();
   const linked = page.getByRole("checkbox", { name: /Linked table.*linked continuation/ });
   const possible = page.getByRole("checkbox", { name: /Possible table.*possible match/ });
   await expect(linked).toBeChecked();
@@ -68,6 +68,13 @@ async function framesAndReload(page) {
   await begin();
   await button(editor, "Keep pending").tap();
   const pendingId = (await sampleGame(page)).frameState.pending.id;
+  await button(frames, "Close").tap();
+  await button(page, "Manage session").tap();
+  const pendingManage = page.locator(".pos-manage");
+  await expect(button(pendingManage, "Game hop")).toBeDisabled();
+  await button(pendingManage, "Back to sessions").last().tap();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  expect((await sampleGame(page)).frameState.pending.id).toBe(pendingId);
   await page.reload();
   await page.getByLabel("Username").fill("admin");
   await page.getByLabel("Password", { exact: true }).fill("local-pos");
@@ -101,7 +108,8 @@ async function framesAndReload(page) {
     await expect(button(manage, name).first()).toBeDisabled();
     await expect(button(manage, name).last()).toBeDisabled();
   }
-  await button(manage, "Close bill").click();
+  await button(manage, "Back to sessions").last().tap();
+  await button(page, "Review & issue bill →").click();
   const reconciliation = page.getByLabel("Frame settlement reconciliation");
   await expect(reconciliation).toContainText("₹80.00");
   expect((await data(page)).bills).toHaveLength(2);
@@ -177,8 +185,8 @@ async function timing(page) {
   await button(manage, "Delete").click();
   await button(manage, "Delete").click();
   await expect.poll(async () => (await data(page)).sessionPauseLogs).toHaveLength(0);
-  await button(manage, "Back to order").click();
-  await button(page, "Close bill").tap();
+  await button(manage, "Back to sessions").first().click();
+  await button(page, "Review & issue bill →").tap();
   const review = page.locator(".pos-checkout");
   const endInput = review.getByLabel("Session End Time");
   const frozen = await endInput.inputValue();
@@ -188,7 +196,7 @@ async function timing(page) {
   await button(review, "Close bill").click();
   await expect(endInput).toHaveValue(frozen);
   await button(review, "Cancel").click();
-  await button(page, "Close bill").click();
+  await button(page, "Review & issue bill →").click();
   expect(Date.parse(await endInput.inputValue())).toBeGreaterThan(Date.parse(frozen));
   const start = localMinute(anchor, -40);
   const end = localMinute(anchor, -10);
@@ -236,7 +244,7 @@ async function soloIssue(page, won) {
     await expect(page.locator(".checkout-total-block")).toContainText("₹340.00");
     await button(page, "POS").click();
     if (await page.locator(".pos-floor").count()) await card(page, "Aman").click();
-    await button(page, "Close bill").click();
+    await button(page, "Review & issue bill →").click();
     await review.getByLabel("Payment Mode", { exact: true }).selectOption("cash");
   }
   await button(review, "Issue Bill").click();
@@ -271,7 +279,7 @@ async function chain(page) {
     ids.push(next.id);
     await item(page, name === "Pool 02" ? "Fries" : "Burger").tap();
   }
-  await button(page, "Close bill").tap();
+  await button(page, "Review & issue bill →").tap();
   await expect(page.getByRole("checkbox", { name: /linked continuation/ })).toHaveCount(2);
   await page.getByLabel("Payment Mode", { exact: true }).selectOption("cash");
   await button(page, "Issue Bill").click();
@@ -285,7 +293,7 @@ async function chain(page) {
 
 async function separatedHop(page) {
   await card(page, "Pool 03").click();
-  await button(page, "Close bill").click();
+  await button(page, "Review & issue bill →").click();
   page.once("dialog", (d) => d.accept());
   await page.getByRole("checkbox", { name: /Linked table.*linked continuation/ }).uncheck();
   await page.getByLabel("Payment Mode", { exact: true }).selectOption("cash");

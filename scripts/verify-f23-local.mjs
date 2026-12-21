@@ -11,7 +11,7 @@ async function open(page, dashboard = false) {
     await button(page.locator(".station-card").filter({ hasText: "Pool 03" }), "Close Bill").click();
   } else {
     await card(page, "Pool 03").click();
-    await button(page, "Close bill").click();
+    await button(page, "Review & issue bill →").click();
   }
   await expect(page.locator("#checkout-method")).toHaveValue("");
   await page.evaluate(() => { window.print = () => { throw Error("Unexpected print"); }; });

@@ -4834,6 +4834,11 @@ export default function App() {
     ));
   }
 
+  function dismissManageSession() {
+    setManageSessionId(null);
+    setEditSessionDraft((previous) => (previous?.sessionId === manageSessionId ? null : previous));
+  }
+
   function beginEditSessionDetails(session: Session) {
     if (!canEditSessionCustomerDetails) {
       return;
@@ -9901,12 +9906,9 @@ export default function App() {
         <Modal
           title={activeTab === "pos" ? `Manage · ${managedSession.stationNameSnapshot}` : managedSession.stationNameSnapshot}
           className={activeTab === "pos" ? "pos-dialog pos-manage" : undefined}
-          closeLabel={activeTab === "pos" ? "Back to order" : undefined}
+          closeLabel={activeTab === "pos" ? "Back to sessions" : undefined}
           wide={activeTab === "pos"}
-          onClose={() => {
-            setManageSessionId(null);
-            setEditSessionDraft((previous) => (previous?.sessionId === managedSession.id ? null : previous));
-          }}
+          onClose={dismissManageSession}
         >
           <div className="metrics-row">
             <MetricCard
@@ -10280,10 +10282,16 @@ export default function App() {
               <button className="secondary-button" type="button" onClick={() => openSessionCheckout(managedSession.id, true)}
                 disabled={posPendingFrame || hasPendingOperationalForSession(managedSession.id)}>Game hop</button>
             )}
-            <button className="primary-button" type="button" onClick={() => openSessionCheckout(managedSession.id)}
-              disabled={posPendingFrame || hasPendingOperationalForSession(managedSession.id)}>
-              {activeTab === "pos" ? "Close bill" : "Proceed to Checkout"}
-            </button>
+            {activeTab === "pos" ? (
+              <button className="secondary-button" type="button" onClick={dismissManageSession}>
+                Back to sessions
+              </button>
+            ) : (
+              <button className="primary-button" type="button" onClick={() => openSessionCheckout(managedSession.id)}
+                disabled={hasPendingOperationalForSession(managedSession.id)}>
+                Proceed to Checkout
+              </button>
+            )}
           </div>
         </Modal>
       )}

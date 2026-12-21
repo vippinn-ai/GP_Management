@@ -227,9 +227,11 @@ export function PosPanel(p: Props) {
                 Game hop
               </button>
             )}
-            <button disabled={!editable} onClick={() => afterFrame(() => p.checkout())}>
-              Close bill
-            </button>
+            {!game && (
+              <button disabled={!editable} onClick={() => afterFrame(() => p.checkout())}>
+                Close bill
+              </button>
+            )}
             {editable && (
               <button className="pos-reject" onClick={() => afterFrame(p.rejectTab)}>
                 {game ? "Reject session" : "Reject tab"}

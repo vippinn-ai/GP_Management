@@ -164,7 +164,7 @@ try {
         await button(page.locator(".station-card").filter({ hasText: "Pool 03" }), "Close Bill").click();
       } else {
         await card(page, "Pool 03").click();
-        await button(page, "Close bill").click();
+        await button(page, "Review & issue bill →").click();
       }
       const ltp = dialog(page).getByLabel(/LTP Result/);
       const panel = page.locator(".previous-dues-panel");

@@ -168,7 +168,7 @@ async function repeat(page) {
   await prompt.dismiss();
   await repeatAgain;
   expect(prompt.message()).toMatch(/stock/i);
-  await button(form, "Back to order").click();
+  await button(form, "Back to sessions").first().click();
   expect((await current()).comboApplications).toHaveLength(2);
   await expect(item(page, "Cola")).toBeDisabled();
   await item(page, "Burger & cola").click();
@@ -196,7 +196,7 @@ async function foodCombos(page) {
   }
   await expect(row(page, "Snack box")).toHaveCount(2);
   await expect(button(lines(page), "Remove")).toHaveCount(0);
-  await button(page, "Close bill").click();
+  await button(page, "Review & issue bill →").click();
   await page.getByLabel("Payment Mode", { exact: true }).selectOption("cash");
   await button(page, "Issue Bill").click();
   await expect.poll(() => stock(page, "item1")).toBe(98);
@@ -221,7 +221,7 @@ async function arcade(page) {
   await expect(lines(page)).toContainText("3 × Arcade coin");
   await expect(button(page, "Frames")).toHaveCount(0);
   await expect(button(page, "Pause")).toHaveCount(0);
-  await button(page, "Close bill").click();
+  await button(page, "Review & issue bill →").click();
   await page.getByRole("combobox", { name: "Payment Mode" }).selectOption("upi");
   await button(page, "Issue Bill").click();
   await expect.poll(async () => (await data(page)).payments).toMatchObject([{ amount: 60, mode: "upi" }]);
@@ -246,14 +246,14 @@ async function carriedStock(page) {
 
 async function invalidLegacyStock(page) {
   await card(page, "Pool 03").click();
-  await button(page, "Close bill").click();
+  await button(page, "Review & issue bill →").click();
   await page.getByLabel("Payment Mode", { exact: true }).selectOption("cash");
   await button(page, "Issue Bill").click();
   await expect(page.locator(".pos-checkout")).toContainText("Not enough stock for Fries");
   expect((await data(page)).bills).toHaveLength(2);
   await button(page, "Cancel").click();
   await row(page, "Fries").first().getByRole("button", { name: "Remove" }).click();
-  await button(page, "Close bill").click();
+  await button(page, "Review & issue bill →").click();
   await page.getByLabel("Payment Mode", { exact: true }).selectOption("cash");
   await button(page, "Issue Bill").click();
   await expect.poll(async () => await stock(page, "item1")).toBe(0);

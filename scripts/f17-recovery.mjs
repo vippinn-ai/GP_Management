@@ -14,7 +14,7 @@ async function secondTill(page) {
 
 async function checkout(page) {
   await card(page, "Pool 03").tap();
-  await button(page, "Close bill").tap();
+  await button(page, "Review & issue bill →").tap();
   await page.getByLabel("Payment Mode", { exact: true }).selectOption("cash");
 }
 
