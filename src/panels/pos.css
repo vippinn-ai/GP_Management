@@ -331,6 +331,7 @@
   margin-top: 6px;
 }
 .pos-quantity button {
+  min-height: 44px;
   min-width: 44px;
 }
 .pos-bill > div:last-child {

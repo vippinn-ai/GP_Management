@@ -1,3 +1,4 @@
+import { orderRows } from "../itemQuantities";
 import { useState, type ReactNode } from "react";
 import type {
   Bill,
@@ -37,8 +38,8 @@ interface Props {
   gameCharge?: number;
   minutes?: number;
   frameTools: ReactNode;
-  remove: (lineId: string) => void;
-  changeQuantity: (lineId: string, quantity: number) => void;
+  changeQuantity: (rowId: string, delta: 1 | -1) => void;
+  savingItems: boolean;
   rejectTab: () => void;
   paused: () => void;
   pending: boolean;
@@ -90,7 +91,7 @@ export function PosPanel(p: Props) {
     const session = "stationId" in record ? record : null;
     const due = p.dueFor(record);
     const carried = p.carriedFor(record);
-    const count = record.items.length + carried.reduce((n, prev) => n + prev.items.length, 0);
+    const count = [record, ...carried].reduce((n, source) => n + source.items.reduce((sum, item) => sum + item.quantity, 0), 0);
     return (
       <button
         key={record.id}
@@ -223,12 +224,12 @@ export function PosPanel(p: Props) {
               </button>
             )}
             {game && (
-              <button disabled={!editable} onClick={() => afterFrame(() => p.checkout(true))}>
+              <button disabled={!editable || p.savingItems} onClick={() => afterFrame(() => p.checkout(true))}>
                 Game hop
               </button>
             )}
             {!game && (
-              <button disabled={!editable} onClick={() => afterFrame(() => p.checkout())}>
+              <button disabled={!editable || p.savingItems} onClick={() => afterFrame(() => p.checkout())}>
                 Close bill
               </button>
             )}
@@ -357,9 +358,9 @@ export function PosPanel(p: Props) {
               <p key={s.id}>
                 Previous game · {s.stationNameSnapshot} <b>{currency(p.carriedTotal(s))}</b>
                 {s.ltpOutcome === "won" && <span className="pos-source">LTP win · Game charge waived</span>}
-                {s.items.map((item) => (
+                {orderRows(s.items).map(({item, quantity}) => (
                   <span className="pos-source" key={item.id}>
-                    {item.quantity} × {item.name}
+                    {item.name} × {quantity}
                     {item.soldAsPackOf && " · Pack of " + item.soldAsPackOf}
                   </span>
                 ))}
@@ -370,31 +371,16 @@ export function PosPanel(p: Props) {
                 ))}
               </p>
             ))}
-            {order.items.map((i) => (
-              <p key={i.id}>
-                {i.quantity} × {i.name}
+            {orderRows(order.items).map(({id, item: i, quantity}) => (
+              <p key={id}>
+                {i.name} × {quantity}
                 {i.soldAsPackOf && " · Pack of " + i.soldAsPackOf}{" "}
-                <b>{i.comboApplicationId ? "Included" : currency(i.quantity * i.unitPrice)}</b>
-                {editable && !i.comboApplicationId && (
+                <b>{i.comboApplicationId ? "Included" : currency(quantity * i.unitPrice)}</b>
+                {editable && !i.comboApplicationId && !i.comboId && (
                   <span className="pos-quantity">
-                    {!game && (
-                      <>
-                        <button
-                          aria-label={"Decrease " + i.name}
-                          disabled={i.quantity <= 1}
-                          onClick={() => p.changeQuantity(i.id, i.quantity - 1)}
-                        >
-                          −
-                        </button>
-                        <button
-                          aria-label={"Increase " + i.name}
-                          onClick={() => p.changeQuantity(i.id, i.quantity + 1)}
-                        >
-                          ＋
-                        </button>
-                      </>
-                    )}
-                    <button onClick={() => p.remove(i.id)}>Remove</button>
+                    <button aria-label={"Decrease " + i.name} onClick={() => p.changeQuantity(id, -1)}>−</button>
+                    <button aria-label={"Increase " + i.name} onClick={() => p.changeQuantity(id, 1)}>＋</button>
+                    <span>{currency(i.unitPrice)} each</span>
                   </span>
                 )}
               </p>
@@ -419,7 +405,7 @@ export function PosPanel(p: Props) {
             <h3>
               {game ? "Estimated total" : "Order total"} <b>{currency(p.total(order))}</b>
             </h3>
-            <button className="pos-primary" disabled={!editable} onClick={() => afterFrame(() => p.checkout())}>
+            <button className="pos-primary" disabled={!editable || p.savingItems} onClick={() => afterFrame(() => p.checkout())}>
               Review &amp; issue bill →
             </button>
           </div>

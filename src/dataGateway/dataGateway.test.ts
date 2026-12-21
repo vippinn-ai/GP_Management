@@ -14,6 +14,8 @@ const backendMocks = vi.hoisted(() => ({
 vi.mock("../backend", () => backendMocks);
 
 const normalizedReadMocks = vi.hoisted(() => ({
+  readCoherentComboSession: vi.fn(),
+  readCoherentCustomerTab: vi.fn(),
   loadNormalizedAppDataOverlay: vi.fn(),
   loadNormalizedAuditLogs: vi.fn(),
   loadNormalizedExpenseAdminData: vi.fn(),
@@ -1291,6 +1293,28 @@ it.each(["session", "customer_tab"] as const)("keeps a confirmed %s rejection ov
     const restart = { ...row, id: "new" };
     normalizedReadMocks.loadNormalizedAppDataOverlay.mockResolvedValue({ appData: { [key]: [restart] } });
     expect((await gateway.loadAppDataSnapshot()).appData[key]).toEqual([restart]);
+  } finally {
+    mock.mockRestore();
+  }
+});
+
+it.each(["session", "customer_tab"] as const)("recovers the current %s after a lost item acknowledgement and peer reversal", async entityType => {
+  const rpc = await import("./rpcClient");
+  const game = entityType === "session";
+  const key = game ? "sessions" : "customerTabs";
+  const row = {id:"order", items:[], status:game ? "active" : "open"};
+  normalizedReadMocks.readCoherentComboSession.mockResolvedValue({session:row, sessionPauseLogs:[]});
+  normalizedReadMocks.readCoherentCustomerTab.mockResolvedValue(row);
+  const mock = vi.spyOn(rpc, "invokeOperationalMutationRpc").mockResolvedValue({
+    entityType, entityId:row.id, organizationId:"venue", mutationId:"tap",
+    rpcName:game ? "add_session_item" : "add_customer_tab_item", raw:{idempotent:true}
+  });
+  try {
+    const gateway = createRemoteDataGateway({...DEFAULT_BACKEND_FEATURE_FLAGS, rpcOperationalWrites:true});
+    const result = await gateway.commitOperationalMutation!({
+      id:"tap", entityId:row.id, entityType, organizationId:"venue", kind:game ? "addSessionItem" : "addCustomerTabItem"
+    } as import("../operationalSync").OperationalMutation);
+    expect(result.canonicalChange?.[key]).toEqual([row]);
   } finally {
     mock.mockRestore();
   }

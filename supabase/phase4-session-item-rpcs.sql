@@ -312,8 +312,7 @@ begin
       nullif(v_stock_movement->>'userId', ''),
       nullif(v_stock_movement->>'relatedBillId', ''),
       v_stock_movement
-    )
-    on conflict (organization_id, id) do nothing;
+    );
   end if;
 
   if v_audit_log_id is not null then
@@ -338,8 +337,7 @@ begin
       nullif(v_audit_log->>'createdAt', '')::timestamptz,
       nullif(v_audit_log->>'userId', ''),
       v_audit_log
-    )
-    on conflict (organization_id, id) do nothing;
+    );
   end if;
 
   insert into public.operational_events (
@@ -406,11 +404,14 @@ declare
   v_mutation_kind text := nullif(payload->>'mutation_kind', '');
   v_user_id text := nullif(payload->>'user_id', '');
   v_session_id text := nullif(payload #>> '{payload,sessionId}', '');
-  v_session_item_id text := nullif(payload #>> '{payload,sessionItemId}', '');
+  v_partial boolean := nullif(payload #>> '{payload,decrementItemId}', '') is not null;
+  v_session_item_id text := coalesce(nullif(payload #>> '{payload,decrementItemId}', ''), nullif(payload #>> '{payload,sessionItemId}', ''));
+  v_expected numeric := (payload #>> '{payload,expectedQuantity}')::numeric;
+  v_line public.session_items%rowtype;
+  v_reusable boolean;
   v_stock_movement jsonb := payload #> '{payload,stockMovement}';
   v_audit_log jsonb := payload #> '{payload,auditLog}';
   v_session_status text;
-  v_existing_item_id text;
   v_item_name text;
   v_item_quantity numeric;
   v_item_unit_price numeric;
@@ -528,15 +529,14 @@ begin
     );
   end if;
 
-  select session_items.id, session_items.name, session_items.quantity, session_items.unit_price
-  into v_existing_item_id, v_item_name, v_item_quantity, v_item_unit_price
+  select * into v_line
   from public.session_items
   where session_items.organization_id = v_organization_id
     and session_items.session_id = v_session_id
     and session_items.id = v_session_item_id
   for update;
 
-  if v_existing_item_id is null then
+  if v_line.id is null then
     perform public.raise_operational_rpc_error(
       'session_item_missing',
       'The session item is no longer available.',
@@ -544,10 +544,40 @@ begin
     );
   end if;
 
-  delete from public.session_items
-  where session_items.organization_id = v_organization_id
-    and session_items.session_id = v_session_id
-    and session_items.id = v_session_item_id;
+  if v_line.combo_application_id is not null or v_line.combo_id is not null then
+    perform public.raise_operational_rpc_error('combo_item_locked', 'Included items cannot be removed directly.', '{}'::jsonb);
+  end if;
+  if (v_partial and (v_expected is null or v_expected <= 1))
+      or (v_expected is not null and v_expected <> v_line.quantity) then
+    perform public.raise_operational_rpc_error('item_changed', 'The session item changed. Refresh the order.', '{}'::jsonb);
+  end if;
+  v_item_name := v_line.name;
+  v_item_unit_price := v_line.unit_price;
+  v_item_quantity := case when v_partial then 1 else v_line.quantity end;
+
+  -- Derive the release from the locked sale snapshot, including historical pack sizes.
+  if v_expected is not null or v_stock_movement_id is not null then
+    select is_reusable into v_reusable from public.inventory_items
+    where organization_id = v_organization_id and id = v_line.inventory_item_id;
+    if v_reusable is null or (v_expected is not null and v_audit_log_id is null) or
+        (not v_reusable and v_stock_movement_id is null) or (v_reusable and v_stock_movement_id is not null) then
+      perform public.raise_operational_rpc_error('invalid_payload', 'Refresh the item before releasing stock.', '{}'::jsonb);
+    end if;
+    if not v_reusable then
+      v_stock_movement := v_stock_movement || jsonb_build_object(
+        'itemId', v_line.inventory_item_id, 'type', 'session_reservation_void',
+        'quantity', v_item_quantity * coalesce(v_line.stock_units_per_sale, v_line.sold_as_pack_of, 1));
+    end if;
+  end if;
+
+  if v_partial then
+    update public.session_items
+    set quantity = quantity - 1, raw_data = jsonb_set(raw_data, '{quantity}', to_jsonb(quantity - 1))
+    where organization_id = v_organization_id and session_id = v_session_id and id = v_session_item_id;
+  else
+    delete from public.session_items
+    where organization_id = v_organization_id and session_id = v_session_id and id = v_session_item_id;
+  end if;
 
   update public.sessions
   set
@@ -555,9 +585,10 @@ begin
       coalesce(sessions.raw_data, '{}'::jsonb),
       '{items}',
       (
-        select coalesce(jsonb_agg(entry), '[]'::jsonb)
-        from jsonb_array_elements(coalesce(sessions.raw_data->'items', '[]'::jsonb)) as entry
-        where entry->>'id' <> v_session_item_id
+        select coalesce(jsonb_agg(case when entry->>'id' = v_session_item_id
+          then jsonb_set(entry, '{quantity}', to_jsonb(v_line.quantity - 1)) else entry end order by ord), '[]'::jsonb)
+        from jsonb_array_elements(coalesce(sessions.raw_data->'items', '[]'::jsonb)) with ordinality as items(entry, ord)
+        where v_partial or entry->>'id' <> v_session_item_id
       ),
       true
     ),
@@ -589,8 +620,7 @@ begin
       nullif(v_stock_movement->>'userId', ''),
       nullif(v_stock_movement->>'relatedBillId', ''),
       v_stock_movement
-    )
-    on conflict (organization_id, id) do nothing;
+    );
   end if;
 
   if jsonb_typeof(v_audit_log) = 'object' and v_audit_log_id is not null then
@@ -615,8 +645,7 @@ begin
       nullif(v_audit_log->>'createdAt', '')::timestamptz,
       nullif(v_audit_log->>'userId', ''),
       v_audit_log
-    )
-    on conflict (organization_id, id) do nothing;
+    );
   end if;
 
   insert into public.operational_events (

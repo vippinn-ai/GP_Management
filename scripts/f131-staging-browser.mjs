@@ -252,7 +252,7 @@ export async function checkScreens({users,org,config,url,prepare}){
         }else await tab(c).filter({hasText:"QA Guest"}).click();
         await expect(tab(o)).toHaveCount(2);
         async function order(p,name){
-          const line=p.locator(".pos-lines").getByText("1 × "+name,{exact:false}).first();
+          const line=p.locator(".pos-lines").getByText(name+" × 1",{exact:false}).first();
           const item=p.locator(".pos-products button").filter({has:p.getByText(name,{exact:true})});
           await item.waitFor();
           if(await line.isVisible())return;
@@ -370,7 +370,7 @@ export async function checkScreens({users,org,config,url,prepare}){
       const water=owner.locator(".pos-products button").filter({has:owner.getByText("Water",{exact:true})});
       await water.waitFor();console.log("Tab to products",Date.now()-opened);
       await water.click();
-      await expect(owner.locator(".pos-lines").getByText(/1 × Water/).first()).toBeVisible({timeout:8000});
+      await expect(owner.locator(".pos-lines").getByText(/Water × 1/).first()).toBeVisible({timeout:8000});
       await action(owner,"Close bill").click();
       const submit=action(owner,"Issue Bill");
       await expect(submit).toBeEnabled({timeout:9000});

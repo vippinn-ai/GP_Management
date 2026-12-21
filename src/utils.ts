@@ -763,6 +763,7 @@ export function getSessionCheckoutLines(session: Session, chargeSummary: Session
   for (const item of session.items.filter((entry) => !entry.comboApplicationId)) {
     lines.push({
       id: `line-item-${item.id}`,
+      linkedSessionId: session.id,
       type: "inventory_item",
       description: item.soldAsPackOf ? `${item.name} (Pack of ${item.soldAsPackOf})` : item.name,
       quantity: item.quantity,

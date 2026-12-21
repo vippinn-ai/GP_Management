@@ -1,3 +1,4 @@
+import { isOrderItemWrite } from "../operationalSync";
 import { missingEvents, recentIds } from "./posChanges";
 import { loadNormalizedFinancialDelta } from "./financialDelta";
 import { venueStaff } from "./venueStaff";
@@ -847,6 +848,31 @@ export function createNormalizedRemoteDataGateway(_flags: BackendFeatureFlags): 
         throw new Error("Missing original revision. Check the previous action before continuing.");
       }
       const receipt = await invokeOperationalMutationRpc(mutation);
+      // Advance the ordered floor cache before enabling another tap. A peer
+      // snapshot can otherwise replace the first item before its event arrives.
+      // A replay also needs the current order if another till reversed the tap.
+      if (isOrderItemWrite(mutation.kind) && (mutation.organizationId || (receipt.raw as {idempotent?: boolean} | null)?.idempotent === true)) {
+        if (receipt.mutationId !== mutation.id || receipt.entityId !== mutation.entityId ||
+            receipt.entityType !== mutation.entityType || (mutation.organizationId && receipt.organizationId !== mutation.organizationId)) {
+          throw new Error("The saved order could not be verified.");
+        }
+        receipt.canonicalChange = await inSnapshotOrder(async () => {
+          const patch: NonNullable<typeof receipt.canonicalChange> = {};
+          if (mutation.entityType === "session") {
+            const current = await readCoherentComboSession(receipt.organizationId, mutation.entityId);
+            patch.sessions = [current.session];
+            patch.sessionPauseLogs = current.sessionPauseLogs;
+          } else {
+            const tab = await readCoherentCustomerTab(receipt.organizationId, mutation.entityId);
+            if (!tab) throw new Error("The food tab changed during recovery. Retry to refresh it.");
+            patch.customerTabs = [tab];
+          }
+          if (lastSnapshot?.organizationId === receipt.organizationId) {
+            lastSnapshot = {...lastSnapshot, appData: mergeNormalizedAppDataOverlay(lastSnapshot.appData, patch)};
+          }
+          return patch;
+        });
+      }
       if ((mutation.kind === "pauseSession" || mutation.kind === "resumeSession") &&
           lastSnapshot?.appData.sessions.some(s => s.id === mutation.entityId && s.frameState)) {
         const canonical = await inSnapshotOrder(() => readCoherentComboSession(receipt.organizationId, receipt.entityId));

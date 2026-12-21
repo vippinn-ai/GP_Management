@@ -24,6 +24,7 @@ async function verifyOtherTab(page) {
   const before = await data(page);
   await card(page, "Sara").tap();
   await expect(item(page, "Cola")).toBeDisabled();
+  await expect(page.locator(".pos-lines button")).toHaveCount(0);
   await expect(button(page, "Close bill")).toBeDisabled();
   await button(page, "Live Dashboard").tap();
   const tab = page.locator(".station-card").filter({ hasText: "Sara" });
@@ -60,12 +61,15 @@ async function checkControls(page) {
   await button(frameDialog, "Close").click();
   await expect(button(page, "Frames")).toBeFocused();
   for (let i = 0; i < 12; i++) await item(page, "Fries").tap();
+  await expect(page.locator(".pos-lines")).toContainText("Fries × 12");
+  await button(page, "Beverages").tap();
+  for (let i = 0; i < 8; i++) await item(page, "Drink " + i).tap();
   expect(await page.locator(".pos-lines").evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
   await expect(page.locator(".pos-bill .pos-primary")).toBeInViewport({ ratio: 0.99 });
   await button(page, "Review & issue bill →").tap();
   expect((await button(page, "Issue Bill").boundingBox()).height).toBeGreaterThanOrEqual(48);
   await button(page, "Cancel").tap();
-  expect((await data(page)).sessions[0].items).toHaveLength(12);
+  expect((await data(page)).sessions[0].items).toHaveLength(20);
 }
 
 try {
@@ -106,7 +110,9 @@ try {
     seed
   );
   for (const height of process.env.F17_HEIGHT ? [Number(process.env.F17_HEIGHT)] : [640, 768])
-    await scenario("filters, focus and long orders " + height, checkControls, "admin", height);
+    await scenario("filters, focus and long orders " + height, checkControls, "admin", height, state => {
+      for (let i = 0; i < 8; i++) state.inventoryItems.push({...state.inventoryItems[0], id:"drink-"+i, name:"Drink "+i});
+    });
 } finally {
   await browser.close();
 }

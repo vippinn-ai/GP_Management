@@ -109,6 +109,27 @@ describe("section-priced thermal copies", () => {
   };
   const parse = (html: string) => new DOMParser().parseFromString(html, "text/html");
   const cells = (element: Element) => Array.from(element.children, child => child.textContent);
+  it("groups equivalent saved rows on both layouts and both copies without changing the bill", () => {
+    const rows = [1, 2].map(quantity => ({...bill.lines[1], inventoryItemId: "chips",
+      id: "chips-" + quantity, quantity, subtotal: 15 * quantity, total: 15 * quantity}));
+    const pricing = {...bill.sectionPricing!, lines: [bill.sectionPricing!.lines[0],
+      ...rows.map(row => ({lineId: row.id, section: "Food"}))]};
+    for (const sectionPricing of [pricing, undefined]) {
+      const saved = {...bill, sectionPricing, lines: [bill.lines[0], ...rows]};
+      const before = JSON.stringify(saved);
+      const copies = receiptCopies(venue, saved, [], []);
+      expect(copies.map(copy => copy.copy)).toEqual(["CUSTOMER", "VENUE"]);
+      for (const copy of copies) {
+        const dom = parse(copy.html);
+        const matches = [...dom.querySelectorAll("tbody tr")].filter(row => row.textContent?.includes("Pita"));
+        expect(matches).toHaveLength(1);
+        if (sectionPricing) expect(cells(matches[0])).toEqual(["Pita <chips>", "3", "15.00", "45.00"]);
+        else expect(matches[0].textContent).toMatch(/3 x .*15.*45/);
+      }
+      expect(JSON.stringify(saved)).toEqual(before);
+    }
+  });
+
   it("updates legacy contact lines on both copies without editing the saved profile", () => {
     const saved = Object.freeze({ ...venue, address: "H2/17, 1st Floor", primaryPhone: "+91 7011287542", secondaryPhone: "Custom number" });
     const copies = receiptCopies(saved, bill, [], []);

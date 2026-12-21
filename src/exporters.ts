@@ -1,3 +1,4 @@
+import { receiptLines } from "./itemQuantities";
 import { brand as venueBrand, displayProfile, isBreakPerfect } from "./brand";
 import { billPriceDisclosure } from "./billPriceDisclosure";
 import { receiptTaxTable } from "./receiptTaxTable";
@@ -122,9 +123,10 @@ function sectionItems(bill: Bill): string | undefined {
   const amounts = new Intl.NumberFormat("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const byLine = new Map(pricing.lines.map(line => [line.lineId, line]));
   const hours = new Intl.NumberFormat("en-IN", { maximumFractionDigits: 2 });
+  const lines = receiptLines(bill);
   return pricing.sections.map(group => {
     const label = escapeHtml(group.label ?? group.section);
-    const items = bill.lines.flatMap(line => {
+    const items = lines.flatMap(line => {
       const saved = byLine.get(line.id);
       if (!saved || (pricing.version === 2 && line.type === "combo_detail" && saved.billedMinutes === 0)) return [];
       if (saved.allocations?.length) {
@@ -284,7 +286,7 @@ export function buildReceiptPreviewModel(business: BusinessProfile, bill: Bill, 
       }
     : undefined;
   const entries: ReceiptDisplayEntry[] = [
-    ...bill.lines.map((line) => ({
+    ...receiptLines(bill).map((line) => ({
       id: line.id,
       title: line.description,
       detail: `${line.quantity} × ${currency(line.unitPrice)}`,

@@ -425,6 +425,7 @@ declare
   v_tab_reserved numeric := 0;
   v_available numeric := 0;
   v_existing_line_id text;
+  v_existing_quantity numeric;
   v_changed_line_id text;
   v_activity_item_name text;
   v_activity_resulting_quantity numeric;
@@ -621,19 +622,30 @@ begin
     end if;
   end if;
 
-  select customer_tab_items.id
-  into v_existing_line_id
+  select customer_tab_items.id, customer_tab_items.quantity
+  into v_existing_line_id, v_existing_quantity
   from public.customer_tab_items
   where customer_tab_items.organization_id = v_organization_id
     and customer_tab_items.customer_tab_id = v_customer_tab_id
-    and customer_tab_items.inventory_item_id is not distinct from v_inventory_item_id
+    and customer_tab_items.inventory_item_id = v_inventory_item_id
+    and customer_tab_items.name = v_line->>'name'
+    and customer_tab_items.unit_price = (v_line->>'unitPrice')::numeric
+    and coalesce(customer_tab_items.stock_units_per_sale, customer_tab_items.sold_as_pack_of, 1) = v_stock_units_per_sale
+    and customer_tab_items.combo_application_id is null and customer_tab_items.combo_id is null
     and customer_tab_items.sold_as_pack_of is not distinct from nullif(v_line->>'soldAsPackOf', '')::numeric
     and customer_tab_items.sale_variant_id is not distinct from nullif(v_line->>'saleVariantId', '')
     and customer_tab_items.combo_application_id is not distinct from nullif(v_line->>'comboApplicationId', '')
     and customer_tab_items.combo_id is not distinct from nullif(v_line->>'comboId', '')
-  order by customer_tab_items.added_at nulls last, customer_tab_items.created_at
+  order by (customer_tab_items.id = payload #>> '{payload,expectedLineId}') desc, customer_tab_items.added_at nulls last, customer_tab_items.created_at
   limit 1
   for update;
+
+  if payload #>> '{payload,expectedQuantity}' is not null and (
+    v_existing_line_id is distinct from (payload #>> '{payload,expectedLineId}')
+    or coalesce(v_existing_quantity, 0) <> (payload #>> '{payload,expectedQuantity}')::numeric
+  ) then
+    perform public.raise_operational_rpc_error('item_changed', 'The food item changed. Refresh the order.', '{}'::jsonb);
+  end if;
 
   if v_existing_line_id is not null then
     update public.customer_tab_items
@@ -720,8 +732,7 @@ begin
       nullif(v_audit_log->>'createdAt', '')::timestamptz,
       nullif(v_audit_log->>'userId', ''),
       v_audit_log
-    )
-    on conflict (organization_id, id) do nothing;
+    );
   end if;
 
   insert into public.operational_events (
@@ -932,6 +943,10 @@ begin
     );
   end if;
 
+  if (payload #>> '{payload,expectedQuantity}')::numeric <> v_previous_quantity then
+    perform public.raise_operational_rpc_error('item_changed', 'The food item changed. Refresh the order.', '{}'::jsonb);
+  end if;
+
   if v_combo_application_id is not null then
     perform public.raise_operational_rpc_error(
       'combo_item_locked',
@@ -985,7 +1000,7 @@ begin
   v_required_quantity := v_quantity * v_stock_units_per_sale;
   v_available := greatest(0, v_item_stock - v_session_reserved - v_tab_reserved);
 
-  if v_required_quantity > v_available then
+  if v_quantity > v_previous_quantity and v_required_quantity > v_available then
     perform public.raise_operational_rpc_error(
       'insufficient_stock',
       v_item_name || ' no longer has enough available stock.',
@@ -1210,6 +1225,10 @@ begin
     );
   end if;
 
+  if (payload #>> '{payload,expectedQuantity}')::numeric <> v_line_quantity then
+    perform public.raise_operational_rpc_error('item_changed', 'The food item changed. Refresh the order.', '{}'::jsonb);
+  end if;
+
   if v_combo_application_id is not null then
     perform public.raise_operational_rpc_error(
       'combo_item_locked',
@@ -1250,8 +1269,7 @@ begin
       nullif(v_audit_log->>'createdAt', '')::timestamptz,
       nullif(v_audit_log->>'userId', ''),
       v_audit_log
-    )
-    on conflict (organization_id, id) do nothing;
+    );
   end if;
 
   insert into public.operational_events (

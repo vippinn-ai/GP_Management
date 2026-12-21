@@ -48,7 +48,7 @@ async function frameAndCheckout(page) {
     .poll(async () => (await sampleGame(page)).frameState.frames)
     .toMatchObject([{ loser: "Nia", durationMinutes: 16 }]);
   await item(page, "Cola").click();
-  await expect(page.locator(".pos-lines")).toContainText("1 × Cola");
+  await expect(page.locator(".pos-lines")).toContainText("Cola × 1");
   await button(page, "Game hop").click();
   await expect(page.getByRole("dialog")).toContainText("LOCAL-DUE-1");
   await button(page.getByRole("dialog"), "Cancel").click();
@@ -124,7 +124,7 @@ async function food(page) {
   await button(form, "Open food tab").click();
   await item(page, "Fries").click();
   await button(page, "Increase Fries").click();
-  await expect(page.locator(".pos-lines")).toContainText("2 × Fries");
+  await expect(page.locator(".pos-lines")).toContainText("Fries × 2");
   await button(page, "Edit tab details").click();
   await button(dialog(page, "Edit tab details"), "Close").click();
   await button(page, "Combos").click();
@@ -152,7 +152,7 @@ try {
     await card(page, "Arcade").click();
     await page.getByLabel("Upfront Packs").fill("3");
     await button(page, "Start Session").click();
-    await expect(page.locator(".pos-lines")).toContainText("3 × Arcade coin");
+    await expect(page.locator(".pos-lines")).toContainText("Arcade coin × 3");
     await expect(button(page, "Frames")).toHaveCount(0);
     await expect(button(page, "Pause")).toHaveCount(0);
     await button(page, "Review & issue bill →").click();
@@ -169,7 +169,7 @@ try {
     await button(page, "Continue Anyway").click();
     await expect(page.locator(".pos-lines")).toContainText("Pool 03");
     await item(page, "Fries").click();
-    await expect(page.locator(".pos-lines")).toContainText("1 × Fries");
+    await expect(page.locator(".pos-lines")).toContainText("Fries × 1");
     expect((await data(page)).bills).toHaveLength(2);
   });
   await scenario(
@@ -279,7 +279,7 @@ try {
     await button(page, "POS").tap();
     if (await page.locator(".pos-floor").count()) await card(page, "Pool 03").tap();
     await expect(button(page, "Pause")).toBeEnabled();
-    await expect(page.locator(".pos-lines")).toContainText("1 × Fries");
+    await expect(page.locator(".pos-lines")).toContainText("Fries × 1");
     await button(page, "Manage session").tap();
     const manage = page.locator(".pos-manage");
     await expect(manage).toContainText("Pause History");
@@ -303,7 +303,7 @@ try {
     async (page) => {
       await card(page, "Sara").click();
       await item(page, "Fries").click();
-      await expect(page.locator(".pos-lines")).toContainText("1 × Fries");
+      await expect(page.locator(".pos-lines")).toContainText("Fries × 1");
     },
     "receptionist"
   );

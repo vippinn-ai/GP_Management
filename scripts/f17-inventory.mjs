@@ -82,10 +82,11 @@ async function inventory(page) {
   await item(page, "Six momos").click();
   await button(page, "Increase Six momos").click();
   await expect(item(page, "Six momos")).toBeDisabled();
-  await expect(lines(page)).toContainText("2 × Six momos");
+  await expect(lines(page)).toContainText("Six momos × 2");
   await button(page, "Decrease Six momos").click();
   await expect(item(page, "Six momos")).toBeEnabled();
-  await button(row(page, "Six momos"), "Remove").click();
+  page.once("dialog", prompt => prompt.accept());
+  await button(row(page, "Six momos"), "Decrease Six momos").click();
   await expect(row(page, "Six momos")).toHaveCount(0);
   await item(page, "Six momos").click();
   await search.fill("");
@@ -121,7 +122,8 @@ async function reusable(page) {
   await expect(item(page, "Water flask")).toBeDisabled();
   await back(page);
   await card(page, "Pool 03").click();
-  await button(row(page, "Water flask"), "Remove").click();
+  page.once("dialog", prompt => prompt.accept());
+  await button(row(page, "Water flask"), "Decrease Water flask").click();
   await expect.poll(async () => (await sampleGame(page)).items).toHaveLength(0);
   await back(page);
   await card(page, "Second order").click();
@@ -138,7 +140,7 @@ async function matched(page) {
   await item(page, "Fries").click();
   await back(page);
   await openTab(page, "Matching guest", true);
-  await expect(lines(page)).toContainText("1 × Fries");
+  await expect(lines(page)).toContainText("Fries × 1");
   await button(page, "Edit tab details").click();
   const form = dialog(page, "Edit tab details");
   await form.getByLabel("Customer Name").fill("Updated guest");
@@ -195,7 +197,7 @@ async function foodCombos(page) {
     });
   }
   await expect(row(page, "Snack box")).toHaveCount(2);
-  await expect(button(lines(page), "Remove")).toHaveCount(0);
+  await expect(lines(page).getByRole("button", {name: /Increase|Decrease/})).toHaveCount(0);
   await button(page, "Review & issue bill →").click();
   await page.getByLabel("Payment Mode", { exact: true }).selectOption("cash");
   await button(page, "Issue Bill").click();
@@ -218,7 +220,7 @@ async function arcade(page) {
   expect((await data(page)).sessions).toHaveLength(1);
   await page.getByLabel("Upfront Packs").fill("3");
   await button(page, "Start Session").click();
-  await expect(lines(page)).toContainText("3 × Arcade coin");
+  await expect(lines(page)).toContainText("Arcade coin × 3");
   await expect(button(page, "Frames")).toHaveCount(0);
   await expect(button(page, "Pause")).toHaveCount(0);
   await button(page, "Review & issue bill →").click();
@@ -252,7 +254,7 @@ async function invalidLegacyStock(page) {
   await expect(page.locator(".pos-checkout")).toContainText("Not enough stock for Fries");
   expect((await data(page)).bills).toHaveLength(2);
   await button(page, "Cancel").click();
-  await row(page, "Fries").first().getByRole("button", { name: "Remove" }).click();
+  await button(row(page, "Fries"), "Decrease Fries").click();
   await button(page, "Review & issue bill →").click();
   await page.getByLabel("Payment Mode", { exact: true }).selectOption("cash");
   await button(page, "Issue Bill").click();

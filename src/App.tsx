@@ -1,3 +1,4 @@
+import { matchingItem, orderRows } from "./itemQuantities";
 import { loadProfileSnapshot } from "./dataGateway/normalizedCustomerSearch";
 import type { ProfileBill } from "./dataGateway/normalizedBillRegister";
 import { financialIntents, finishFinancialIntent, isDefinitiveFinancialFailure, requireFinancialRows,
@@ -262,7 +263,7 @@ import {
   reconcileOperationalServerIdentity,
   rebasePendingMutations,
   savePendingOperationalMutations,
-  shouldReapplyAcknowledgedOperationalMutation,
+  isOrderItemWrite, shouldReapplyAcknowledgedOperationalMutation,
   type ComboDefinitionPayload,
   isExpenseCommand, isExpenseTemplateCommand, type TemplateKind, type TemplatePayload, type TemplateFields,
   getOperationalConflictRefresh,
@@ -885,13 +886,14 @@ export default function App() {
   }
 
   function appendPendingOperationalMutation(previous: OperationalMutation[], mutation: OperationalMutation) {
-    if (mutation.kind !== "updateCustomerTabItemQuantity") {
+    if (mutation.kind !== "updateCustomerTabItemQuantity" || "expectedQuantity" in mutation.payload) {
       return [...previous, mutation];
     }
     return [
       ...previous.filter(
         (candidate) =>
           candidate.status === "syncing" ||
+          "expectedQuantity" in candidate.payload ||
           !isSameCustomerTabQuantityMutation(candidate, mutation)
       ),
       mutation
@@ -3369,6 +3371,11 @@ export default function App() {
       const shouldApplyOptimistically = options?.optimistic ?? mutation.optimistic !== false;
       const base = appDataRef.current;
       const nextAppData = shouldApplyOptimistically ? applyOperationalMutation(base, mutation) : base;
+      const itemWrite = isOrderItemWrite(mutation.kind);
+      // Persist the retry identity before exposing an optimistic quantity to the cashier.
+      if (backendConfigured && itemWrite) {
+        updatePendingOperationalMutations(previous => appendPendingOperationalMutation(previous, mutation), true);
+      }
       if (shouldApplyOptimistically) {
         skipRemotePersistRef.current = true;
         if (localStore) await localStore.commit(nextAppData, () => appDataRef.current === base);
@@ -3377,7 +3384,7 @@ export default function App() {
         setAppData(nextAppData);
       }
       if (backendConfigured) {
-        updatePendingOperationalMutations((previous) => appendPendingOperationalMutation(previous, mutation), isScopedRejection(mutation) || mutation.kind === "applySessionConsumablesCombo" || mutation.kind === "frameSession" || isExpenseTemplateCommand(mutation.kind));
+        if (!itemWrite) updatePendingOperationalMutations((previous) => appendPendingOperationalMutation(previous, mutation), isScopedRejection(mutation) || mutation.kind === "applySessionConsumablesCombo" || mutation.kind === "frameSession" || isExpenseTemplateCommand(mutation.kind));
         scheduleOperationalSync();
       }
       onSuccess?.(nextAppData);
@@ -3631,9 +3638,9 @@ export default function App() {
       (!backendConfigured && session.closeDisposition === "hopped" && !session.closedBillId);
   }
 
-  function getSessionReservedQuantity(itemId: string, ignoreSessionId?: string) {
+  function getSessionReservedQuantity(itemId: string, ignoreSessionId?: string, data = appData) {
     return sumBy(
-      appData.sessions.filter((session) => holdsReservedStock(session) && session.id !== ignoreSessionId),
+      data.sessions.filter((session) => holdsReservedStock(session) && session.id !== ignoreSessionId),
       (session) => sumBy(
         session.items.filter((item) => item.inventoryItemId === itemId),
         (item) => getLineStockQuantity(item)
@@ -3641,9 +3648,9 @@ export default function App() {
     );
   }
 
-  function getCustomerTabReservedQuantity(itemId: string, ignoreCustomerTabId?: string) {
+  function getCustomerTabReservedQuantity(itemId: string, ignoreCustomerTabId?: string, data = appData) {
     return sumBy(
-      appData.customerTabs.filter((tab) => tab.status === "open" && tab.id !== ignoreCustomerTabId),
+      data.customerTabs.filter((tab) => tab.status === "open" && tab.id !== ignoreCustomerTabId),
       (tab) => sumBy(
         tab.items.filter((item) => item.inventoryItemId === itemId),
         (item) => getLineStockQuantity(item)
@@ -3653,7 +3660,7 @@ export default function App() {
 
   function getCustomerTabReservedQuantityExceptLine(itemId: string, customerTabId: string, lineId: string) {
     return sumBy(
-      appData.customerTabs.filter((tab) => tab.status === "open"),
+      appDataRef.current.customerTabs.filter((tab) => tab.status === "open"),
       (tab) => sumBy(
         tab.items.filter(
           (item) => item.inventoryItemId === itemId && !(tab.id === customerTabId && item.id === lineId)
@@ -3692,11 +3699,19 @@ export default function App() {
     );
   }
 
+  // A tap can run after an earlier local save but before React has rendered it.
+  function availableForItemWrite(item: InventoryItem) {
+    const data = appDataRef.current;
+    const stock = data.inventoryItems.find(entry => entry.id === item.id && entry.active)?.stockQty ?? 0;
+    return Math.max(0, stock - getSessionReservedQuantity(item.id, undefined, data)
+      - getCustomerTabReservedQuantity(item.id, undefined, data));
+  }
+
   function getAvailableStockForCustomerTabLineUpdate(item: InventoryItem, customerTabId: string, lineId: string) {
     return Math.max(
       0,
       item.stockQty -
-        getSessionReservedQuantity(item.id) -
+        getSessionReservedQuantity(item.id, undefined, appDataRef.current) -
         getCustomerTabReservedQuantityExceptLine(item.id, customerTabId, lineId)
     );
   }
@@ -4635,15 +4650,16 @@ export default function App() {
     const packOf = form.sellAsPackOf;
     const stockUnitsPerSale = packOf ?? option?.stockUnitsPerSale ?? 1;
     const stockNeeded = form.quantity * stockUnitsPerSale;
-    if (!option || !item || getAvailableStock(item) < stockNeeded) {
-      if (packOf && item && getAvailableStock(item) < stockNeeded) {
-        window.alert(`Cannot sell as pack - only ${getAvailableStock(item)} cigarettes in stock (need ${stockNeeded} for ${form.quantity} pack${form.quantity !== 1 ? "s" : ""}). Please restock first or sell as singles.`);
+    const available = item ? availableForItemWrite(item) : 0;
+    if (!option || !item || available < stockNeeded) {
+      if (packOf && item && available < stockNeeded) {
+        window.alert(`Cannot sell as pack - only ${available} cigarettes in stock (need ${stockNeeded} for ${form.quantity} pack${form.quantity !== 1 ? "s" : ""}). Please restock first or sell as singles.`);
       } else {
         window.alert(item?.isReusable ? `${item.name} is currently occupied.` : `Not enough stock available for ${option?.name ?? "that item"}.`);
       }
       return;
     }
-    const session = appData.sessions.find((entry) => entry.id === sessionId);
+    const session = appDataRef.current.sessions.find((entry) => entry.id === sessionId);
     if (!session) {
       return;
     }
@@ -4670,7 +4686,7 @@ export default function App() {
           userId: activeUser.id
         }
       : undefined;
-    commitOperationalChange(createOperationalMutation(
+    return commitOperationalChange(createOperationalMutation(
       "addSessionItem",
       "Adding session item",
       "session",
@@ -4790,15 +4806,65 @@ export default function App() {
     ));
   }
 
-  function removeItemFromSession(sessionId: string, sessionItemId: string) {
-    if (!activeUser) {
+  // The local store acquires a browser lock asynchronously. Serialize tap intents
+  // before reading the snapshot, without changing the hosted per-order dispatcher.
+  const itemWrites = useRef<Promise<boolean | void> | null>(null);
+  const [savingItems, setSavingItems] = useState(false);
+  function writePosItem(write: () => Promise<boolean> | void) {
+    if (!localStore) return void write();
+    const next = (itemWrites.current ?? Promise.resolve(true)).then<boolean | void>(ok =>
+      ok === false || activeUserIdRef.current !== activeUserId ? false : write()
+    ).catch(error => {
+      setRemoteError(getOperationalErrorMessage(error));
+      return false;
+    });
+    itemWrites.current = next;
+    setSavingItems(true);
+    void next.finally(() => {
+      if (itemWrites.current === next) {
+        itemWrites.current = null;
+        setSavingItems(false);
+      }
+    });
+  }
+
+  function changePosQuantity(source: PosOrder, rowId: string, delta: 1 | -1) {
+    const order = "stationId" in source
+      ? appDataRef.current.sessions.find(s => s.id === source.id && s.status !== "closed")
+      : appDataRef.current.customerTabs.find(t => t.id === source.id && t.status === "open");
+    if (!order || !canEditOrder(order)) return;
+    const row = orderRows(order.items).find(entry => entry.id === rowId);
+    if (!row || row.item.comboApplicationId || row.item.comboId) return;
+    const line = row.item;
+    const pack = line.soldAsPackOf;
+    if (delta < 0) {
+      if (row.quantity === 1 && !window.confirm(`Remove ${line.name}${pack ? " (pack of " + pack + ")" : ""} from this order?`)) return;
+      if ("stationId" in order) return removeItemFromSession(order.id, line.id, true);
+      return line.quantity === 1 ? removeItemFromCustomerTab(order.id, line.id)
+        : updateCustomerTabItemQuantity(order.id, line.id, line.quantity - 1, true);
+    }
+    const option = sellableInventoryOptions.find(o =>
+      o.inventoryItemId === line.inventoryItemId && (o.saleVariantId ?? null) === (line.saleVariantId ?? null));
+    if (!option || option.name !== line.name ||
+        (pack ? !option.isBaseItem || option.item.cigarettePack?.size !== pack ||
+          option.item.cigarettePack.packPrice !== line.unitPrice :
+          option.price !== line.unitPrice || option.stockUnitsPerSale !== getStockUnitsPerSale(line))) {
+      window.alert("This item has changed. Use the menu to add it at its current price and size.");
       return;
     }
-    const session = appData.sessions.find((entry) => entry.id === sessionId);
+    if ("stationId" in order) {
+      return addItemToSession(order.id, {sellableOptionId: option.id, quantity: 1, sellAsPackOf: pack});
+    } else {
+      return updateCustomerTabItemQuantity(order.id, line.id, line.quantity + 1, true);
+    }
+  }
+
+  function removeItemFromSession(sessionId: string, sessionItemId: string, single = false) {
+    if (!activeUser) return;
+    const session = appDataRef.current.sessions.find((entry) => entry.id === sessionId);
     const item = session?.items.find((entry) => entry.id === sessionItemId);
-    if (!session || !item) {
-      return;
-    }
+    if (!session || !item || item.comboApplicationId || item.comboId) return;
+    const partial = single && item.quantity > 1;
     const removedAt = new Date().toISOString();
     const inventoryEntry = appData.inventoryItems.find((entry) => entry.id === item.inventoryItemId);
     const stockMovement = inventoryEntry && !inventoryEntry.isReusable
@@ -4806,27 +4872,29 @@ export default function App() {
           id: createId("stock"),
           itemId: item.inventoryItemId,
           type: "session_reservation_void" as StockMovementType,
-          quantity: getLineStockQuantity(item),
+          quantity: partial ? getStockUnitsPerSale(item) : getLineStockQuantity(item),
           reason: `Released from ${session.stationNameSnapshot}`,
           createdAt: removedAt,
           userId: activeUser.id
         }
       : undefined;
-    commitOperationalChange(createOperationalMutation(
+    return commitOperationalChange(createOperationalMutation(
       "removeSessionItem",
       "Removing session item",
       "session",
       sessionId,
       {
         sessionId,
-        sessionItemId,
+        // A legacy server must reject a partial release, never delete the entire line.
+        ...(partial ? { decrementItemId: sessionItemId } : { sessionItemId }),
+        expectedQuantity: item.quantity,
         stockMovement,
         auditLog: {
           id: createId("audit"),
           action: "session_item_removed",
           entityType: "session",
           entityId: sessionId,
-          message: `Removed ${item.name} from ${session.stationNameSnapshot}.`,
+          message: `Removed ${partial ? 1 : item.quantity} × ${item.name} from ${session.stationNameSnapshot}.`,
           createdAt: removedAt,
           userId: activeUser.id
         }
@@ -5369,40 +5437,45 @@ export default function App() {
   }
 
   function addItemToCustomerTab(customerTabId: string, option: SellableInventoryOption, sellAsPackOf?: number) {
-    const targetTab = appData.customerTabs.find((tab) => tab.id === customerTabId && tab.status === "open");
+    const targetTab = appDataRef.current.customerTabs.find((tab) => tab.id === customerTabId && tab.status === "open");
     const item = option.item;
     if (!activeUser || !targetTab) {
       window.alert("Open or select a customer tab first.");
       return;
     }
     const stockNeeded = sellAsPackOf ?? option.stockUnitsPerSale;
-    if (getAvailableStock(item) < stockNeeded) {
+    const available = item ? availableForItemWrite(item) : 0;
+    if (available < stockNeeded) {
       if (sellAsPackOf) {
-        window.alert(`Cannot sell as pack - only ${getAvailableStock(item)} cigarettes in stock (need ${sellAsPackOf} for 1 pack). Please restock first or sell as singles.`);
+        window.alert(`Cannot sell as pack - only ${available} cigarettes in stock (need ${sellAsPackOf} for 1 pack). Please restock first or sell as singles.`);
       } else {
         window.alert(item.isReusable ? `${item.name} is currently occupied.` : `${option.name} is out of stock.`);
       }
       return;
     }
     const addedAt = new Date().toISOString();
-    commitOperationalChange(createOperationalMutation(
+    const line = {
+      id: createId("customer-tab-item"),
+      inventoryItemId: item.id,
+      name: option.name,
+      quantity: 1,
+      unitPrice: sellAsPackOf ? item.cigarettePack!.packPrice : option.price,
+      soldAsPackOf: sellAsPackOf,
+      saleVariantId: option.saleVariantId,
+      stockUnitsPerSale: option.saleVariantId ? option.stockUnitsPerSale : undefined,
+      addedAt
+    };
+    const existing = matchingItem(targetTab.items, line);
+    return commitOperationalChange(createOperationalMutation(
       "addCustomerTabItem",
       "Adding customer tab item",
       "customer_tab",
       targetTab.id,
       {
         customerTabId: targetTab.id,
-        line: {
-          id: createId("customer-tab-item"),
-          inventoryItemId: item.id,
-          name: option.name,
-          quantity: 1,
-          unitPrice: sellAsPackOf ? item.cigarettePack!.packPrice : option.price,
-          soldAsPackOf: sellAsPackOf,
-          saleVariantId: option.saleVariantId,
-          stockUnitsPerSale: option.saleVariantId ? option.stockUnitsPerSale : undefined,
-          addedAt
-        },
+        line,
+        expectedQuantity: existing?.quantity ?? 0,
+        expectedLineId: existing?.id,
         quantityDelta: 1,
         auditLog: {
           id: createId("audit"),
@@ -5478,8 +5551,8 @@ export default function App() {
     commitOperationalChange(mutation);
   }
 
-  function updateCustomerTabItemQuantity(customerTabId: string, lineId: string, quantity: number) {
-    const targetTab = appData.customerTabs.find((tab) => tab.id === customerTabId && tab.status === "open");
+  function updateCustomerTabItemQuantity(customerTabId: string, lineId: string, quantity: number, pos = false) {
+    const targetTab = appDataRef.current.customerTabs.find((tab) => tab.id === customerTabId && tab.status === "open");
     if (!activeUser || !targetTab) {
       return;
     }
@@ -5496,13 +5569,13 @@ export default function App() {
       return;
     }
     const currentItem = currentLine
-      ? appData.inventoryItems.find((entry) => entry.id === currentLine.inventoryItemId && entry.active)
+      ? appDataRef.current.inventoryItems.find((entry) => entry.id === currentLine.inventoryItemId && entry.active)
       : undefined;
     const availableForLineUpdate = currentItem
       ? getAvailableStockForCustomerTabLineUpdate(currentItem, targetTab.id, lineId)
       : 0;
     if (
-      currentLine &&
+      nextQuantity > currentLine.quantity &&
       currentItem &&
       getLineStockQuantity({ ...currentLine, quantity: nextQuantity }) > availableForLineUpdate
     ) {
@@ -5510,17 +5583,17 @@ export default function App() {
       window.alert(`Only ${availableSaleUnits} available for ${currentLine.name}.`);
       return;
     }
-    commitOperationalChange(createOperationalMutation(
+    return commitOperationalChange(createOperationalMutation(
       "updateCustomerTabItemQuantity",
       "Updating customer tab item quantity",
       "customer_tab",
       targetTab.id,
-      { customerTabId: targetTab.id, lineId, quantity: nextQuantity }
+      { customerTabId: targetTab.id, lineId, quantity: nextQuantity, ...(pos ? { expectedQuantity: currentLine.quantity } : {}) }
     ));
   }
 
   function removeItemFromCustomerTab(customerTabId: string, lineId: string) {
-    const targetTab = appData.customerTabs.find((tab) => tab.id === customerTabId && tab.status === "open");
+    const targetTab = appDataRef.current.customerTabs.find((tab) => tab.id === customerTabId && tab.status === "open");
     if (!activeUser || !targetTab) {
       return;
     }
@@ -5530,7 +5603,7 @@ export default function App() {
       return;
     }
     const removedAt = new Date().toISOString();
-    commitOperationalChange(createOperationalMutation(
+    return commitOperationalChange(createOperationalMutation(
       "removeCustomerTabItem",
       "Removing customer tab item",
       "customer_tab",
@@ -5538,6 +5611,7 @@ export default function App() {
       {
         customerTabId: targetTab.id,
         lineId,
+        expectedQuantity: line?.quantity,
         auditLog: line
           ? {
               id: createId("audit"),
@@ -9143,14 +9217,17 @@ export default function App() {
                onResume={() => toggleSessionPause(posGame.id, false)}
                resumeDisabled={remoteReadOnly || !canEditOrder(posGame) || hasPendingOperationalForSession(posGame.id)}
                submit={command=>submitFrame(posGame,command)}/> : null}
-            remove={id=>{if(posGame)removeItemFromSession(posGame.id,id);else if(posFood)removeItemFromCustomerTab(posFood.id,id);}}
-            changeQuantity={(id,quantity)=>{if(posFood)updateCustomerTabItemQuantity(posFood.id,id,quantity);}}
+            savingItems={savingItems}
+            changeQuantity={(id,delta)=>{if(posOrder)writePosItem(() => changePosQuantity(posOrder,id,delta));}}
             rejectTab={() => {
               if (posGame) void rejectSession(posGame.id);
               else if (posFood) void rejectCustomerTab(posFood.id);
             }}
             paused={()=>{if(posGame)toggleSessionPause(posGame.id,posGame.status==="active");}}
-            add={(option,pack)=>{if(posGame)addItemToSession(posGame.id,{sellableOptionId:option.id,quantity:1,sellAsPackOf:pack});else if(posFood)addItemToCustomerTab(posFood.id,option,pack);}}
+            add={(option,pack)=>writePosItem(() => {
+              if (posGame) return addItemToSession(posGame.id,{sellableOptionId:option.id,quantity:1,sellAsPackOf:pack});
+              if (posFood) return addItemToCustomerTab(posFood.id,option,pack);
+            })}
             combos={posFood || (posGame?.mode === "timed" && (!backendConfigured || BACKEND_FEATURE_FLAGS.financialRpcV2))
               ? getConsumablesCombos(appData.combos) : []}
             renderCombo={(combo, dismiss) =>

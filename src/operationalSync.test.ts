@@ -932,6 +932,50 @@ describe("operational sync", () => {
     expect(secondAdd.customerTabs[0].items[1].comboApplicationId).toBeUndefined();
   });
 
+  it("replays a merged menu tap once even when the audit has aged out and stock is exhausted", () => {
+    const data = createAppData();
+    const addedAt = "2026-06-09T10:00:00.000Z";
+    const line = { id: "old", inventoryItemId: "coke", name: "Coke", quantity: 1, unitPrice: 40, addedAt };
+    data.inventoryItems[0].stockQty = 2;
+    data.customerTabs.push({ id: "tab", customerName: "Guest", status: "open", createdAt: addedAt, items: [line] });
+    const add = mutation("addCustomerTabItem", "customer_tab", "tab", {
+      customerTabId: "tab", quantityDelta: 1, expectedQuantity: 1, expectedLineId: "old", line: {...line, id: "new"},
+      auditLog: {id: "add", action: "customer_tab_item_added", entityType: "customer_tab", entityId: "tab",
+        message: "Added", createdAt: addedAt, userId: "user-1"}
+    });
+    const stale = createAppData();
+    stale.customerTabs = [{...data.customerTabs[0],items:[]}];
+    const hosted = {...add, organizationId:"venue"};
+    const queued = rebasePendingMutations(stale, [hosted], {organizationId:"venue",userId:add.userId});
+    expect(queued.conflicts).toEqual([]);
+    expect(queued.pendingMutations).toEqual([hosted]);
+    expect(queued.appData.customerTabs[0].items).toEqual([]);
+    const saved = applyOperationalMutation(data, add);
+    saved.auditLogs = [];
+    const replay = rebasePendingMutations(saved, [add]);
+    expect(replay.conflicts).toEqual([]);
+    expect(replay.appData.customerTabs[0].items).toEqual([{...line, quantity: 2}]);
+    expect(replay.appData.auditLogs).toEqual([]);
+  });
+
+  it("decrements a multi-pack line once and never invents a movement on a peer snapshot", () => {
+    const data = createAppData();
+    const startedAt = "2026-06-09T10:00:00.000Z";
+    data.sessions.push({ id:"game", stationId:"station-1", stationNameSnapshot:"Pool", mode:"timed",
+      startedAt, status:"active", playMode:"group", ltpEligible:false, pricingSnapshot:[], pauseLogIds:[],
+      items:[{id:"pack", inventoryItemId:"coke", name:"Coke", quantity:3, unitPrice:40, soldAsPackOf:5, addedAt:startedAt}] });
+    const minus = mutation("removeSessionItem", "session", "game", {
+      sessionId:"game", decrementItemId:"pack", expectedQuantity:3,
+      stockMovement:{id:"release", itemId:"coke", type:"session_reservation_void", quantity:5, reason:"Released", createdAt:startedAt, userId:"user-1"}
+    });
+    const saved = applyOperationalMutation(data, minus);
+    expect(saved.sessions[0].items[0].quantity).toBe(2);
+    expect(saved.stockMovements.map(m => m.quantity)).toEqual([5]);
+    expect(rebasePendingMutations(saved,[minus]).appData).toEqual(saved);
+    saved.stockMovements = [];
+    expect(rebasePendingMutations(saved,[minus]).appData.stockMovements).toEqual([]);
+  });
+
   it("counts customer tab combo reservations when validating standalone additions", () => {
     const appData = createAppData();
     appData.inventoryItems[0].stockQty = 2;
