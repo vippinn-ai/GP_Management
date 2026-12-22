@@ -2,7 +2,7 @@ import { Fragment, useDeferredValue, useEffect, useState, useMemo } from "react"
 import type { Bill, BillStatus, BillPaymentMode, Payment, PendingReceivableGroup, Station } from "../types";
 import type { NormalizedBillRegisterQuery } from "../dataGateway";
 import type { ReceiptPreviewModel } from "../exporters";
-import { receiptHtml } from "../exporters";
+import { receiptHtml, receiptCopyLabels } from "../exporters";
 import { currency, formatDateTime, toBusinessDayKey, toLocalDateKey, addDays } from "../utils";
 
 type QuickFilter = "all" | "pending" | "today" | "yesterday" | "this_week" | "issued" | "voided";
@@ -57,6 +57,7 @@ export function BillRegisterPanel(props: {
   businessProfile: { name: string; logoText: string; address: string; primaryPhone: string; secondaryPhone?: string; receiptFooter: string };
   selectedReceiptBillId: string | null;
   selectedReceiptBill: Bill | null;
+  onVenueReprint?: (bill: Bill) => void;
   receiptPreviewModel: ReceiptPreviewModel | null;
   allBills: Bill[];
   allPayments: Payment[];
@@ -601,6 +602,11 @@ export function BillRegisterPanel(props: {
             )}
           </div>
 
+          {selected && props.onVenueReprint && selected.status === "issued" &&
+            receiptCopyLabels(selected).includes("VENUE") && !props.normalizedHistory?.loading && !props.normalizedHistory?.error &&
+            <button type="button" className="secondary-button" onClick={() => props.onVenueReprint?.(selected)}>
+              Reprint venue copy
+            </button>}
           <div className="bill-register-preview-scroll">
             {selected && model ? (
               <iframe

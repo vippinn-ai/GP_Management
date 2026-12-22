@@ -85,6 +85,14 @@ The loopback API accepts requests from the exact enrolled origin. `GET /status` 
 
 Run the helper’s regression suite with `node --test scripts/gpos80/verify-receipt-helper.mjs` from the repository root. It exercises local HTTP, offline Chrome receipt rendering and an in-memory printer. It sends no hardware jobs.
 
+## F21 unpaid customer checks
+
+POS and Live Dashboard use the same receipt endpoint for a customer check. Each deliberate print gets a new `CHECK-` identifier followed by 16 uppercase hexadecimal characters. The helper accepts only a customer copy with that matching ID, the unpaid heading and the check number. Use `--inspect` with the check number to review its local journal entry. Preserve the journal and enrolled configuration when updating the helper. Older helpers reject this document and cashiers can continue by showing the screen.
+
+A cashier must confirm the paper or show the on-screen copy. If delivery is uncertain, inspect the queue before reprinting. A changed order requires a new check. Only settlement generates a venue original for that bill. The issue audit record stores the cashier-reported check ID and confirmation method in `customerCheck`. Hosted V2 generates its own message. If a confirmed payment was recovered after a lost response, check the queue first. Bill Register offers a marked venue reprint for a settled bill. Each reprint has a separate job ID and keeps the original bill number on paper. The separate LAN cashier retains its existing modes.
+
+Run `node scripts/verify-f21-local.mjs` for local Chrome verification using synthetic orders, intercepted requests and a simulated spooler.
+
 ## F02 plain frame slips
 
 Install the updated `receipt-helper.mjs` together with `frame-slip.mjs`. `/status` advertises both `frame-slip-v1` and `frame-slip-v2`; `/frame-slip` uses the same enrolled-origin/token protection but a separate durable job table. The current client requires v2 and sends `{ id, version: 2, rows: [{ loser, minutes, amount, settleRupees }] }`. `amount` is the calculated two-decimal frame amount; `settleRupees` is the whole-rupee player settlement allocation. The plain slip labels Player, Duration, Calculated and Settle. Its Combined footer derives summed duration, integer-paise calculated total and whole-rupee settlement total from the same immutable rows; no extra totals are accepted over the wire. Before dispatch, v2 validates every settlement against cumulative integer-paise rounding, rejecting inconsistent per-frame allocations even when their combined total looks correct. It creates no bill or receipt copy. A v1-only helper receives no POST from the new client; the application opens its popup fallback and asks for the helper upgrade. Ordinary bill receipts remain compatible.

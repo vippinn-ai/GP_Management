@@ -16,6 +16,8 @@ const run = promisify(execFile);
 const hostname = "127.0.0.1";
 const port = 18765;
 const script = fileURLToPath(new URL("./windows-receipt.ps1", import.meta.url));
+const validReprint = /^(BILL-\d{8}-\d+)-REPRINT-[A-F0-9]{16}$/;
+const validCheck = /^CHECK-[A-F0-9]{16}$/;
 const validBill = /^BILL-\d{8}-\d+$/;
 const fail = (status, state) => Object.assign(new Error(state), { status, state });
 export function journal(database) {
@@ -32,7 +34,9 @@ export function dispatcher({ db, ready, render, spool }) {
     if (
       typeof billId !== "string" ||
       !/^[A-Za-z0-9_-]{1,128}$/.test(billId) ||
-      !validBill.test(billNumber) ||
+      (!validBill.test(billNumber) &&
+        !(copy === "CUSTOMER" && validCheck.test(billNumber) && billId === billNumber) &&
+        !(copy === "VENUE" && validReprint.test(billNumber) && billId === billNumber)) ||
       !["CUSTOMER", "VENUE"].includes(copy) ||
       typeof html !== "string" ||
       !html ||
@@ -125,6 +129,7 @@ export function renderWith(browser) {
           : route.abort()
       );
       await page.goto(documentUrl, { waitUntil: "load", timeout: 5000 });
+      const reprint = validReprint.exec(billNumber);
       const isFrameV2 = copy === "FRAME_SLIP_V2";
       const isFrame = copy === "FRAME_SLIP" || isFrameV2;
       const sheet = page.locator(isFrame ? "article.frame-slip" : "article.receipt-shell");
@@ -144,8 +149,8 @@ export function renderWith(browser) {
         (await sheet.count()) !== 1 ||
         (!isFrame && ((await sheet.getAttribute("data-copy")) !== copy ||
         (await sheet.locator("header").count()) !== 1 ||
-        (await sheet.locator("header").textContent()) !== copy + " COPY" ||
-        !(await sheet.locator(".meta div").allTextContents()).includes("Bill: " + billNumber)))
+        (await sheet.locator("header").textContent()) !== (validCheck.test(billNumber) ? "UNPAID - CUSTOMER CHECK" : reprint ? "VENUE REPRINT" : copy + " COPY") ||
+        !(await sheet.locator(".meta div").allTextContents()).includes((validCheck.test(billNumber) ? "Check: " : "Bill: ") + (reprint?.[1] ?? billNumber))))
       )
         throw fail(422, "unsent");
       const rect = await sheet.boundingBox();
@@ -340,7 +345,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.ar
   const db = journal(config.database);
   if (process.argv[3] === "--inspect") {
     const number = process.argv[4];
-    if (!validBill.test(number || "")) throw Error("Specify the bill number to inspect.");
+    if (!validBill.test(number || "") && !validCheck.test(number || "") && !validReprint.test(number || "")) throw Error("Specify a bill or check number to inspect.");
     const records = db
       .prepare("SELECT origin,bill,copy,created,accepted,state FROM copies WHERE bill=? ORDER BY created,rowid")
       .all(number);

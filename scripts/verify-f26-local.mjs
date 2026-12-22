@@ -83,7 +83,9 @@ async function order(page, game) {
   await check(2);
   await button(page, game ? "Review & issue bill →" : "Close bill").click();
   await page.getByLabel("Payment Mode", {exact:true}).selectOption("cash");
-  await button(page, "Issue Bill").click();
+  await button(page, "Print Customer Copy").click();
+  await button(page, "Paper copy received").click();
+  await button(page, "Issue Final Bill").click();
   await expect.poll(async () => (await data(page)).bills.length).toBe(3);
   await expect.poll(() => copies.length).toBe(2);
   expect(copies.map(c => c.copy).sort()).toEqual(["CUSTOMER","VENUE"]);

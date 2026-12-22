@@ -167,3 +167,17 @@ test("HTTP origin, loopback Host, status, token and batch response", async () =>
     await new Promise((resolve) => server.close(resolve));
   }
 });
+
+test("unpaid checks have distinct IDs and can never be venue originals", async () => {
+  const db = journal(":memory:");
+  let calls = 0;
+  const submit = device(db, async () => { calls++; });
+  const id = "CHECK-AABBCCDDEEFF0011";
+  const check = { ...body, billId: id, billNumber: id };
+  await Promise.all([submit(origin, check), submit(origin, check)]);
+  await assert.rejects(submit(origin, {...check, copy: "VENUE"}), { state: "unsent" });
+  await assert.rejects(submit(origin, {...check, billId: "wrong"}), { state: "unsent" });
+  await assert.rejects(submit(origin, {...check, html: "changed"}), { state: "conflict" });
+  assert.equal(calls, 1);
+  db.close();
+});

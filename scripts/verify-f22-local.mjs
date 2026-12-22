@@ -50,7 +50,7 @@ try {
     await button(page, "Live Dashboard").click();
     await button(page.locator(".station-card").filter({ hasText: "Pool 03" }), "Manage").click();
     await button(page.getByRole("dialog"), "Proceed to Checkout").click();
-    await expect(button(page, "Issue Bill")).toBeVisible();
+    await expect(button(page, "Issue Final Bill")).toBeVisible();
   });
 } finally {
   await browser.close();

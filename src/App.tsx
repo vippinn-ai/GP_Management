@@ -1,3 +1,5 @@
+import { checkDues, checkRevision, checkInputError } from "./customerCheck";
+import { CustomerCheck, useCustomerCheck } from "./components/CustomerCheck";
 import { matchingItem, orderRows } from "./itemQuantities";
 import { loadProfileSnapshot } from "./dataGateway/normalizedCustomerSearch";
 import type { ProfileBill } from "./dataGateway/normalizedBillRegister";
@@ -55,6 +57,7 @@ import brandLogo from "../Branding/wordmark.png";
 import {
   buildReceiptPreviewModel,
   receiptCopies,
+  venueReprint,
   type ReportRow
 } from "./exporters";
 import { calculateSessionCharge } from "./pricing";
@@ -240,7 +243,6 @@ import {
 import {
   buildCheckoutPaymentResult,
   computeReceivableSettlement,
-  getSettlementAmount,
   getSettlementDue,
   validateCheckoutPayment
 } from "./billing";
@@ -2496,7 +2498,7 @@ export default function App() {
             setCheckoutState(old => old?.mutationId === intent.id ? null : old);
             setSettlementDraft(old => old && (old.billIds ?? [old.billId]).some(id => query.billIds.includes(id ?? "")) ? null : old);
             notice = "Server confirmed " + (query.billIds.length > 1 ? query.billIds.length + " bills" : bill.billNumber) +
-              ". Check Bill Register before collecting.";
+              ". Check Bill Register before collecting. For a missing venue copy, check the queue and use Reprint venue copy on the settled bill.";
           } catch {
             unresolved.push(intent.id);
           }
@@ -6688,29 +6690,22 @@ export default function App() {
       checkoutState.roundOffEnabled, baseAppData.inventoryItems, checkoutState.sectionDiscounts, checkoutState.receiptSectionOverrides,
       replacementBill ? replacementTaxCatalog(replacementBill, currentTaxCatalog) : currentTaxCatalog
     );
+    if (checkoutState.mode !== "bill_replacement") {
+      const selected = checkoutState.pendingSettlement?.billIds ?? [];
+      const balances = selected.flatMap(id => baseAppData.bills.filter(b => b.id === id && b.status === "pending" && b.amountDue > 0));
+      const currentDues = checkDues(balances, checkoutState, billBusinessDates);
+      if (!check?.confirmed || check.revision !== checkRevision(baseAppData, checkoutState, preview, currentDues, activeUser.id, currentTaxCatalog.revision)) {
+        setCheckoutSubmissionError("Order or dues changed. Reopen checkout and show the updated customer copy.");
+        return;
+      }
+    }
     if (preview.isZeroTotal) {
       window.alert("Bill total is Rs 0 - add items or remove any full discounts before issuing.");
       return;
     }
-    const headerDiscounts = [...Object.values(preview.sectionPricing.sectionDiscounts), checkoutState.billDiscount];
-    if (headerDiscounts.some(discount => discount?.type === "percentage" && discount.value > 100)) {
-      window.alert("Percentage discounts must be between 0 and 100.");
-      return;
-    }
-    if (Object.values(preview.sectionPricing.sectionDiscounts).some(d => d && !d.reason.trim())) {
-      window.alert("Enter a reason for each section discount.");
-      return;
-    }
-    // Keep manual drafts for re-selection, but only validate discounts actually billed.
-    if (sourceLines.some(line => {
-      const discount = effectiveLineDiscounts[line.id];
-      return discount && discount.value > 0 && !discount.reason.trim();
-    })) {
-      window.alert("Every applied line discount needs a reason.");
-      return;
-    }
-    if (checkoutState.billDiscount && checkoutState.billDiscount.value > 0 && !checkoutState.billDiscount.reason.trim()) {
-      window.alert("Bill discount reason is required.");
+    const invalid = checkInputError(checkoutState, preview, sourceLines, effectiveLineDiscounts);
+    if (invalid) {
+      window.alert(invalid);
       return;
     }
     const paymentValidationError = validateCheckoutPayment(
@@ -7019,8 +7014,12 @@ export default function App() {
         billId,
         replacementBill
           ? `Issued replacement ${billNumber} for ${replacementBill.billNumber}.`
-          : `Issued ${billNumber}.`
+          : `Issued ${billNumber}. Customer check ${check?.copy.billNumber} confirmed by ${check?.confirmed}.`
       );
+      if (!replacementBill && check?.confirmed) {
+        // V2 canonicalizes the audit message. Preserve the cashier's report separately.
+        draft.auditLogs[0].customerCheck = { id: check.copy.billNumber, confirmedVia: check.confirmed };
+      }
       if (ltpWinningSession && session) {
         addAuditLog(draft, activeUser.id, "ltp_discount_applied", "session", session.id, `Applied LTP win discount to ${session.stationNameSnapshot}.`);
       }
@@ -7124,7 +7123,7 @@ export default function App() {
       .filter(p => p.relatedCheckoutBillId === confirmedReceiptBill.id && p.billId !== confirmedReceiptBill.id)
       .map(p => p.billId));
     printer.submit([
-      ...receiptCopies(nextAppData.businessProfile, confirmedReceiptBill, confirmedReceiptBills, confirmedReceiptPayments),
+      ...receiptCopies(nextAppData.businessProfile, confirmedReceiptBill, confirmedReceiptBills, confirmedReceiptPayments, !replacementBill),
       ...confirmedReceiptBills.filter(b => previousBillIds.has(b.id)).flatMap(b =>
         receiptCopies(nextAppData.businessProfile, b, confirmedReceiptBills, confirmedReceiptPayments, true))
     ]);
@@ -7140,7 +7139,7 @@ export default function App() {
   }
 
   async function submitCheckout() {
-    if (collecting.current) return;
+    if (collecting.current || (needsCheck && !check?.confirmed)) return;
     setCheckoutSubmissionError("");
     if (checkoutOwnerBlocked) {
       focusPaymentField("checkout-owner-warning");
@@ -8728,9 +8727,8 @@ export default function App() {
         .filter((bill): bill is Bill => Boolean(bill && bill.status === "pending" && bill.amountDue > 0))
     : [];
   const checkoutPendingSettlementDue = getSettlementDue(checkoutPendingSettlementBills);
-  const checkoutPendingSettlementAmount = checkoutState?.pendingSettlement
-    ? getSettlementAmount(checkoutState.pendingSettlement)
-    : 0;
+  const duesForCheck = checkoutState && checkDues(checkoutPendingSettlementBills, checkoutState, billBusinessDates);
+  const checkoutPendingSettlementAmount = duesForCheck?.total ?? 0;
   const checkoutOwnerBlocked = checkoutState && !isHopMode && !ownsCheckout(checkoutState);
   const ltpFields = checkoutSources.flatMap(source => {
     if (!canOperate("session", source.id)) return [];
@@ -8931,6 +8929,28 @@ export default function App() {
       : checkoutState?.mode === "customer_tab"
         ? hasPendingOperationalForCustomerTab(checkoutState.customerTabId)
         : false;
+  const needsCheck = !!checkoutState && !isHopMode && checkoutState.mode !== "bill_replacement";
+  const revision = needsCheck && checkoutPreview && duesForCheck && activeUser && !checkoutOwnerBlocked &&
+    !checkoutHasPendingOperational && !missingLtp && !staleDues && !duesForCheck.error
+    ? checkRevision(appData, checkoutState, checkoutPreview, duesForCheck, activeUser.id, taxConfig.revision) : "";
+  const { check, present, confirm: confirmCheck } = useCustomerCheck(revision);
+
+  function printCustomerCheck() {
+    if (!checkoutState || !checkoutPreview || !duesForCheck || collecting.current) return;
+    if (!revision) {
+      setCheckoutAttempted(true);
+      focusPaymentField(checkoutOwnerBlocked ? "checkout-owner-warning" : missingLtp?.id ??
+        (staleDues ? "previous-stale" : settlementField("previous-method", checkoutState.pendingSettlement)));
+      return;
+    }
+    const invalid = checkInputError(checkoutState, checkoutPreview, checkoutLines, checkoutLineDiscounts);
+    if (invalid) {
+      window.alert(invalid);
+      return;
+    }
+    setCheckoutAttempted(false);
+    void present(appData.businessProfile, checkoutState, checkoutPreview, duesForCheck);
+  }
   const posCheckout = activeTab === "pos" && checkoutState?.mode !== "bill_replacement";
   const posHop = posCheckout && isHopMode;
   const showRestoreRecovery =
@@ -9464,6 +9484,11 @@ export default function App() {
             businessProfile={displayProfile(appData.businessProfile)}
             selectedReceiptBillId={selectedReceiptBillId}
             selectedReceiptBill={selectedReceiptBill}
+            onVenueReprint={bill => {
+              if (!window.confirm("Check the printer and queue first. Print a marked venue reprint for " + bill.billNumber + "?")) return;
+              const copy = venueReprint(appData.businessProfile, bill, billRegisterReceiptBills, billRegisterReceiptPayments);
+              if (copy) printer.submit([copy]);
+            }}
             receiptPreviewModel={receiptPreviewModel}
             allBills={billRegisterReceiptBills}
             allPayments={billRegisterReceiptPayments}
@@ -10444,10 +10469,6 @@ export default function App() {
                   createPendingSettlementDraftForCustomer(nextId, next.customerName, next.customerPhone) };
               })}
             />
-            {!isHopMode && <PaymentMethod id="checkout-method" label="Payment Mode" value={checkoutState.paymentMode}
-              allowDeferred={checkoutState.mode !== "bill_replacement"}
-              error={checkoutAttempted && paymentField === "checkout-method" ? paymentError : null}
-              onChange={paymentMode => setCheckoutState(p => p ? { ...p, ...blankPayment, paymentMode } : p)} />}
           </div>
           {!posCheckout && checkoutState.mode === "session" && checkoutSession?.status !== "closed" && (
             <div className="form-grid">
@@ -10521,33 +10542,6 @@ export default function App() {
                   </label>
                 );
               })}
-            </div>
-          )}
-          {!isHopMode && checkoutState.paymentMode === "deferred" && (
-            <div className="form-grid">
-              <label>
-                <span>Collect Upfront (optional)</span>
-                <PaymentAmount id="upfront-amount" error={checkoutAttempted && paymentField === "upfront-amount" ? paymentError : null}
-                  value={checkoutState.collectAmount} onValueChange={(value) => setCheckoutState((p) => p ? { ...p, collectAmount: value } : p)} />
-              </label>
-              {upfront && <PaymentMethod id="upfront-method" label="Upfront Mode" value={checkoutState.collectMode}
-                error={checkoutAttempted && paymentField === "upfront-method" ? paymentError : null}
-                onChange={mode => setCheckoutState(p => p ? { ...p, collectMode: mode as CollectionMode,
-                  splitCashAmount: 0, splitUpiAmount: 0 } : p)} />}
-            </div>
-          )}
-          {!isHopMode && (checkoutState.paymentMode === "split" || (upfront && checkoutState.collectMode === "split")) && (
-            <div className="form-grid">
-              <label>
-                <span>Cash Amount</span>
-                <PaymentAmount id="split-cash" error={checkoutAttempted && paymentField === "split-cash" ? paymentError : null}
-                  value={checkoutState.splitCashAmount} onValueChange={(value) => setCheckoutState((p) => p ? { ...p, splitCashAmount: value, splitUpiAmount: Number.isNaN(p.splitUpiAmount) ? NaN : splitRemainder(upfront ? p.collectAmount : checkoutPreview.total, value) } : p)} />
-              </label>
-              <label>
-                <span>UPI Amount</span>
-                <PaymentAmount id="split-upi" error={checkoutAttempted && paymentField === "split-upi" ? paymentError : null}
-                  value={checkoutState.splitUpiAmount} onValueChange={(value) => setCheckoutState((p) => p ? { ...p, splitUpiAmount: value, splitCashAmount: Number.isNaN(p.splitCashAmount) ? NaN : splitRemainder(upfront ? p.collectAmount : checkoutPreview.total, value) } : p)} />
-              </label>
             </div>
           )}
           {!isHopMode && staleDues && <div id="previous-stale" tabIndex={-1} role="alert" className="error-text">
@@ -10724,7 +10718,7 @@ export default function App() {
           {checkoutSession && (
             <>
               <div className="frozen-billing-banner">
-                Billing frozen at {formatDateTime(checkoutState.sessionEndedAt ?? checkoutState.closedAt ?? now)}. The session timer is stopped for this checkout.
+                Billing frozen at {formatDateTime(checkoutState.sessionEndedAt ?? checkoutState.closedAt ?? now)}. Cancel to continue play. Reopening checkout recalculates time and requires a fresh customer copy.
               </div>
               <div className="divider" />
               <div className="panel-header">
@@ -10949,7 +10943,7 @@ export default function App() {
           {!isHopMode && <FrameCheckoutReconciliation sessions={appData.sessions}
             sourceSessionIds={[...(checkoutState.sessionId ? [checkoutState.sessionId] : []), ...(checkoutState.hoppedSessionIds ?? [])]}
             lines={checkoutLines} priced={checkoutPreview} />}
-          {!isHopMode && <DraftReceiptPreview business={appData.businessProfile} priced={checkoutPreview}
+          {!isHopMode && checkoutState.mode === "bill_replacement" && <DraftReceiptPreview business={appData.businessProfile} priced={checkoutPreview}
             customerName={checkoutState.customerName} roundOffEnabled={checkoutState.roundOffEnabled} />}
           {checkoutPreview.sectionPricing.sections.map(({section, label, subtotal, total}) => {
             const discount = checkoutState.sectionDiscounts?.[section] ?? {type: "amount" as const, value: 0, reason: ""};
@@ -11005,18 +10999,56 @@ export default function App() {
             )}
           {checkoutPendingSettlementAmount > 0 && (
               <div>
-                <span className="muted">Previous Dues Collection</span>
+                <span className="muted">Selected previous dues</span>
                 <strong className="pending-amount">{currency(checkoutPendingSettlementAmount)}</strong>
               </div>
             )}
             {checkoutPendingSettlementAmount > 0 && (
               <div>
                 <span className="muted">Total Payable Today</span>
-                <strong>{currency(checkoutPreview.total + checkoutPendingSettlementAmount)}</strong>
+                <strong>{currency((checkoutState.paymentMode === "deferred" ? checkoutState.collectAmount : checkoutPreview.total) + checkoutPendingSettlementAmount)}</strong>
               </div>
             )}
           </div>
           </>}
+          {check && <CustomerCheck key={check.copy.billId} check={check} confirm={confirmCheck} />}
+          {!isHopMode && <div className="form-grid">
+            <PaymentMethod id="checkout-method" label="Payment Mode" value={checkoutState.paymentMode}
+              allowDeferred={checkoutState.mode !== "bill_replacement"}
+              error={checkoutAttempted && paymentField === "checkout-method" ? paymentError : null}
+              onChange={paymentMode => setCheckoutState(p => p ? { ...p, ...blankPayment, paymentMode } : p)} />
+            <div>
+              <span>Amount payable</span>
+              <strong style={{display: "block"}}>{currency(checkoutPreview.total + checkoutPendingSettlementAmount)}</strong>
+            </div>
+          </div>}
+          {!isHopMode && checkoutState.paymentMode === "deferred" && (
+            <div className="form-grid">
+              <label>
+                <span>Collect Upfront (optional)</span>
+                <PaymentAmount id="upfront-amount" error={checkoutAttempted && paymentField === "upfront-amount" ? paymentError : null}
+                  value={checkoutState.collectAmount} onValueChange={(value) => setCheckoutState((p) => p ? { ...p, collectAmount: value } : p)} />
+              </label>
+              {upfront && <PaymentMethod id="upfront-method" label="Upfront Mode" value={checkoutState.collectMode}
+                error={checkoutAttempted && paymentField === "upfront-method" ? paymentError : null}
+                onChange={mode => setCheckoutState(p => p ? { ...p, collectMode: mode as CollectionMode,
+                  splitCashAmount: 0, splitUpiAmount: 0 } : p)} />}
+            </div>
+          )}
+          {!isHopMode && (checkoutState.paymentMode === "split" || (upfront && checkoutState.collectMode === "split")) && (
+            <div className="form-grid">
+              <label>
+                <span>Cash Amount</span>
+                <PaymentAmount id="split-cash" error={checkoutAttempted && paymentField === "split-cash" ? paymentError : null}
+                  value={checkoutState.splitCashAmount} onValueChange={(value) => setCheckoutState((p) => p ? { ...p, splitCashAmount: value, splitUpiAmount: Number.isNaN(p.splitUpiAmount) ? NaN : splitRemainder(upfront ? p.collectAmount : checkoutPreview.total, value) } : p)} />
+              </label>
+              <label>
+                <span>UPI Amount</span>
+                <PaymentAmount id="split-upi" error={checkoutAttempted && paymentField === "split-upi" ? paymentError : null}
+                  value={checkoutState.splitUpiAmount} onValueChange={(value) => setCheckoutState((p) => p ? { ...p, splitUpiAmount: value, splitCashAmount: Number.isNaN(p.splitCashAmount) ? NaN : splitRemainder(upfront ? p.collectAmount : checkoutPreview.total, value) } : p)} />
+              </label>
+            </div>
+          )}
           {!posCheckout && checkoutSubmissionError && (
             <div className="form-error" role="alert">
               {checkoutSubmissionError}
@@ -11046,9 +11078,8 @@ export default function App() {
             {posCheckout && (
               <div className="pos-checkout-total" aria-live="polite">
                 {isHopMode ? <strong>Carry forward · No payment</strong> : <>
-                  <span>Bill total</span>
-                  <strong>{currency(checkoutPreview.total)}</strong>
-                  {checkoutPendingSettlementAmount > 0 && <span>+ {currency(checkoutPendingSettlementAmount)} previous dues</span>}
+                  <span>{checkoutState.paymentMode === "deferred" ? "Collect now" : "Payable"}</span>
+                  <strong>{currency((checkoutState.paymentMode === "deferred" ? checkoutState.collectAmount : checkoutPreview.total) + checkoutPendingSettlementAmount)}</strong>
                 </>}
               </div>
             )}
@@ -11078,6 +11109,14 @@ export default function App() {
                   ? "Start New Game Instead"
                   : "Cancel"}
             </button>
+            {needsCheck && <>
+              {check?.confirmed && <span role="status">Customer copy confirmed</span>}
+              <button type="button" className="secondary-button" onClick={printCustomerCheck}
+                disabled={Boolean(blockingActionLabel) || checkoutHasPendingOperational || check?.delivery === "sending" ||
+                  (checkoutPreview.isZeroTotal && !missingLtp)}>
+                {check ? "Reprint Customer Copy" : "Print Customer Copy"}
+              </button>
+            </>}
             {isHopMode ? (
               <button
                 className="primary-button"
@@ -11092,7 +11131,7 @@ export default function App() {
                 className="primary-button"
                 type="button"
                 onClick={() => void submitCheckout()}
-                disabled={(remoteSaving && !hostedOrders) || Boolean(blockingActionLabel) || (checkoutPreview.isZeroTotal && !missingLtp) || checkoutHasPendingOperational}
+                disabled={(needsCheck && !check?.confirmed) || (remoteSaving && !hostedOrders) || Boolean(blockingActionLabel) || (checkoutPreview.isZeroTotal && !missingLtp) || checkoutHasPendingOperational}
                 title={
                   checkoutHasPendingOperational
                     ? "Pending live changes are still syncing"
@@ -11101,7 +11140,7 @@ export default function App() {
                       : undefined
                 }
               >
-                {checkoutState.mode === "bill_replacement" ? "Issue Replacement Bill" : "Issue Bill"}
+                {checkoutState.mode === "bill_replacement" ? "Issue Replacement Bill" : "Issue Final Bill"}
               </button>
             )}
           </div>

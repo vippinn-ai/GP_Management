@@ -15,7 +15,7 @@ const server = await createServer({
 const button = (scope, name) => scope.getByRole("button", { name, exact: true });
 const dialog = page => page.getByRole("dialog");
 const method = page => dialog(page).getByRole("combobox", { name: /^Payment Mode/ });
-const issue = page => button(dialog(page), "Issue Bill");
+const issue = page => button(dialog(page), "Issue Final Bill");
 const state = page => page.evaluate(key => JSON.parse(localStorage.getItem(key)), key);
 const card = (page, name) => page.locator(".pos-card").filter({ hasText: name });
 const errors = [];
@@ -52,11 +52,19 @@ async function scenario(name, test) {
   }
 }
 
+async function showCheck(page) {
+  await expect(issue(page)).toBeDisabled();
+  await button(page, "Print Customer Copy").click();
+  await button(page, "Shown on screen").click();
+  await expect(issue(page)).toBeEnabled();
+}
+
 async function food(page) {
   await card(page, "Sara").click();
   await page.locator(".pos-products button").filter({ hasText: "Fries" }).click();
   await button(page, "Close bill").click();
   await expect(method(page)).toHaveValue("");
+  await showCheck(page);
 }
 
 async function invalid(page, submit, focus) {
@@ -70,10 +78,12 @@ async function invalid(page, submit, focus) {
 }
 
 async function save(page) {
+  const pending = await method(page).inputValue() === "deferred";
   await issue(page).dblclick();
   // Local printer is unavailable. A checkout can queue multiple receipt copies.
   const notice = page.getByRole("dialog", { name: /Saved bill/ });
-  await expect(notice).toBeVisible();
+  if (!pending) await expect(notice).toBeVisible();
+  await expect.poll(async () => (await state(page)).bills.length).toBe(3);
   for (let copy = 0; copy < 4 && await notice.isVisible(); copy++) {
     await button(notice, "Clear this print notice").click();
   }
@@ -89,16 +99,14 @@ try {
   await scenario("food, cancel, re-open, double tap, replacement", async page => {
     await food(page);
     const beforePreview = await state(page);
-    const preview = dialog(page).getByText("Preview customer copy");
-    await preview.click();
-    await expect(page.getByTitle("Draft customer copy")).toBeVisible();
-    await preview.click();
+    await expect(page.getByTitle("Unpaid customer copy")).toBeVisible();
     expect(await state(page)).toEqual(beforePreview);
     await invalid(page, issue(page), method(page));
     await method(page).selectOption("cash");
     await button(dialog(page), "Cancel").click();
     await button(page, "Close bill").click();
     await expect(method(page)).toHaveValue("");
+    await showCheck(page);
     await method(page).selectOption("upi");
     const bill = await save(page);
     expect((await state(page)).payments).toMatchObject([{ mode: "upi", amount: 140 }]);
@@ -171,21 +179,23 @@ try {
       const previous = panel.getByRole("combobox");
       await expect(panel).toContainText("0 of 2 selected");
       await expect(method(page)).toHaveValue("");
-      await invalid(page, issue(page), ltp);
+      await invalid(page, button(page, "Print Customer Copy"), ltp);
       await expect(method(page)).toHaveAttribute("aria-invalid", "true");
       await method(page).selectOption("cash");
-      await issue(page).click();
+      await button(page, "Print Customer Copy").click();
       await expect(ltp).toBeFocused();
       await expect(method(page)).toHaveValue("cash");
       await ltp.selectOption("lost");
       await button(panel, "Select all").click();
       await expect(previous).toHaveValue("");
+      await showCheck(page);
       await invalid(page, issue(page), previous);
       await previous.selectOption("upi");
       await panel.getByLabel(/LOCAL-DUE-1/).uncheck();
       await expect(previous).toHaveValue("");
       await previous.selectOption("upi");
       await expect(method(page)).toHaveValue("cash");
+      await showCheck(page);
       const bill = await save(page);
       const { payments, sessions } = await state(page);
       expect(sessions[0].status).toBe("closed");

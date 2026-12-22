@@ -378,6 +378,7 @@ export interface Payment {
 }
 
 export interface AuditLog {
+  customerCheck?: { id: string; confirmedVia: "screen" | "paper" };
   expectedRevision?: string;
   id: string;
   action: string;

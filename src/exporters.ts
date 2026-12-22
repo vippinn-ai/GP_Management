@@ -168,7 +168,12 @@ function sectionItems(bill: Bill): string | undefined {
   }).join("");
 }
 
-function receiptArticles(business: BusinessProfile, bill: Bill, allBills?: Bill[], allPayments?: Payment[], venueOnly = false) {
+interface CheckDetails {
+  rows: { number: string; due: number; amount: number }[];
+  total: number;
+}
+
+function receiptArticles(business: BusinessProfile, bill: Bill, allBills?: Bill[], allPayments?: Payment[], venueOnly = false, check?: CheckDetails, reprint = false) {
   const receipt = buildReceiptPreviewModel(business, bill, allBills, allPayments, false);
   const safe = (value: string) => escapeHtml(value.replaceAll("₹", "Rs "));
   const row = (label: string, value: string) =>
@@ -188,17 +193,19 @@ function receiptArticles(business: BusinessProfile, bill: Bill, allBills?: Bill[
     </div>
     ${status && (venue || status.label === "Bill status") ? `<div>${safe(status.value)}</div>` : ""}
     <div class="meta">${[...receipt.metaRows, ...(venue ? receiptPaymentRows(bill, allPayments) : [])].map(r =>
-      `<div>${safe(r.label === "Bill No" ? "Bill" : r.label === "Issued At" ? "Issued" : r.label)}: ${safe(r.value)}</div>`).join("")}</div>
+      `<div>${safe(r.label === "Bill No" ? (check ? "Check" : "Bill") : r.label === "Issued At" ? (check ? "Reviewed" : "Issued") : r.label)}: ${safe(r.value)}</div>`).join("")}</div>
     ${grouped ? "<div>Amounts in INR</div>" : ""}
     ${items}
     ${grouped ? "" : row("Subtotal", receipt.subtotal) + row("Discount", receipt.discount)}
     ${receipt.beforeRoundOff ? row("Before round-off", receipt.beforeRoundOff) : ""}${receipt.roundOff ? row("Round off", receipt.roundOff) : ""}<div class="receipt-total">${row(grouped ? "GRAND TOTAL" : "TOTAL", receipt.total)}</div>
+    ${check ? check.rows.map(due => row("Previous " + due.number + (due.amount < due.due ? " of Rs " + due.due.toFixed(2) : ""), "Rs " + due.amount.toFixed(2))).join("") +
+      `<div class="receipt-total">${row("AMOUNT PAYABLE", "Rs " + (bill.total + check.total).toFixed(2))}</div>` : ""}
     ${(venue ? balances : []).filter(r => r.label === "Amount paid" || r.label === "Remaining due").map(r =>
       row(r.label === "Amount paid" ? "Paid" : "Balance due", r.value)).join("")}
     ${venue && extra ? `<hr>${row("Previous dues paid",extra.total)}${row("Bills",extra.billNumbers)}${row("Cash / UPI",extra.cash+" / "+extra.upi)}` : ""}
     ${grouped ? `<footer>${safe(receipt.footer)}</footer>` : `<hr><div>${safe(receipt.footer)}</div>`}`;
   return receiptCopyLabels(bill).filter(copy => !venueOnly || copy === "VENUE").map(copy => ({
-    copy, article: `<article class="receipt-shell${grouped ? " grouped" : ""}" data-copy="${copy}"><header>${copy} COPY</header>${content(copy === "VENUE")}</article>`
+    copy, article: `<article class="receipt-shell${grouped ? " grouped" : ""}" data-copy="${copy}"><header>${check ? "UNPAID - CUSTOMER CHECK" : reprint ? "VENUE REPRINT" : copy + " COPY"}</header>${content(copy === "VENUE")}</article>`
   }));
 }
 
@@ -253,6 +260,20 @@ function wrapReceiptSheets(billNumber: string, copies: string): string {
 
 export function receiptHtml(business: BusinessProfile, bill: Bill, allBills?: Bill[], allPayments?: Payment[]): string {
   return wrapReceiptSheets(bill.billNumber, receiptArticles(business, bill, allBills, allPayments).map(row => row.article).join(""));
+}
+
+export function venueReprint(business: BusinessProfile, bill: Bill, bills: Bill[], payments: Payment[]): ReceiptCopy | null {
+  if (bill.status !== "issued") return null;
+  const [sheet] = receiptArticles(business, bill, bills, payments, true, undefined, true);
+  if (!sheet) return null;
+  const suffix = Array.from(crypto.getRandomValues(new Uint8Array(8)), b => b.toString(16).padStart(2, "0")).join("").toUpperCase();
+  const job = bill.billNumber + "-REPRINT-" + suffix;
+  return { billId: job, billNumber: job, copy: "VENUE", html: wrapReceiptSheets(bill.billNumber, sheet.article) };
+}
+
+export function customerCheckCopy(business: BusinessProfile, bill: Bill, details: CheckDetails): ReceiptCopy {
+  const [{ article }] = receiptArticles(business, bill, [], [], false, details);
+  return { billId: bill.id, billNumber: bill.billNumber, copy: "CUSTOMER", html: wrapReceiptSheets(bill.billNumber, article) };
 }
 
 export function receiptCopies(business: BusinessProfile, bill: Bill, allBills: Bill[], payments: Payment[], venueOnly = false): ReceiptCopy[] {

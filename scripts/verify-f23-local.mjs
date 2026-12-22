@@ -2,7 +2,7 @@
 import { expect } from "@playwright/test";
 import { browser, button, card, data, scenario } from "./f17-harness.mjs";
 
-const issue = page => button(page, "Issue Bill");
+const issue = page => button(page, "Issue Final Bill");
 const solo = state => Object.assign(state.sessions[0], { playMode: "solo", ltpEligible: true });
 
 async function open(page, dashboard = false) {
@@ -21,8 +21,8 @@ async function blocked(page, id = "checkout-ltp") {
   const field = page.locator("#" + id);
   const before = await data(page);
   await expect(field).toHaveValue("");
-  await expect(issue(page)).toBeEnabled();
-  await issue(page).tap();
+  await expect(issue(page)).toBeDisabled();
+  await button(page, "Print Customer Copy").tap();
   await expect(field).toBeFocused();
   await expect(field).toBeInViewport({ ratio: 1 });
   await expect(field).toHaveAttribute("aria-invalid", "true");
@@ -57,6 +57,8 @@ try {
     await expect(page.locator("#checkout-method")).toHaveValue("deferred");
     await expect(page.locator("#upfront-method")).toHaveCount(0);
     await page.locator("#checkout-ltp").selectOption("lost");
+    await button(page, "Print Customer Copy").click();
+    await button(page, "Shown on screen").click();
     await issue(page).dblclick();
     await expect.poll(async () => (await data(page)).bills.length).toBe(3);
     const state = await data(page);
@@ -75,6 +77,8 @@ try {
     await expect(page.locator("#checkout-ltp")).toHaveValue("lost");
     await page.locator("#checkout-ltp-missing").selectOption("won");
     await expect(page.getByText("LTP result required")).toHaveCount(0);
+    await button(page, "Print Customer Copy").click();
+    await button(page, "Shown on screen").click();
     await issue(page).dblclick();
     await expect.poll(async () => (await data(page)).bills.length).toBe(3);
     const { sessions, payments } = await data(page);
@@ -102,7 +106,7 @@ try {
     await expect(page.locator(".checkout-ltp select")).toHaveCount(0);
     await page.getByRole("dialog").locator("tbody tr").filter({ hasText: "Other cashier" }).locator(".discount-grid input").fill("15");
     const before = await data(page);
-    await issue(page).click();
+    await button(page, "Print Customer Copy").click();
     const warning = page.getByRole("alert").filter({ hasText: "Only the opening cashier" });
     await expect(warning).toBeFocused();
     await expect(warning).toBeInViewport();
@@ -112,6 +116,8 @@ try {
     await linked.uncheck();
     await expect(warning).toHaveCount(0);
     await page.locator("#checkout-method").selectOption("upi");
+    await button(page, "Print Customer Copy").click();
+    await button(page, "Shown on screen").click();
     await issue(page).click();
     await expect.poll(async () => (await data(page)).bills.length).toBe(3);
     expect((await data(page)).sessions.find(s => s.id === "foreign")).toEqual(before.sessions.find(s => s.id === "foreign"));
@@ -142,12 +148,16 @@ try {
       await prompt.dismiss();
       return prompt.message();
     });
-    await issue(page).click();
+    await button(page, "Print Customer Copy").click();
+    await expect(issue(page)).toBeDisabled();
+    await expect(page.getByTitle("Unpaid customer copy")).toHaveCount(0);
     expect(await promptText).toContain("Every applied line discount needs a reason");
     expect(await data(page)).toEqual(before);
     await result.selectOption("won");
     const alerts = [];
     page.on("dialog", async prompt => { alerts.push(prompt.message()); await prompt.dismiss(); });
+    await button(page, "Print Customer Copy").click();
+    await button(page, "Shown on screen").click();
     await issue(page).dblclick();
     await expect.poll(async () => (await data(page)).bills.length).toBe(3);
     const state = await data(page);
