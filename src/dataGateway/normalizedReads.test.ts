@@ -326,7 +326,7 @@ describe("normalized live read mapping", () => {
               label: "First hour",
               startMinute: 0,
               endMinute: 60,
-              hourlyRate: 300
+              minimumMinutes: 60, hourlyRate: 300
             }
           ],
           pause_log_ids: [],
@@ -467,7 +467,7 @@ describe("normalized live read mapping", () => {
             label: "First hour",
             startMinute: 0,
             endMinute: 60,
-            hourlyRate: 300
+            minimumMinutes: 60, hourlyRate: 300
           }
         ],
         items: [

@@ -60,7 +60,7 @@ import {
   venueReprint,
   type ReportRow
 } from "./exporters";
-import { calculateSessionCharge } from "./pricing";
+import { calculateSessionCharge, getLockedSessionRate, snapshotSessionRates } from "./pricing";
 import {
   clearStoredAppData,
   createLocalOrderStore,
@@ -4272,7 +4272,7 @@ export default function App() {
     if (!station || getActiveSessionForStation(station.id)) {
       return;
     }
-    const pricingSnapshot = appData.pricingRules.filter((rule) => rule.stationId === station.id);
+    const pricingSnapshot = snapshotSessionRates(appData.pricingRules, { stationId: station.id, mode: station.mode });
     const sessionPlayMode = station.ltpEnabled ? draftValue.playMode : "group";
     const initialItems: SessionItem[] = [];
     const combo = draftValue.comboId
@@ -4346,6 +4346,10 @@ export default function App() {
       continuedFromSessionIds,
       customerId: draftValue.customerId
     };
+    if (station.mode === "timed" && !getLockedSessionRate(session)) {
+      showLiveSyncAlert("No hourly rate covers this start time. Check station pricing before starting.");
+      return;
+    }
     const comboReservationMovements = comboApplication
       ? initialItems
           .filter((item) => item.comboApplicationId === comboApplication.id)
@@ -8551,6 +8555,7 @@ export default function App() {
   const repeatableCombo = managedSession && previousManagedCombo
     ? getAvailableCombosForStation(managedSession.stationId).find(combo => combo.id === previousManagedCombo.comboId)
     : undefined;
+  const posCharge = posGame ? getSessionChargeSummary(posGame, getFrozenEndAtForSession(posGame.id)) : undefined;
   const managedSessionCharge = managedSession ? getSessionChargeSummary(managedSession, getFrozenEndAtForSession(managedSession.id)) : null;
   const managedSessionPreviousHops = managedSession
     ? getUnbilledHoppedSessionsForSession(managedSession)
@@ -9227,7 +9232,8 @@ export default function App() {
             canEdit={canEditOrder}
             rejection={order => rejectionStatus("stationId" in order ? "session" : "customer_tab", order.id)}
             pending={remoteReadOnly || (posGame ? hasPendingOperationalForSession(posGame.id) : posFood ? hasPendingOperationalForCustomerTab(posFood.id) : false)}
-            minutes={posGame ? getSessionChargeSummary(posGame,getFrozenEndAtForSession(posGame.id)).billedMinutes : undefined}
+            playedMinutes={posCharge?.activeMinutes}
+            minutes={posCharge?.billedMinutes}
             gameCharge={posGame ? getSessionLiveTotal(posGame, getFrozenEndAtForSession(posGame.id))
               - getSessionItemsSubtotal(posGame) - getComboApplicationsTotal(posGame) : undefined}
             previousBills={posOrder ? getPendingBillsForCustomerDetails(posOrder.customerId, posOrder.customerName, posOrder.customerPhone) : []}
@@ -9850,6 +9856,9 @@ export default function App() {
                 </div>
               </div>
             )}
+            {(!lastHoppedSessionId || postHopContinuationMode === "gaming") && selectedStartStation?.mode === "timed" && !startSessionDraft.comboId && (
+              <div className="field-span-full muted">One-hour minimum per table. After that, only active play time is charged.</div>
+            )}
             {(!lastHoppedSessionId || postHopContinuationMode === "gaming") && selectedStartStation?.mode === "timed" && selectedStationCombos.length > 0 && (
               <>
                 <label className="field-span-full">
@@ -10028,6 +10037,8 @@ export default function App() {
             )}
             {managedSession.mode === "timed" ? (
               <>
+                {managedSessionCharge.activeMinutes !== undefined && managedSessionCharge.activeMinutes < managedSessionCharge.billedMinutes &&
+                  <MetricCard label="Time played" value={formatMinutes(managedSessionCharge.activeMinutes)} />}
                 <MetricCard label="Billed time" value={formatMinutes(managedSessionCharge.billedMinutes)} />
                 <MetricCard label="Paused" value={formatMinutes(managedSessionCharge.pauseMinutes)} />
               </>
@@ -10256,7 +10267,7 @@ export default function App() {
                 </div>
               </div>
               <div className="segments-list">
-                {managedSessionCharge.segments.map((segment, index) => <div key={`${segment.label}-${index}`} className="activity-row"><strong>Game Type - {currency(segment.hourlyRate)}/hr</strong><span className="muted">{formatMinutes(segment.minutes)} - {currency(segment.subtotal)}</span></div>)}
+                {managedSessionCharge.segments.map((segment, index) => <div key={`${segment.label}-${index}`} className="activity-row"><strong>{segment.label === "One-hour minimum" ? segment.label : "Game Type"} - {currency(segment.hourlyRate)}/hr</strong><span className="muted">{formatMinutes(segment.minutes)} - {currency(segment.subtotal)}</span></div>)}
               </div>
             </>
           )}

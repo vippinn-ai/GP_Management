@@ -36,6 +36,7 @@ interface Props {
   checkout: (hop?: boolean) => void;
   add: (option: SellableInventoryOption, pack?: number) => void;
   gameCharge?: number;
+  playedMinutes?: number;
   minutes?: number;
   frameTools: ReactNode;
   changeQuantity: (rowId: string, delta: 1 | -1) => void;
@@ -201,7 +202,7 @@ export function PosPanel(p: Props) {
             </div>
             {game?.mode === "timed" && (
               <>
-                <strong>{Number((p.minutes ?? 0).toFixed(1))} min</strong>
+                <strong>{Number((p.playedMinutes ?? p.minutes ?? 0).toFixed(1))} min played</strong>
                 <button disabled={!editable} onClick={() => afterFrame(p.paused)}>
                   {game.status === "paused" ? "Resume" : "Pause"}
                 </button>

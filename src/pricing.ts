@@ -27,16 +27,20 @@ function getRuleAt(rules: PricingRule[], date: Date): PricingRule | undefined {
   return rules.find((rule) => isRuleActiveAt(rule, minuteOfDay));
 }
 
+export function snapshotSessionRates(
+  rules: PricingRule[],
+  station: Pick<Session, "mode" | "stationId">
+): PricingRule[] {
+  return rules
+    .filter((rule) => rule.stationId === station.stationId)
+    .map((rule) => (station.mode === "timed" ? { ...rule, minimumMinutes: 60 } : rule));
+}
 
 export function getLockedSessionRate(session: Session): PricingRule | undefined {
   return getRuleAt(session.pricingSnapshot, new Date(session.startedAt));
 }
 
-function buildPauseIntervals(
-  session: Session,
-  pauseLogs: SessionPauseLog[],
-  endTime: Date
-): Interval[] {
+function buildPauseIntervals(session: Session, pauseLogs: SessionPauseLog[], endTime: Date): Interval[] {
   return pauseLogs
     .filter((entry) => entry.sessionId === session.id)
     .map((entry) => ({
@@ -80,10 +84,7 @@ export function calculateSessionCharge(
   const startTime = new Date(session.startedAt);
   const endTime = new Date(effectiveEndAt ?? session.endedAt ?? new Date().toISOString());
   const pauseIntervals = buildPauseIntervals(session, pauseLogs, endTime);
-  const payableIntervals = subtractIntervals(
-    { start: startTime.getTime(), end: endTime.getTime() },
-    pauseIntervals
-  );
+  const payableIntervals = subtractIntervals({ start: startTime.getTime(), end: endTime.getTime() }, pauseIntervals);
   // Rate is locked at session start time — no band-switching mid-session.
   const startRule = getLockedSessionRate(session);
   const hourlyRate = startRule?.hourlyRate ?? 0;
@@ -99,12 +100,21 @@ export function calculateSessionCharge(
     };
   });
 
-  const subtotal = sumBy(segments, (segment) => segment.subtotal);
-  const billedMinutes = sumBy(segments, (segment) => segment.minutes);
+  const activeMinutes = sumBy(payableIntervals, (interval) => interval.end - interval.start) / 60000;
+  const packaged = session.comboApplications?.some((combo) => combo.applicationKind !== "consumables");
+  const minimum = session.mode === "timed" && !packaged && endTime >= startTime ? (startRule?.minimumMinutes ?? 0) : 0;
+  const billedMinutes = Math.max(activeMinutes, minimum);
+  if (activeMinutes < minimum) {
+    const minutes = minimum - activeMinutes;
+    segments.push({ label: "One-hour minimum", hourlyRate, minutes, subtotal: (minutes / 60) * hourlyRate });
+  }
+  // Preserve the original metered calculation above the floor and on legacy games.
+  const subtotal = activeMinutes < minimum ? hourlyRate : sumBy(segments, (segment) => segment.subtotal);
   const pauseMinutes = sumBy(pauseIntervals, (interval) => (interval.end - interval.start) / 60000);
 
   return {
     subtotal,
+    activeMinutes,
     billedHours: billedMinutes / 60,
     billedMinutes,
     pauseMinutes,

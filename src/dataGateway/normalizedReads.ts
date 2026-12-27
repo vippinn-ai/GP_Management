@@ -824,6 +824,7 @@ function mapNormalizedSession(
             label: toStringValue(entry.label, ""),
             startMinute: toNumberValue(entry.startMinute, 0),
             endMinute: toNumberValue(entry.endMinute, 0),
+            ...(entry.minimumMinutes === 60 ? { minimumMinutes: 60 as const } : {}),
             hourlyRate: toNumberValue(entry.hourlyRate, 0)
           })),
     items: (params.items ?? []).map(mapNormalizedSaleLine),

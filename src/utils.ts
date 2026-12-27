@@ -754,6 +754,7 @@ export function getSessionCheckoutLines(session: Session, chargeSummary: Session
           : `${session.stationNameSnapshot} session (${formatMinutes(chargeSummary.billedMinutes)})`,
         quantity: 1,
         unitPrice: subtotal,
+        activeMinutes: chargeSummary.activeMinutes,
         billedMinutes: hasGamePackage ? extraMinutes : chargeSummary.billedMinutes,
         ...(chargeSummary.segments.length && chargeSummary.segments.every(segment => segment.hourlyRate === hourlyRate) ? { hourlyRate } : {}),
         linkedSessionId: session.id
