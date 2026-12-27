@@ -48,6 +48,8 @@ export interface Station {
 }
 
 export interface PricingRule {
+  /** Only on new timed session snapshots. Missing on legacy sessions. */
+  minimumMinutes?: 60;
   id: string;
   stationId: string;
   label: string;
@@ -452,6 +454,7 @@ export interface AppData {
 }
 
 export interface SessionChargeSummary {
+  activeMinutes?: number;
   subtotal: number;
   billedHours: number;
   billedMinutes: number;
@@ -471,6 +474,7 @@ export interface DraftDiscountInput {
 }
 
 export interface DraftBillLine {
+  activeMinutes?: number;
   // Standalone value of a bundled detail, used only to apportion the package.
   comboStandaloneValue?: number;
   // Saved weights on replacements or when replaying issued documents.

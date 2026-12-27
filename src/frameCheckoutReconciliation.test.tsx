@@ -37,6 +37,12 @@ const line = (id: string, total: number, sessionId?: string): DraftBillLine => (
 const price = (lines: DraftBillLine[], round = true) =>
   sectionCheckout(lines, {}, undefined, round, [{ id: "food", category: "Food" }]);
 describe("display-only checkout frame reconciliation", () => {
+  it("leaves the minimum shortfall in the balance without inventing missing frame time", () => {
+    const lines = [{ ...line("game", 120, "s"), activeMinutes: 10 }];
+    const result = reconcileCheckoutFrames([session("s", [20])], ["s"], lines, price(lines));
+    expect(result.sources[0]).toMatchObject({ uncoveredMinutes: 0, gamingDifferencePaise: 10000 });
+    expect(result.remainderPaise).toBe(10000);
+  });
   it("reconciles the approved gaming-plus-food example without altering priced state", () => {
     const lines = [line("game", 59.17, "s"), line("food", 40.4)],
       priced = price(lines),

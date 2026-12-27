@@ -326,7 +326,7 @@ describe("normalized live read mapping", () => {
               label: "First hour",
               startMinute: 0,
               endMinute: 60,
-              hourlyRate: 300
+              minimumMinutes: 60, hourlyRate: 300
             }
           ],
           pause_log_ids: [],
@@ -334,7 +334,7 @@ describe("normalized live read mapping", () => {
           closed_bill_id: null,
           close_disposition: null,
           close_reason: null,
-          raw_data: null,
+          raw_data: { pricingSnapshot: [{ hourlyRate: 1, label: "stale compatibility copy" }] },
           created_at: "2026-06-20T10:00:00.000Z"
         }
       ],
@@ -467,7 +467,7 @@ describe("normalized live read mapping", () => {
             label: "First hour",
             startMinute: 0,
             endMinute: 60,
-            hourlyRate: 300
+            minimumMinutes: 60, hourlyRate: 300
           }
         ],
         items: [

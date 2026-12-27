@@ -790,6 +790,8 @@ function mapNormalizedSession(
 ): Session {
   const raw = toRecord(row.raw_data);
   const rawPauseLogIds = toStringArray(raw.pauseLogIds);
+  // The financial RPC prices the typed snapshot. A carried legacy row can have stale compatibility JSON.
+  const rates = toRecordArray(row.pricing_snapshot);
   const rowPauseLogIds = toStringArray(row.pause_log_ids);
   const groupedPauseLogIds = (params.pauseLogs ?? []).map((log) => log.id);
   return {
@@ -816,14 +818,15 @@ function mapNormalizedSession(
       ? (typeof raw.ltpDiscountApplied === "boolean" ? raw.ltpDiscountApplied : undefined)
       : (typeof row.ltp_discount_applied === "boolean" ? row.ltp_discount_applied : undefined),
     pricingSnapshot:
-      toRecordArray(raw.pricingSnapshot).length > 0
+      !rates.length && toRecordArray(raw.pricingSnapshot).length > 0
         ? (raw.pricingSnapshot as PricingRule[])
-        : toRecordArray(row.pricing_snapshot).map((entry) => ({
+        : rates.map((entry) => ({
             id: toStringValue(entry.id, ""),
             stationId: toStringValue(entry.stationId, ""),
             label: toStringValue(entry.label, ""),
             startMinute: toNumberValue(entry.startMinute, 0),
             endMinute: toNumberValue(entry.endMinute, 0),
+            ...(entry.minimumMinutes === 60 ? { minimumMinutes: 60 as const } : {}),
             hourlyRate: toNumberValue(entry.hourlyRate, 0)
           })),
     items: (params.items ?? []).map(mapNormalizedSaleLine),

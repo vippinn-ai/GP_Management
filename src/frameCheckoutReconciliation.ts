@@ -90,7 +90,7 @@ export function reconcileCheckoutFrames(
     const allocatedMinutes = allocations.reduce((sum, row) => sum + row.frame.durationMinutes, 0);
     const billedMinutes =
       !hasGamePackage && gameLines.every((line) => line.billedMinutes !== undefined)
-        ? gameLines.reduce((sum, line) => sum + line.billedMinutes!, 0)
+        ? gameLines.reduce((sum, line) => sum + (line.activeMinutes ?? line.billedMinutes!), 0)
         : undefined;
     const lineDiscountPaise = paise(
       gameLines.reduce(

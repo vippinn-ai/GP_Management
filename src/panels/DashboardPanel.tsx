@@ -338,6 +338,9 @@ export function DashboardPanel(props: {
                 {...props.customerAutocompleteSuggestions}
                 onChange={(next) => props.onStartSessionDraftChange((previous) => ({ ...previous, ...next }))}
               />
+              {selectedStartStation?.mode === "timed" && !startSessionDraft.comboId && (
+                <div className="field-span-full muted">One-hour minimum per table. After that, only active play time is charged.</div>
+              )}
               {selectedStartStation?.mode === "timed" && availableCombos.length > 0 && (
                 <>
                   <label className="field-span-full">
