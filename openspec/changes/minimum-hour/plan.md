@@ -31,3 +31,17 @@ Local verification on 27 December 2026
 - `node scripts/verify-minimum-hour-local.mjs` passed for both rates in isolated Chrome. The test signs in, starts play, pauses, resumes, adds a ₹60 cola, reviews the customer copy, pays ₹360 or ₹660, opens Analytics and logs out. No printer is contacted.
 - Install @electric-sql/pglite@0.6.1 outside the repo, then run `MINIMUM_HOUR_DEPS=/path/to/install node scripts/verify-minimum-hour-db.mjs`. Passed against in-memory PostgreSQL using the repository start RPC and financial calculator with the F04 package distinction. Covers repeated migration, stale-client rejection, unmarked billing, both rates, pauses and combos. This is separate from the browser test. The full hosted financial commit still requires validation.
 - Production read-only preflight found both expected patch points exactly once. Recheck before release. The owner put hosted testing on hold until a separate environment is available. No shared staging or production changes for this feature.
+
+## Independent review follow-up, 27 December 2026
+
+Three independent reviewers traced hop and LTP, frames and receipts, and the database. Review found a missing frame setting in the five-table setup, independent of the code branch. The owner authorized the correction separately. Group frame breaks were enabled and rates and LTP rechecked on all five main-venue tables in both environments.
+
+Review corrections in this branch
+- Dashboard Game Hop now shows the same estimate as POS, including the saved waiver. During a hop the start is read-only and the normal checkout discount controls are hidden. The hop rejects an end before the saved start or open pause.
+- Normalized reads prefer the typed pricing snapshot used by the financial RPC over conflicting compatibility data. Legacy raw-only fallback remains.
+- A start between live clock ticks uses the start as the earliest live estimate. Frame and checkout timestamps remain independent.
+
+Repeatable local checks after corrections
+- All 851 Vitest tests and the build passed. The browser test now covers the two payments with food, direct solo win at ₹0, 110 minutes with a 35-minute pause at ₹750, three snooker-to-pool hops (win ₹300, loss ₹900, group ₹900), and two saved ₹100 frames on one ₹600 bill.
+- The database test now includes real local financial commits, stale quote rejection, missing flag rejection, pending frame guard, saved frame settlement, F03 hops, LTP outcomes, and same-event financial replay. It loads selected repository SQL plus the F04 calculator prerequisite. Hosted authentication, network concurrency, actual printing and production traffic remain separate checks.
+- Keep the previously recorded F27 immediate item-add and hop race in hosted regression scope. No claim that a local run resolves that issue.

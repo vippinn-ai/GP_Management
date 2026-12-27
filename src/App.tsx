@@ -3542,7 +3542,10 @@ export default function App() {
   }
 
   function getSessionChargeSummary(session: Session, effectiveEndAt = now) {
-    return calculateSessionCharge(session, appData.sessionPauseLogs, frameTap[session.id] ?? effectiveEndAt);
+    // A new start can fall between ticks of the live clock. Never alter a frozen checkout or frame timestamp.
+    const liveEnd = effectiveEndAt === now && !session.endedAt && Date.parse(now) < Date.parse(session.startedAt)
+      ? session.startedAt : effectiveEndAt;
+    return calculateSessionCharge(session, appData.sessionPauseLogs, frameTap[session.id] ?? liveEnd);
   }
 
   function getSessionItemsSubtotal(session: Session) {
@@ -5904,6 +5907,11 @@ export default function App() {
       hoppedSession.status === "paused"
         ? appData.sessionPauseLogs.find((entry) => entry.sessionId === sessionId && !entry.resumedAt)
         : undefined;
+    if (!retryMutation && (Date.parse(effectiveEndAt) < Date.parse(targetSession.startedAt) ||
+        (openPause && Date.parse(effectiveEndAt) < Date.parse(openPause.pausedAt)))) {
+      setCheckoutSubmissionError("Game hop cannot end before the saved start or the current pause.");
+      return;
+    }
     const hoppedPause = openPause ? cloneValue(openPause) : undefined;
     if (targetSession.status === "paused") {
       if (hoppedPause) {
@@ -8957,7 +8965,6 @@ export default function App() {
     void present(appData.businessProfile, checkoutState, checkoutPreview, duesForCheck);
   }
   const posCheckout = activeTab === "pos" && checkoutState?.mode !== "bill_replacement";
-  const posHop = posCheckout && isHopMode;
   const showRestoreRecovery =
     backendConfigured &&
     !activeUser &&
@@ -9731,10 +9738,9 @@ export default function App() {
                 <div className="field-span-full frozen-billing-banner">
                   <strong>Continuing from: {postHopSession?.customerName || "Customer"} - {postHopSession?.stationNameSnapshot ?? "Previous session"}</strong>
                   <span>
-                    {activeTab === "pos" && postHopSession
-                      ? "Carried estimate · " + currency(posSessionEstimate(postHopSession))
-                      : postHopSessionCharge
-                      ? `${formatMinutes(postHopSessionCharge.billedMinutes)} - ${currency(postHopSessionCharge.subtotal)}`
+                    {postHopSession && postHopSessionCharge
+                      ? "Carried estimate · " + currency(posSessionEstimate(postHopSession)) +
+                        (postHopSession.mode === "timed" ? " · " + formatMinutes(postHopSessionCharge.billedMinutes) + " billed" : "")
                       : "Previous unbilled session will stay directly linked."}
                   </span>
                   {postHopCustomerLocked ? (
@@ -10498,7 +10504,7 @@ export default function App() {
           )}
           {isHopMode && (
             <div className="frozen-billing-banner">
-              {posHop && checkoutSession ? (
+              {checkoutSession ? (
                 <>
                   <strong>Current station estimate · {currency(posSessionEstimate({ ...checkoutSession, ltpOutcome: checkoutState.ltpOutcome }, checkoutState.sessionEndedAt))}</strong>
                   <p>Confirm to release this station and carry the game and items to the next game or food tab. Payment is collected at checkout.</p>
@@ -10604,8 +10610,8 @@ export default function App() {
                 <span>Session Start Time</span>
                 <input
                   type="datetime-local"
-                  readOnly={posHop}
-                  value={formatDateTimeInputValue(posHop ? checkoutSession.startedAt : checkoutState.sessionStartedAt)}
+                  readOnly={isHopMode}
+                  value={formatDateTimeInputValue(isHopMode ? checkoutSession.startedAt : checkoutState.sessionStartedAt)}
                   onChange={(event) =>
                     setCheckoutState((previous) =>
                       previous ? { ...previous, sessionStartedAt: parseDateTimeInputValue(event.target.value) } : previous
@@ -10803,7 +10809,7 @@ export default function App() {
               </div>
             </>
           )}
-          {!posHop && <>
+          {!isHopMode && <>
           <div className="table-wrap">
             <table>
               <thead><tr><th>Description</th><th>Qty</th><th>Rate</th><th>Discount</th><th>Reason</th><th>Total</th>{checkoutState.mode === "bill_replacement" && <th>Action</th>}</tr></thead>

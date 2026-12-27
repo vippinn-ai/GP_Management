@@ -48,6 +48,14 @@ try {
   await db.exec(`alter table session_combo_applications add column food_package boolean not null default false;
     do $$ begin execute replace(pg_get_functiondef('public.calculate_financial_session_charge_v2(text,text,timestamptz,timestamptz)'::regprocedure),
       'coalesce(sum(included_minutes), 0), count(*)','coalesce(sum(included_minutes), 0), count(*) filter (where not food_package)'); end $$;`);
+  for (const file of [
+    "phase4-pause-resume-session-rpcs",
+    "phase11-operational-maintenance-rpcs",
+    "migrations/20261129100959_f03_ltp_hop_guard",
+    "migrations/20261201074254_frame_breaks"
+  ]) {
+    await db.exec(await readFile(new URL("../supabase/" + file + ".sql", import.meta.url), "utf8"));
+  }
   const migration = await readFile(
     new URL("../supabase/migrations/20261227150000_minimum_gaming_hour.sql", import.meta.url),
     "utf8"
@@ -120,7 +128,265 @@ try {
     assert.equal((await charge(10)).charge, 0);
     assert.equal((await charge(60)).charge, rate / 6);
   }
-  console.log("Minimum hour start and calculator checks passed");
+  async function checkoutCommand(sessionId) {
+    const {
+      rows: [session]
+    } = await db.query(
+      "select started_at::text as start, (started_at + interval '10 minutes')::text as end from sessions where id=$1",
+      [sessionId]
+    );
+    const billId = "bill-" + sessionId;
+    const bill = {
+      id: billId,
+      billNumber: "LOCAL-" + sessionId,
+      sessionId,
+      stationId: sessionId,
+      status: "issued",
+      paymentMode: "cash",
+      receiptType: "digital",
+      amountPaid: 10,
+      amountDue: 0,
+      subtotal: 10,
+      total: 10,
+      totalDiscountAmount: 0,
+      billDiscountAmount: 0,
+      roundOffEnabled: false,
+      roundOffAmount: 0,
+      lines: [
+        {
+          id: "line-session-" + sessionId,
+          type: "session_charge",
+          description: "QA Floor session (10 min)",
+          linkedSessionId: sessionId,
+          quantity: 1,
+          unitPrice: 10,
+          subtotal: 10,
+          discountAmount: 0,
+          total: 10
+        }
+      ]
+    };
+    return {
+      organization_id: org,
+      mutation_id: "checkout-" + sessionId,
+      mutation_kind: "commitCheckoutBill",
+      entity_type: "session",
+      entity_id: sessionId,
+      payload: {
+        mode: "session",
+        primary_bill: bill,
+        bill_updates: [bill],
+        source_session_ids: [sessionId],
+        session_updates: [
+          {
+            id: sessionId,
+            status: "closed",
+            closeDisposition: "billed",
+            closedBillId: billId,
+            startedAt: session.start,
+            endedAt: session.end
+          }
+        ],
+        payments: [{ id: "payment-" + sessionId, billId, mode: "cash", amount: 10 }],
+        audit_logs: [
+          {
+            id: "issued-" + sessionId,
+            action: "bill_issued",
+            entityType: "bill",
+            entityId: billId,
+            message: "Bill issued"
+          },
+          {
+            id: "timing-" + sessionId,
+            action: "session_checkout_details_updated",
+            entityType: "session",
+            entityId: sessionId,
+            message: "End time set during checkout"
+          }
+        ]
+      }
+    };
+  }
+
+  for (const outcome of ["won", "lost", "group", "frame"]) {
+    const sid = "snooker-" + outcome;
+    for (const rate of [600, 300]) {
+      const id = rate === 600 ? sid : "pool-" + outcome;
+      await sql("insert into stations(organization_id,id,name,mode,active) values ($1,$2,$2,'timed',true)", [org, id]);
+      const startedAt =
+        outcome === "frame"
+          ? new Date(Date.now() - 600000).toISOString()
+          : rate === 600
+            ? "2026-12-01T18:25:00Z"
+            : "2026-12-01T18:35:00Z";
+      const start = (rule) =>
+        rpc("start_session", {
+          organization_id: org,
+          mutation_id: uuid(),
+          mutation_kind: "startSession",
+          user_id: owner,
+          entity_type: "session",
+          entity_id: id,
+          payload: {
+            session: {
+              id,
+              stationId: id,
+              startedAt,
+              mode: "timed",
+              playMode: rate === 600 && ["won", "lost"].includes(outcome) ? "solo" : "group",
+              ltpEligible: rate === 600,
+              ...(rate === 300 && outcome !== "frame" ? { continuedFromSessionIds: [sid] } : {}),
+              pricingSnapshot: [{ stationId: id, startMinute: 0, endMinute: 0, hourlyRate: rate, ...rule }],
+              items: [],
+              pauseLogIds: []
+            }
+          }
+        });
+      await assert.rejects(start({}), /Refresh the till|invalid_payload/);
+      await start({ minimumMinutes: 60 });
+      const cmd = await checkoutCommand(id);
+      const { primary_bill: bill, payments } = cmd.payload;
+      bill.stationId = id;
+      function setCharge(n, label) {
+        Object.assign(bill, { subtotal: n, total: n, amountPaid: n });
+        Object.assign(bill.lines[0], {
+          description: id + " session (" + label + ")",
+          unitPrice: n,
+          subtotal: n,
+          total: n
+        });
+        payments[0].amount = n;
+      }
+
+      if (outcome === "frame") {
+        setCharge(rate / 6, "10 min");
+        const run = () => rpc("commit_checkout_bill_v2", cmd);
+        try {
+          await run();
+          throw Error("Should have rejected");
+        } catch (e) {
+          console.log("stale client:", e.message, e.detail);
+          assert.equal(JSON.parse(e.detail).code, "session_charge_mismatch");
+        }
+        cmd.mutation_id = uuid();
+        setCharge(rate, "1 hr");
+
+        async function frame(action, fields = {}) {
+          const [row] = await sql("select updated_at::text as revision from sessions where id=$1", [id]);
+          return rpc("commit_session_frame", {
+            organization_id: org,
+            mutation_kind: "frameSession",
+            mutation_id: uuid(),
+            user_id: owner,
+            entity_type: "session",
+            entity_id: id,
+            payload: {
+              sessionId: id,
+              at: new Date(Date.parse(startedAt) + 600000).toISOString(),
+              expectedRevision: row.revision,
+              frameId: "frame-" + id,
+              participantsConfirmed: true,
+              action,
+              ...fields
+            }
+          });
+        }
+        try {
+          await frame("begin");
+          throw Error("frame unexpected success");
+        } catch (e) {
+          console.log("missing flag", e.message, e.detail);
+          assert.equal(JSON.parse(e.detail).code, "frame_not_enabled");
+        }
+        await sql(`update stations set raw_data=jsonb_build_object('frameBreakEnabled',true) where id=$1`, [id]);
+        await frame("begin");
+        try {
+          await run();
+          throw Error("pending frame unexpected success");
+        } catch (e) {
+          console.log("pending", e.message, e.detail);
+          assert.equal(JSON.parse(e.detail).code, "frame_pending");
+        }
+        await frame("save", { loser: "B", durationMinutes: 10 });
+        const [saved] = await sql("select frame_state->'frames'->0 as frame from sessions where id=$1", [id]);
+        assert.equal(saved.frame.amount, rate / 6);
+        cmd.mutation_id = uuid();
+        const paid = await run();
+        assert.equal(paid.canonical_bill.total, rate);
+        continue;
+      }
+      if (rate === 600) {
+        const [row] = await sql("select updated_at::text as revision from sessions where id=$1", [sid]);
+        await rpc("commit_game_hop", {
+          organization_id: org,
+          mutation_kind: "hopSession",
+          mutation_id: uuid(),
+          entity_type: "session",
+          entity_id: id,
+          payload: {
+            effective_ended_at: "2026-12-01T18:35:00Z",
+            expected_revision: row.revision,
+            audit_log_id: uuid(),
+            ...(outcome === "group" ? {} : { ltp_outcome: outcome })
+          }
+        });
+        continue;
+      }
+      setCharge(rate, "1 hr");
+      const hop = await checkoutCommand(sid);
+      const source = hop.payload.session_updates[0];
+      source.closedBillId = bill.id;
+      const winner = outcome === "won";
+      if (outcome !== "group") {
+        source.ltpOutcome = outcome;
+        source.ltpDiscountApplied = winner;
+      }
+      cmd.payload.session_updates.push(source);
+      cmd.payload.source_session_ids.push(sid);
+      cmd.payload.audit_logs.push({
+        id: uuid(),
+        entityType: "session",
+        entityId: sid,
+        action: "session_hop_billed",
+        message: "Included in combined bill"
+      });
+      const line = hop.payload.primary_bill.lines[0];
+      Object.assign(line, {
+        description: sid + " session (1 hr)",
+        unitPrice: 600,
+        subtotal: 600,
+        discountAmount: winner ? 600 : 0,
+        total: winner ? 0 : 600
+      });
+      bill.lines.push(line);
+      Object.assign(bill, {
+        subtotal: 900,
+        total: winner ? 300 : 900,
+        amountPaid: winner ? 300 : 900,
+        totalDiscountAmount: winner ? 600 : 0
+      });
+      payments[0].amount = bill.total;
+      if (winner)
+        bill.lineDiscounts = [
+          {
+            id: uuid(),
+            scope: "line",
+            targetId: line.id,
+            type: "amount",
+            amount: 600,
+            value: 600,
+            reason: "LTP win - game charge waived"
+          }
+        ];
+      const run = () => rpc("commit_checkout_bill_v2", cmd);
+      const result = await run();
+      assert.equal(result.canonical_bill.total, winner ? 300 : 900);
+      assert.equal((await run()).event_id, result.event_id);
+    }
+  }
+  console.log(
+    "Minimum hour calculator, frame guards, stale quote rejection, hop, LTP, checkout and replay checks passed"
+  );
 } finally {
   await db.close();
 }
